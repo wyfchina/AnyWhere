@@ -1,0 +1,13 @@
+case_id: sandbox_24w
+description: Anylo Phase-1 Cross-Layer Sandbox (20 Suppliers x 2 Factories x 3 DCs
+  x 5 Customers x 6 SKUs + 10 Raw Materials x 24 Weeks)
+scenario_version: 3.4.3
+scenario_type: SIM
+horizon_start: '2027-01-04T00:00:00'
+horizon_weeks: 24
+timezone: Asia/Shanghai
+currency: CNY
+alx_export_currency: USD
+cny_per_usd: 7.2
+default_country: China
+alx_template_path: data/alx_export_template/sim/带产线切换的太阳能板生产.xlsx

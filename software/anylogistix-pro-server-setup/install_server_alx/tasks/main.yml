@@ -1,0 +1,45 @@
+---
+# Main tasks file for anyLogistix Professional Server installation
+
+### [Initial System Preparation] ##############################################
+
+- name: Execute pre-installation system checks and preparations
+  ansible.builtin.include_tasks:
+    file: preinstall.yml
+  tags:
+    - silent       # Runs without user interaction
+    - reconfigure  # Applies to reconfiguration scenarios
+    - uninstall    # Starts the uninstallation process
+    - start        # Starts the service
+    - stop         # Shutdowns the service
+    - restart      # Restarts the service
+
+### [Configuration Management] ###############################################
+
+- name: Configure application settings and environment
+  ansible.builtin.include_tasks:
+    file: configure.yml
+  tags:
+    - silent       # Runs automated configuration
+    - reconfigure  # Primary tag for reconfiguration
+
+### [Application Installation] ###############################################
+
+- name: Install anyLogistix components and dependencies
+  ansible.builtin.include_tasks:
+    file: install.yml
+  tags:
+    - silent       # Runs automated installation
+    - reconfigure  # Applies to reconfiguration scenarios
+    - start        # Starts the service
+    - stop         # Shutdown the service
+    - restart      # Restarts the service
+
+### [Removal Procedures] #####################################################
+
+- name: Uninstall anyLogistix and cleanup system
+  ansible.builtin.include_tasks:
+    file: uninstall.yml
+  tags:
+    - uninstall    # Primary uninstallation tag
+    - never        # Apply to processes or tasks that must not be initiated by default (they will have to be explicitly called in this case)

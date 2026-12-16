@@ -1,0 +1,8 @@
+scenario_id: Anylo_Sandbox_24W_SIM
+description: 常态基线（含 W12 华东需求脉冲 1.35x 与站点全成本，无外部断链冲击）
+period_demand_multipliers:
+  W12: 1.35
+path_co2_per_unit:
+  TRUCK_10T_FTL: 0.00018
+  TRUCK_5T_LTL: 0.00024
+  VAN_3T_LM: 0.00032

@@ -1,0 +1,17 @@
+﻿sku_id,sku_name,product_family,base_unit,unit_weight_kg,unit_volume_m3,units_per_pallet,unit_value
+SKU_A1,标准箱装-A1,FAM_A,pcs,12.0,0.045,40.0,180.0
+SKU_A2,标准箱装-A2,FAM_A,pcs,14.0,0.05,36.0,210.0
+SKU_B1,重载桶装-B1,FAM_B,pcs,35.0,0.065,20.0,340.0
+SKU_B2,重载桶装-B2,FAM_B,pcs,40.0,0.072,18.0,390.0
+SKU_C1,定制小批-C1,FAM_C,pcs,8.5,0.032,48.0,520.0
+SKU_C2,定制小批-C2,FAM_C,pcs,9.5,0.036,45.0,580.0
+RM_01,基材铝板-RM01,RAW_MAT,pcs,2.4,0.008,120.0,22.0
+RM_02,复合外壳-RM02,RAW_MAT,pcs,1.8,0.01,100.0,18.0
+RM_03,标准紧固件-RM03,RAW_MAT,pcs,0.5,0.002,400.0,8.0
+RM_04,密封垫圈-RM04,RAW_MAT,pcs,0.6,0.003,320.0,11.0
+RM_05,承重桶体-RM05,RAW_MAT,pcs,6.5,0.02,48.0,48.0
+RM_06,耐压阀门-RM06,RAW_MAT,pcs,1.2,0.004,200.0,32.0
+RM_07,防腐内衬-RM07,RAW_MAT,pcs,2.0,0.007,150.0,29.0
+RM_08,控制模组-RM08,RAW_MAT,pcs,0.9,0.004,180.0,95.0
+RM_09,专用线束-RM09,RAW_MAT,pcs,0.7,0.003,240.0,38.0
+RM_10,特种镀膜件-RM10,RAW_MAT,pcs,1.4,0.005,160.0,64.0

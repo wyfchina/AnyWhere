@@ -1,0 +1,5 @@
+﻿line_id,factory_id,line_name,supported_families,daily_shift_hours,rate_units_per_hour,processing_cost_cny_per_unit
+LINE_SZ_1,PLT_SZ,苏州一号高速线,FAM_A;FAM_C,16.0,140.0,14.0
+LINE_SZ_2,PLT_SZ,苏州二号柔性线,FAM_A;FAM_B;FAM_C,16.0,110.0,16.5
+LINE_TJ_1,PLT_TJ,天津一号标准线,FAM_A;FAM_B,16.0,130.0,13.5
+LINE_TJ_2,PLT_TJ,天津二号柔性线,FAM_B;FAM_C,16.0,95.0,17.5

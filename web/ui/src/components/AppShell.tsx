@@ -1,0 +1,293 @@
+import {
+  Activity,
+  BarChart3,
+  CalendarRange,
+  ChevronLeft,
+  ChevronRight,
+  Cpu,
+  Database,
+  Download,
+  Factory,
+  FileSpreadsheet,
+  GitCompareArrows,
+  Layers,
+  MapPin,
+  Moon,
+  Radar,
+  RefreshCw,
+  Sun,
+  Truck,
+} from 'lucide-react'
+import type { ReactNode } from 'react'
+import { apiClient } from '../api/client'
+import type { AsyncJob, NavSection, ProjectItem, RunSnapshotSummary } from '../api/types'
+import { useWorkspaceStore } from '../store/workspaceStore'
+
+interface AppShellProps {
+  projects: ProjectItem[]
+  runs: RunSnapshotSummary[]
+  jobs: AsyncJob[]
+  isSyncing: boolean
+  onSync: () => void
+  children: ReactNode
+}
+
+const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof Layers; badge?: string }> = [
+  { id: 'overview', label: '总览与方案对比', icon: Layers },
+  { id: 'sop', label: '18月 S&OP 匹配', icon: CalendarRange, badge: 'S&OP' },
+  { id: 'financials', label: '财务 P&L 与对账', icon: BarChart3 },
+  { id: 'network', label: 'GIS 网络与服务区', icon: MapPin },
+  { id: 'operations', label: '库存、运输与碳排', icon: Truck },
+  { id: 'shopfloor', label: '车间瓶颈与四段归因', icon: Factory },
+  { id: 'simio', label: 'Simio L2 联调', icon: Cpu, badge: 'L2' },
+  { id: 'twin', label: '运营数字孪生', icon: Radar, badge: 'Twin' },
+  { id: 'studio', label: '数据工坊与校准', icon: Database },
+]
+
+export function AppShell({
+  projects,
+  runs,
+  jobs,
+  isSyncing,
+  onSync,
+  children,
+}: AppShellProps) {
+  const {
+    theme,
+    toggleTheme,
+    sidebarCollapsed,
+    toggleSidebar,
+    activeNav,
+    setActiveNav,
+    projectId,
+    setProjectId,
+    benchmarkRunId,
+    selectedRunIds,
+    compareMode,
+    compareScope,
+    currency,
+    setCurrency,
+    setBasketOpen,
+    setJobsOpen,
+    pushToast,
+  } = useWorkspaceStore()
+
+  const activeJobsCount = jobs.filter((j) => j.status === 'QUEUED' || j.status === 'RUNNING').length
+  const benchRun = runs.find((r) => r.run_id === benchmarkRunId)
+
+  const handleExport = async (fmt: 'html' | 'xlsx') => {
+    if (selectedRunIds.length === 0) {
+      pushToast('error', '请先在对比篮选择至少 1 个运行快照')
+      return
+    }
+    try {
+      await apiClient.downloadReport({
+        run_ids: selectedRunIds,
+        benchmark_run_id: benchmarkRunId,
+        mode: compareMode,
+        scope: compareScope,
+        currency,
+        fmt,
+      })
+      pushToast('success', fmt === 'html' ? '已打开可打印 HTML 对比简报' : '已生成 Excel 对比核对包')
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : '报告导出失败')
+    }
+  }
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {/* 左侧导航栏 */}
+      <aside
+        className={`flex shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-all duration-200 ${
+          sidebarCollapsed ? 'w-16' : 'w-[228px]'
+        }`}
+      >
+        <div className="flex h-14 items-center justify-between border-b border-[var(--border-subtle)] px-3.5">
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-2.5 overflow-hidden">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--accent-primary)] text-xs font-bold text-white">
+                A
+              </div>
+              <div className="truncate">
+                <div className="text-sm font-semibold leading-tight tracking-tight">Anylo</div>
+                <div className="text-[10px] text-[var(--text-muted)]">跨层仿真工作台</div>
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            title={sidebarCollapsed ? '展开导航' : '收起导航'}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]"
+          >
+            {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+          </button>
+        </div>
+
+        <nav className="flex-1 space-y-1 p-2.5">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon
+            const active = activeNav === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveNav(item.id)}
+                title={item.label}
+                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
+                  active
+                    ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                </span>
+                {!sidebarCollapsed && item.badge && (
+                  <span className="rounded bg-[var(--bg-surface-muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </nav>
+
+        {!sidebarCollapsed && (
+          <div className="border-t border-[var(--border-subtle)] p-3 text-[11px] text-[var(--text-muted)]">
+            <div className="flex items-center justify-between">
+              <span>计算口径</span>
+              <span className="font-medium text-[var(--text-secondary)]">后端真相源</span>
+            </div>
+            <div className="mt-1 flex items-center justify-between">
+              <span>当前工程运行</span>
+              <span className="num font-medium text-[var(--text-secondary)]">{runs.length} 条</span>
+            </div>
+          </div>
+        )}
+      </aside>
+
+      {/* 右侧主区 */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* 顶部全局上下文栏 */}
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-header)] px-5 backdrop-blur">
+          <div className="flex min-w-0 items-center gap-3">
+            {/* 工程选择 */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-[var(--text-muted)]">工程</span>
+              <select
+                value={projectId ?? ''}
+                onChange={(e) => setProjectId(e.target.value || null)}
+                aria-label="选择工程"
+                className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+              >
+                {projects.length === 0 && <option value="">暂无工程</option>}
+                {projects.map((p) => (
+                  <option key={p.project_id} value={p.project_id}>
+                    {p.project_id} ({p.scenario_count}场景 · {p.run_count}运行)
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={onSync}
+                disabled={isSyncing}
+                title="扫描 cases/ 与 runs/ 同步入库"
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                同步
+              </button>
+            </div>
+
+            <div className="h-4 w-px bg-[var(--border-subtle)]" />
+
+            {/* Benchmark + 对比篮入口 */}
+            <button
+              type="button"
+              onClick={() => setBasketOpen(true)}
+              className="inline-flex h-8 items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium hover:border-[var(--accent-primary)]"
+            >
+              <GitCompareArrows className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+              <span className="text-[var(--text-muted)]">基准:</span>
+              <span className="max-w-[140px] truncate text-[var(--text-primary)]">
+                {benchRun ? benchRun.scenario_id : '未选择'}
+              </span>
+              <span className="num rounded-full bg-[var(--accent-primary-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)]">
+                对比篮 {selectedRunIds.length}/{runs.length}
+              </span>
+            </button>
+          </div>
+
+          {/* 右侧工具条 */}
+          <div className="flex items-center gap-2">
+            {/* 币种口径切换 */}
+            <div className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] p-0.5 text-xs">
+              {(['USD', 'CNY'] as const).map((ccy) => (
+                <button
+                  key={ccy}
+                  type="button"
+                  onClick={() => setCurrency(ccy)}
+                  className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                    currency === ccy
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {ccy}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleExport('html')}
+              title="打开可打印 HTML 对比简报"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              简报
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExport('xlsx')}
+              title="导出多 Sheet Excel 核对包"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Excel
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setJobsOpen(true)}
+              className="relative inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]"
+            >
+              <Activity className={`h-3.5 w-3.5 ${activeJobsCount > 0 ? 'text-[var(--accent-primary)]' : ''}`} />
+              <span>任务</span>
+              {activeJobsCount > 0 && (
+                <span className="num flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent-primary)] px-1 text-[10px] font-semibold text-white">
+                  {activeJobsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={theme === 'light' ? '切换 Deep Slate 深色主题' : '切换 Precision Light 浅色主题'}
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]"
+            >
+              {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+            </button>
+          </div>
+        </header>
+
+        {/* 主视图滚动画布 */}
+        <main className="min-h-0 flex-1 overflow-y-auto p-5">{children}</main>
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,31 @@
+﻿site_id,site_name,site_type,latitude,longitude,timezone,open_hours_json,dock_gates_count,city,region,country
+SUP_01,供应商-01-昆山精密件,SUPPLIER,31.3856,120.9807,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,昆山,江苏,China
+SUP_02,供应商-02-无锡电子材,SUPPLIER,31.4912,120.3119,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,无锡,江苏,China
+SUP_03,供应商-03-常州标准件,SUPPLIER,31.8107,119.9736,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,常州,江苏,China
+SUP_04,供应商-04-宁波结构件,SUPPLIER,29.8683,121.544,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,宁波,浙江,China
+SUP_05,供应商-05-杭州传感件,SUPPLIER,30.2741,120.1551,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,杭州,浙江,China
+SUP_06,供应商-06-嘉兴包材厂,SUPPLIER,30.7522,120.7509,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,嘉兴,浙江,China
+SUP_07,供应商-07-南通金属件,SUPPLIER,31.9802,120.8943,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,南通,江苏,China
+SUP_08,供应商-08-唐山基础件,SUPPLIER,39.6309,118.1802,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,唐山,河北,China
+SUP_09,供应商-09-廊坊组件厂,SUPPLIER,39.538,116.6838,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,廊坊,河北,China
+SUP_10,供应商-10-沧州五金厂,SUPPLIER,38.3044,116.8388,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,沧州,河北,China
+SUP_11,供应商-11-青岛胶粘剂,SUPPLIER,36.0671,120.3826,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,青岛,山东,China
+SUP_12,供应商-12-济南动力件,SUPPLIER,36.6512,117.1201,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,济南,山东,China
+SUP_13,供应商-13-保定轻工材,SUPPLIER,38.874,115.4646,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,保定,河北,China
+SUP_14,供应商-14-黄石机电件,SUPPLIER,30.2,115.0389,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,黄石,湖北,China
+SUP_15,供应商-15-襄阳铸造件,SUPPLIER,32.0089,112.1224,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,襄阳,湖北,China
+SUP_16,供应商-16-长沙控制件,SUPPLIER,28.2282,112.9388,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,长沙,湖南,China
+SUP_17,供应商-17-合肥高分子,SUPPLIER,31.8206,117.2272,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,合肥,安徽,China
+SUP_18,供应商-18-芜湖线束厂,SUPPLIER,31.3529,118.4329,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,芜湖,安徽,China
+SUP_19,供应商-19-佛山表面材,SUPPLIER,23.0215,113.1214,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,佛山,广东,China
+SUP_20,供应商-20-东莞连接器,SUPPLIER,23.0205,113.7518,Asia/Shanghai,"{""shipping"": ""07:00-19:00""}",2,东莞,广东,China
+PLT_SZ,苏州制造工厂,FACTORY,31.3041,120.5954,Asia/Shanghai,"{""production"": ""06:00-22:00"", ""loading"": ""07:00-21:00""}",4,Suzhou,Jiangsu,China
+PLT_TJ,天津制造工厂,FACTORY,39.0842,117.201,Asia/Shanghai,"{""production"": ""06:00-22:00"", ""loading"": ""07:00-21:00""}",3,Tianjin,Tianjin,China
+DC_SH,上海华东枢纽仓,DC,31.2304,121.4737,Asia/Shanghai,"{""receiving"": ""06:00-20:00"", ""shipping"": ""07:00-18:00""}",4,Shanghai,Shanghai,China
+DC_BJ,北京华北枢纽仓,DC,39.9042,116.4074,Asia/Shanghai,"{""receiving"": ""06:00-20:00"", ""shipping"": ""07:00-18:00""}",3,Beijing,Beijing,China
+DC_WH,武汉华中分拨仓,DC,30.5928,114.3055,Asia/Shanghai,"{""receiving"": ""06:00-20:00"", ""shipping"": ""07:00-18:00""}",3,Wuhan,Hubei,China
+CUST_SH_01,华东重点客户-01,CUSTOMER,31.185,121.412,Asia/Shanghai,"{""receiving"": ""08:00-18:00""}",2,Shanghai,Shanghai,China
+CUST_SH_02,华东重点客户-02,CUSTOMER,31.298,121.564,Asia/Shanghai,"{""receiving"": ""09:00-16:30""}",1,Shanghai,Shanghai,China
+CUST_BJ_01,华北重点客户-01,CUSTOMER,39.872,116.328,Asia/Shanghai,"{""receiving"": ""08:00-18:00""}",2,Beijing,Beijing,China
+CUST_BJ_02,华北重点客户-02,CUSTOMER,39.962,116.512,Asia/Shanghai,"{""receiving"": ""09:00-16:30""}",1,Beijing,Beijing,China
+CUST_WH_01,华中重点客户-01,CUSTOMER,30.541,114.368,Asia/Shanghai,"{""receiving"": ""08:30-17:00""}",1,Wuhan,Hubei,China

@@ -1,0 +1,100 @@
+---
+- name: Handle Docker component removal
+  when: alx_docker_installed
+  tags:
+    - uninstall
+    - never
+  block:
+    - name: Confirm Docker component removal
+      ansible.builtin.pause:
+        prompt: "WARNING: This will completely uninstall Docker and all its components. Continue? (Y/n)"
+        echo: true
+      register: docker_uninstall_confirmation
+
+    - name: Execute Docker component removal
+      when: docker_uninstall_confirmation.user_input|lower == 'y'
+      block:
+        - name: Stop and disable Docker service
+          ansible.builtin.service:
+            name: docker
+            state: stopped
+            enabled: false
+          ignore_errors: "{{ ansible_check_mode }}"
+
+        - name: Remove Docker packages and dependencies
+          ansible.builtin.apt:
+            name:
+              - docker-ce
+              - docker-ce-cli
+              - containerd.io
+              - docker-buildx-plugin
+              - docker-compose-plugin
+            state: absent
+            autoremove: true
+            purge: true
+          ignore_errors: "{{ ansible_check_mode }}"
+
+        - name: Clean up Docker-related directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /var/lib/docker
+            - /var/lib/containerd
+            - /etc/docker
+          ignore_errors: "{{ ansible_check_mode }}"
+
+        - name: Remove Docker repository configuration
+          ansible.builtin.file:
+            path: "/etc/apt/sources.list.d/docker.list"
+            state: absent
+          ignore_errors: "{{ ansible_check_mode }}"
+
+        - name: Remove Docker GPG key
+          ansible.builtin.file:
+            path: "/etc/apt/keyrings/docker.gpg"
+            state: absent
+          ignore_errors: "{{ ansible_check_mode }}"
+
+        - name: Refresh package metadata
+          ansible.builtin.apt:
+            update_cache: true
+            cache_valid_time: 3600
+
+- name: Handle internal PostgreSQL data removal
+  when: alx_db_type == 'int'
+  tags:
+    - uninstall
+    - never
+  block:
+    - name: Confirm PostgreSQL data deletion
+      ansible.builtin.pause:
+        prompt: "WARNING: This will PERMANENTLY DELETE all database content including projects and scenarios. Continue? (Y/n)"
+        echo: true
+      register: postgres_data_removal_confirmation
+
+    - name: Remove PostgreSQL data directory
+      ansible.builtin.file:
+        path: "{{ alx_db_data_dir }}"
+        state: absent
+      when: postgres_data_removal_confirmation.user_input|lower == 'y'
+
+    - name: Display data preservation notice
+      ansible.builtin.debug:
+        msg: "PostgreSQL data is preserved at: {{ alx_db_data_dir }}"
+      when: postgres_data_removal_confirmation.user_input|lower != 'y'
+
+- name: Clean up application files
+  tags:
+    - uninstall
+    - never
+  block:
+    - name: Remove application installation directory
+      ansible.builtin.file:
+        path: "{{ alx_install_dir }}"
+        state: absent
+
+    - name: Remove system registry file
+      ansible.builtin.file:
+        path: "/etc/alxtab"
+        state: absent

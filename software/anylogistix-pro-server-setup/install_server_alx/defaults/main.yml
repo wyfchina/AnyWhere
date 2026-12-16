@@ -1,0 +1,99 @@
+---
+# anyLogistix Professional Server Configuration
+
+### [Application Core] #########################################################
+
+alx_app_version: latest
+# Version of anyLogistix to install:
+#   - 'latest' for the most recent stable version
+#   - Or specific version tag (e.g. '3.4.1') for pinned versions
+
+alx_app_host: 127.0.0.1
+# Primary access point for the application (it will be used for health checks):
+#   - IP address or the FQDN where the service will be accessible
+
+### [Filesystem Structure] ####################################################
+
+alx_install_dir: /var/lib/alx3
+# Primary installation directory (the following will be added to it and must be kept there):
+#   - Docker compose files
+#   - TLS certificates
+
+### [Database Configuration] ##################################################
+
+alx_db_type: int
+# Database deployment type:
+#   'int' - Internal PostgreSQL container (managed by the application)
+#   'ext' - External PostgreSQL server (managed separately)
+
+alx_db_data_dir: /var/lib/alx3_pgdata
+# [Available if 'alx_db_type' is set to 'int'] Data directory requirements for internal PostgreSQL:
+#   - The installation directory must be empty
+#   - It is Recommended to have at least 500GB of free space for the production database deployment
+
+alx_db_host:
+# [Available if 'alx_db_type' is set to 'ext'] Database server address:
+#   - IP or hostname of the PostgreSQL server
+#   - Must allow connections from application servers
+
+alx_db_user: alxpostgres
+# Database authentication username:
+#   - Must have the CREATEDB privileges for the initial setup
+#   - Must have only required privileges for the production database
+
+alx_db_password:
+# Database authentication password:
+#   - Must meet PostgreSQL password policies
+#   - !!! MUST BE SET FOR THE SILENT TAG TO WORK !!!
+
+alx_db_name: developdb
+# The default database name is created during the initial installation
+
+
+alx_db_port: 5432
+# PostgreSQL's connection port:
+#   - It is recommended to use the standard PostgreSQL port (5432)
+#   - In case of conflicts the standard port can be changed
+#   - The standard port (5432) is used for both internal and external deployment
+
+### [Network Settings] ########################################################
+
+alx_web_port: 80
+# Frontend web service ports:
+#   - 443 is recommended for TLS termination
+#   - 80 is recommended for HTTP (when TLS is disabled)
+
+
+### [Proxy Configuration] #####################################################
+
+alx_proxy_enabled: false
+# Reverse proxy integration:
+#   true  - application runs behind a reverse proxy
+#   false - [default value] application runs with direct access
+
+alx_proxy_host:
+# [Available if 'alx_proxy_enabled' is set to 'true'] Proxy server address:
+#   - IP or hostname of the reverse proxy (e.g., 'proxy.example.com')
+#   - It is required for proper X-Forwarded headers configuration
+
+alx_proxy_port:
+# [Available if 'alx_proxy_enabled' is set to 'true'] Proxy server port:
+#   - Typically 80 (HTTP) or 443 (HTTPS)
+#   - Must match the port exposed by your proxy server
+
+### [Security Settings] #######################################################
+
+alx_tls_enabled: false
+# TLS/SSL encryption mode:
+#   true  - enables HTTPS and secure connections
+#   false - uses plain HTTP (not recommended for the production instance)
+
+alx_tls_key_path:
+# [Available if 'alx_tls_enabled' is set to 'true'] Path to private key file:
+#   - PEM-formatted RSA/ECDSA private key
+#   - Example: /etc/ssl/private/alx.key
+
+alx_tls_cert_path:
+# [Available if 'alx_tls_enabled' is set to 'true'] Path to TLS certificate file:
+#   - Must include intermediate certificates
+#   - Example: /etc/ssl/certs/alx.crt

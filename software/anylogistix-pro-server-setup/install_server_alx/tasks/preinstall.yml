@@ -1,0 +1,210 @@
+---
+# tasks file for install_server_alx
+
+- name: Check for existing installation by verifying registry file
+  ansible.builtin.stat:
+    path: "/etc/alxtab"
+  register: alxtab
+  tags:
+    - silent
+    - reconfigure
+    - uninstall
+    - start
+    - stop
+    - restart
+
+- name: Validate database password configuration for silent installation
+  ansible.builtin.fail:
+    msg: "Database password is not configured. Set 'alx_db_password' in /install_server_alx/defaults/main.yml to proceed with silent installation"
+  when: not alxtab.stat.exists and alx_db_password is none
+  tags:
+    - silent
+    - never
+
+- name: Confirm update for existing installation
+  ansible.builtin.pause:
+    prompt: |
+      anyLogistix Professional Server is already installed.
+      Update it to the latest version? (Y/n)
+    echo: true
+  register: confirm_updating
+  failed_when: confirm_updating.user_input|lower != 'y'
+  when: alxtab.stat.exists
+
+- name: Display automatic update notice (silent mode)
+  ansible.builtin.pause:
+    seconds: 3
+    prompt: "Your current anyLogistix Professional Server version will be upgraded"
+  when: alxtab.stat.exists
+  tags:
+    - silent
+    - never
+
+- name: Validate installation exists for critical operations
+  ansible.builtin.fail:
+    msg: |
+      anyLogistix Professional Server is not installed.
+      Run playbook with the 'silent' tag (or without tags) to install it.
+  when: not alxtab.stat.exists
+  tags:
+    - reconfigure
+    - uninstall
+    - start
+    - stop
+    - restart
+    - never
+
+- name: Confirm complete uninstallation with data loss warning
+  ansible.builtin.pause:
+    prompt: "WARNING: uninstalling anyLogistix Professional Server will permanently remove all application data. Continue? (Y/n)"
+    echo: true
+  register: confirm_uninstalling
+  failed_when: confirm_uninstalling.user_input|lower != 'y'
+  tags:
+    - uninstall
+    - never
+
+- name: Load and parse existing configuration
+  tags:
+    - reconfigure
+    - uninstall
+    - start
+    - stop
+    - restart
+    - never
+  when: alxtab.stat.exists
+  block:
+    - name: Read installation registry file
+      community.general.read_csv:
+        path: "/etc/alxtab"
+        delimiter: ':'
+      register: alxtab_csv
+
+    - name: Set installation parameters from registry
+      ansible.builtin.set_fact:
+        alx_install_dir: "{{ item.alx_install_dir }}"
+        alx_app_host: "{{ item.alx_app_host }}"
+        alx_docker_installed: "{{ item.alx_docker_installed }}"
+      loop: "{{ alxtab_csv.list }}"
+      loop_control:
+        loop_var: item
+
+    - name: Read docker-compose configuration file
+      ansible.builtin.slurp:
+        src: "{{ alx_install_dir }}/docker-compose.yml"
+      register: docker_compose_config
+
+    - name: Parse docker-compose configuration
+      ansible.builtin.set_fact:
+        config: "{{ docker_compose_config['content'] | b64decode | from_yaml }}"
+
+    - name: Extract service configuration parameters
+      ansible.builtin.set_fact:
+        alx_db_user: "{{ config.services.backend.environment.POSTGRES_USER }}"
+        alx_db_password: "{{ config.services.backend.environment.POSTGRES_PASSWORD }}"
+        alx_web_port: "{{ config.services.frontend.ports[0].split(':')[0] }}"
+        alx_tls_enabled: "{{ 'volumes' in config.services.frontend }}"
+        alx_proxy_enabled: "{{ 'JAVA_TOOL_OPTIONS' in config.services.backend.environment }}"
+
+    - name: Configure external database settings
+      ansible.builtin.set_fact:
+        alx_db_type: "ext"
+        alx_db_host: "{{ config.services.backend.environment.SPRING_DATASOURCE_URL.split(':')[2][2:] }}"
+        alx_db_name: "{{ config.services.backend.environment.SPRING_DATASOURCE_URL.split(':')[-1].split('/')[1] }}"
+        alx_db_port: "{{ config.services.backend.environment.SPRING_DATASOURCE_URL.split(':')[-1].split('/')[0] }}"
+      when: config.services.postgres is not defined
+
+    - name: Configure internal database settings
+      ansible.builtin.set_fact:
+        alx_db_type: "int"
+        alx_db_name: "{{ config.services.postgres.environment.POSTGRES_DB }}"
+        alx_db_data_dir: "{{ config.services.postgres.volumes[0].split(':')[0] }}"
+        alx_db_port: "{{ config.services.postgres.ports[0].split(':')[0] }}"
+      when: config.services.postgres is defined
+
+    - name: Extract reverse proxy configuration
+      ansible.builtin.set_fact:
+        alx_proxy_host: "{{ config.services.backend.environment.JAVA_TOOL_OPTIONS.split('-')[1].split('=')[1][:-1] }}"
+        alx_proxy_port: "{{ config.services.backend.environment.JAVA_TOOL_OPTIONS.split('-')[2].split('=')[1] }}"
+      when: alx_proxy_enabled
+
+- name: Validate and enforce SLA acceptance for new installations
+  block:
+    - name: Present and confirm SLA acceptance
+      ansible.builtin.pause:
+        prompt: |
+          You must accept the anyLogistix Professional Server Service Level Agreement to proceed.
+          The terms available at: https://www.anylogistix.com/upload/pdf/alx3-pro-sla.pdf
+          Accept SLA? (Y/n)
+        echo: true
+      register: sla_confirmation
+
+    - name: Enforce SLA requirement
+      ansible.builtin.fail:
+        msg: "Please accept SLA to proceed with the installation"
+      when: sla_confirmation.user_input|lower != 'y'
+
+- name: Display automatic SLA acceptance (silent mode)
+  ansible.builtin.pause:
+    seconds: 30
+    prompt: |
+      Continuing implies SLA acceptance.
+      View terms at https://www.anylogistix.com/upload/pdf/alx3-pro-sla.pdf
+  tags:
+    - silent
+    - never
+
+- name: Check if docker installed
+  when: not alxtab.stat.exists
+  tags:
+    - silent
+  block:
+    - name: Gather system package information
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Identify installed Docker components
+      ansible.builtin.set_fact:
+        filtered_package_names: "{{ ansible_facts.packages | list | map('regex_search', '^docker.*') | select('string') | list }}"
+
+    - name: Mark Docker was already installed
+      ansible.builtin.set_fact:
+        alx_docker_installed: 'false'
+      when: filtered_package_names
+
+    - name: Display automatic docker install notice (silent mode)
+      ansible.builtin.pause:
+        seconds: 30
+        prompt: |
+          Docker is required to start anyLogistix Professional Server.
+          Docker will be installed automatically.
+      when: not filtered_package_names
+      tags:
+        - never
+
+- name: Handle Docker installation requirement
+  when: not alxtab.stat.exists
+  block:
+    - name: Prompt for Docker installation
+      ansible.builtin.pause:
+        prompt: "Docker is required. Do you want to install Docker now (Y/n)"
+        echo: true
+      register: confirm_docker_install
+      when: not filtered_package_names
+
+    - name: Abort if Docker installation declined
+      ansible.builtin.fail:
+        msg: "Docker is not installed. anyLogistix Professional Server Installation has been aborted"
+      when: not filtered_package_names and confirm_docker_install.user_input|lower != 'y'
+
+- name: Stop running containers before maintenance
+  ansible.builtin.command: docker compose down --remove-orphans
+  args:
+    chdir: "{{ alx_install_dir }}"
+  register: docker_compose_down
+  changed_when: docker_compose_down.rc == 0
+  when: alxtab.stat.exists
+  tags:
+    - reconfigure
+    - uninstall
+    - never

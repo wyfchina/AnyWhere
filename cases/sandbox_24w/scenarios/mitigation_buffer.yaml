@@ -1,0 +1,53 @@
+scenario_id: Anylo_Sandbox_24W_Mitigation
+description: 抗冲击缓解情景（DC 安全库存/上限 +35% 且快速换型将换型耗时降至 0.75x）
+period_demand_multipliers:
+  W12: 1.35
+inventory_multipliers:
+- site_type: DC
+  safety_stock_multiplier: 1.35
+  target_max_multiplier: 1.35
+  initial_on_hand_multiplier: 1.25
+changeover_time_multiplier: 0.75
+path_co2_per_unit:
+  TRUCK_10T_FTL: 0.00018
+  TRUCK_5T_LTL: 0.00024
+  VAN_3T_LM: 0.00032
+events:
+- event_id: EVT_W06_PLT_SZ_STOP
+  name: W06苏州工厂临时停机
+  event_type: FacilityStateChange
+  target_kind: Object
+  target_object: PLT_SZ
+  new_state: Temporarily closed
+  occurrence_type: Date
+  occurrence_at: '2027-02-10T00:00:00'
+  probability: 1.0
+- event_id: EVT_W06_PLT_SZ_OPEN
+  name: W06苏州工厂恢复运行
+  event_type: FacilityStateChange
+  target_kind: Object
+  target_object: PLT_SZ
+  new_state: Open
+  occurrence_type: Delay
+  delay_days: 2.0
+  trigger: W06苏州工厂临时停机
+  probability: 1.0
+- event_id: EVT_W18_SUP01_STOP
+  name: W18主供应商断供
+  event_type: FacilityStateChange
+  target_kind: Object
+  target_object: SUP_01
+  new_state: Temporarily closed
+  occurrence_type: Date
+  occurrence_at: '2027-05-03T00:00:00'
+  probability: 1.0
+- event_id: EVT_W18_SUP01_OPEN
+  name: W18主供应商恢复供货
+  event_type: FacilityStateChange
+  target_kind: Object
+  target_object: SUP_01
+  new_state: Open
+  occurrence_type: Delay
+  delay_days: 5.0
+  trigger: W18主供应商断供
+  probability: 1.0

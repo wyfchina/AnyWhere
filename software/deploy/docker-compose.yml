@@ -1,0 +1,40 @@
+x-common-variables: &common-variables
+  POSTGRES_USER: "alxpostgres"
+  POSTGRES_PASSWORD: "alxpostgres_local"
+  POSTGRES_DB: "developdb"
+  PGDATA: "/var/lib/postgresql/data/pgdata"
+
+services:
+  backend:
+    image: "public.ecr.aws/f2b8i3x7/production/alx3/backend-alx:latest"
+    mac_address: 02:42:ac:14:00:02
+    hostname: alx3_backend
+    restart: unless-stopped
+    environment: *common-variables
+    depends_on:
+      - postgres
+    volumes:
+      - "backend-data:/home/alx3/.anyLogistix3"
+
+  frontend:
+    image: "public.ecr.aws/f2b8i3x7/production/alx3/frontend-alx:latest"
+    mac_address: 02:42:ac:14:00:03
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+  postgres:
+    image: "public.ecr.aws/f2b8i3x7/production/alx3/postgres:14-alpine"
+    mac_address: 02:42:ac:14:00:04
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    volumes:
+      - "./pgdata:/var/lib/postgresql/data"
+    environment: *common-variables
+
+volumes:
+  backend-data:
+    external: false

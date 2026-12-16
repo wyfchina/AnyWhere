@@ -1,0 +1,41 @@
+{
+  "scenario_id": "SANDBOX_BASE_V2",
+  "run_id": "RUN_BASE_2027W01_W24",
+  "seed": 202701,
+  "horizon_weeks": 24,
+  "horizon_start": "2027-01-04T00:00:00+08:00",
+  "horizon_end": "2027-06-20T23:59:59+08:00",
+  "currency": "CNY",
+  "alx_export_currency": "USD",
+  "cny_per_usd": 7.2,
+  "timezone": "Asia/Shanghai",
+  "scale": {
+    "suppliers": 20,
+    "factories": 2,
+    "dcs": 3,
+    "customers": 5,
+    "finished_skus": 6,
+    "raw_materials": 10,
+    "weeks": 24,
+    "orders": 360
+  },
+  "shock_events": [
+    {
+      "id": "W06_LINE_BREAKDOWN",
+      "factory": "PLT_SZ",
+      "line": "LINE_SZ_1",
+      "downtime_hours": 6.0
+    },
+    {
+      "id": "W12_EAST_DEMAND_SURGE",
+      "region": "DC_SH",
+      "multiplier": 1.35
+    },
+    {
+      "id": "W18_SUP_RM01_DELAY",
+      "supplier": "SUP_01",
+      "raw_sku": "RM_01",
+      "target_factory": "PLT_SZ"
+    }
+  ]
+}

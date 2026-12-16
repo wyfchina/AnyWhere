@@ -1,0 +1,6 @@
+---
+- name: Server Install
+  become: true
+  hosts: all
+  roles:
+    - install_server_alx

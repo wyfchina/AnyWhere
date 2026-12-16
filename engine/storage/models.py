@@ -1,0 +1,531 @@
+"""Anylo 规范工程库 SQLAlchemy 2.0 ORM 模型定义（SQLite 单文件优先，兼容 PostgreSQL）。"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    """ORM 统一基类。"""
+
+
+class ProjectRow(Base):
+    """项目工程元数据（``projects``）。"""
+
+    __tablename__ = "projects"
+
+    project_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    case_dir: Mapped[str] = mapped_column(Text, default="")
+    scenario_version: Mapped[str] = mapped_column(String(32), default="3.4.3")
+    scenario_type: Mapped[str] = mapped_column(String(16), default="SIM")
+    horizon_start: Mapped[datetime] = mapped_column(DateTime)
+    horizon_weeks: Mapped[int] = mapped_column(Integer)
+    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Shanghai")
+    currency: Mapped[str] = mapped_column(String(16), default="CNY")
+    alx_export_currency: Mapped[str] = mapped_column(String(16), default="USD")
+    cny_per_usd: Mapped[float] = mapped_column(Float, default=7.2)
+    default_country: Mapped[str] = mapped_column(String(64), default="China")
+    alx_template_path: Mapped[str] = mapped_column(Text, default="")
+    lmo_window_days: Mapped[int] = mapped_column(Integer, default=7)
+    manifest_json: Mapped[str] = mapped_column(Text, default="{}")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class ScenarioRow(Base):
+    """场景定义与派生补丁快照（``scenarios``）。"""
+
+    __tablename__ = "scenarios"
+    __table_args__ = (UniqueConstraint("project_id", "scenario_id", name="uq_proj_scen"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("projects.project_id", ondelete="CASCADE"), index=True
+    )
+    scenario_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str] = mapped_column(Text, default="")
+    parent_scenario_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    period_demand_multipliers_json: Mapped[str] = mapped_column(Text, default="{}")
+    path_co2_per_unit_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class SiteRow(Base):
+    __tablename__ = "sites"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    site_id: Mapped[str] = mapped_column(String(128))
+    site_name: Mapped[str] = mapped_column(String(256))
+    site_type: Mapped[str] = mapped_column(String(32))
+    latitude: Mapped[float] = mapped_column(Float)
+    longitude: Mapped[float] = mapped_column(Float)
+    timezone: Mapped[str] = mapped_column(String(64))
+    open_hours_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dock_gates_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    city: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    region: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    country: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class ProductRow(Base):
+    __tablename__ = "products"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    sku_id: Mapped[str] = mapped_column(String(128))
+    sku_name: Mapped[str] = mapped_column(String(256))
+    product_family: Mapped[str] = mapped_column(String(64))
+    base_unit: Mapped[str] = mapped_column(String(32))
+    unit_weight_kg: Mapped[float] = mapped_column(Float)
+    unit_volume_m3: Mapped[float] = mapped_column(Float)
+    units_per_pallet: Mapped[float] = mapped_column(Float)
+    unit_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class BomRow(Base):
+    __tablename__ = "bom"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    bom_id: Mapped[str] = mapped_column(String(128))
+    finished_sku_id: Mapped[str] = mapped_column(String(128))
+    component_sku_id: Mapped[str] = mapped_column(String(128))
+    component_qty: Mapped[float] = mapped_column(Float)
+
+
+class SupplierCatalogRow(Base):
+    __tablename__ = "supplier_catalog"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    supplier_id: Mapped[str] = mapped_column(String(128))
+    raw_sku_id: Mapped[str] = mapped_column(String(128))
+    supply_role: Mapped[str] = mapped_column(String(32))
+    lead_time_hours: Mapped[float] = mapped_column(Float)
+    unit_cost_cny: Mapped[float] = mapped_column(Float)
+    reliability_pct: Mapped[float] = mapped_column(Float)
+
+
+class ProductionLineRow(Base):
+    __tablename__ = "production_lines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    line_id: Mapped[str] = mapped_column(String(128))
+    factory_id: Mapped[str] = mapped_column(String(128))
+    line_name: Mapped[str] = mapped_column(String(256))
+    supported_families: Mapped[str] = mapped_column(Text, default="")
+    daily_shift_hours: Mapped[float] = mapped_column(Float)
+    rate_units_per_hour: Mapped[float] = mapped_column(Float)
+    processing_cost_cny_per_unit: Mapped[float] = mapped_column(Float)
+
+
+class ChangeoverRow(Base):
+    __tablename__ = "changeover_matrix"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    from_sku_id: Mapped[str] = mapped_column(String(128))
+    to_sku_id: Mapped[str] = mapped_column(String(128))
+    changeover_minutes: Mapped[float] = mapped_column(Float)
+    changeover_cost_cny: Mapped[float] = mapped_column(Float)
+
+
+class TransportLaneRow(Base):
+    __tablename__ = "transport_lanes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    lane_id: Mapped[str] = mapped_column(String(128))
+    origin_site_id: Mapped[str] = mapped_column(String(128))
+    dest_site_id: Mapped[str] = mapped_column(String(128))
+    transport_mode: Mapped[str] = mapped_column(String(32))
+    vehicle_type: Mapped[str] = mapped_column(String(64))
+    rate_type: Mapped[str] = mapped_column(String(32))
+    distance_km: Mapped[float] = mapped_column(Float)
+    capacity_weight_kg: Mapped[float] = mapped_column(Float)
+    capacity_volume_m3: Mapped[float] = mapped_column(Float)
+    capacity_pallets: Mapped[float] = mapped_column(Float)
+    min_charge_cny: Mapped[float] = mapped_column(Float)
+    fixed_trip_cost_cny: Mapped[float] = mapped_column(Float)
+    rate_per_km_cny: Mapped[float] = mapped_column(Float)
+    rate_per_kg_cny: Mapped[float] = mapped_column(Float)
+    transit_hours: Mapped[float] = mapped_column(Float)
+    cutoff_time_hhmm: Mapped[str] = mapped_column(String(16))
+
+
+class FleetRow(Base):
+    __tablename__ = "fleets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    facility_id: Mapped[str] = mapped_column(String(128))
+    vehicle_type: Mapped[str] = mapped_column(String(64))
+    quantity: Mapped[float] = mapped_column(Float)
+    fixed_cost_cny: Mapped[float] = mapped_column(Float, default=0.0)
+    cost_time_unit: Mapped[str] = mapped_column(String(32), default="day")
+
+
+class InventoryPolicyRow(Base):
+    __tablename__ = "inventory_policies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    facility_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str] = mapped_column(String(128))
+    initial_on_hand: Mapped[float] = mapped_column(Float)
+    safety_stock_s: Mapped[float] = mapped_column(Float)
+    target_max_S: Mapped[float] = mapped_column(Float)
+    annual_holding_rate: Mapped[float] = mapped_column(Float)
+    stockout_penalty_cny_per_unit: Mapped[float] = mapped_column(Float)
+
+
+class SourcingRuleRow(Base):
+    __tablename__ = "sourcing_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    destination_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str] = mapped_column(String(128))
+    sourcing_type: Mapped[str] = mapped_column(String(64))
+    source_ids: Mapped[str] = mapped_column(Text)
+
+
+class DemandOrderRow(Base):
+    __tablename__ = "demand_orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    trace_id: Mapped[str] = mapped_column(String(128))
+    customer_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str] = mapped_column(String(128))
+    order_qty: Mapped[float] = mapped_column(Float)
+    order_created_at: Mapped[str] = mapped_column(String(64))
+    customer_due_at: Mapped[str] = mapped_column(String(64))
+
+
+class FacilityExpenseRow(Base):
+    __tablename__ = "facility_expenses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    facility_id: Mapped[str] = mapped_column(String(128))
+    expense_type: Mapped[str] = mapped_column(String(64))
+    value_cny: Mapped[float] = mapped_column(Float)
+    time_unit: Mapped[str] = mapped_column(String(32))
+    product_unit: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    time_period: Mapped[str] = mapped_column(String(64), default="(All periods)")
+
+
+class EventRow(Base):
+    __tablename__ = "events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    event_id: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(String(256))
+    event_type: Mapped[str] = mapped_column(String(64))
+    target_kind: Mapped[str] = mapped_column(String(64))
+    target_object: Mapped[str] = mapped_column(String(128))
+    new_state: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    coefficient: Mapped[float | None] = mapped_column(Float, nullable=True)
+    occurrence_type: Mapped[str] = mapped_column(String(32), default="Date")
+    occurrence_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    end_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    delay_days: Mapped[float | None] = mapped_column(Float, nullable=True)
+    trigger: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    probability: Mapped[float] = mapped_column(Float, default=1.0)
+
+
+class SupplyEdgeRow(Base):
+    """纯图边 1：供应商→工厂→原料供应资格边（``supply_edges``）。"""
+
+    __tablename__ = "supply_edges"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    edge_id: Mapped[str] = mapped_column(String(128))
+    supplier_id: Mapped[str] = mapped_column(String(128))
+    factory_id: Mapped[str] = mapped_column(String(128))
+    raw_sku_id: Mapped[str] = mapped_column(String(128))
+    role: Mapped[str] = mapped_column(String(32))
+    priority_rank: Mapped[int] = mapped_column(Integer, default=1)
+    unit_cost_cny: Mapped[float] = mapped_column(Float)
+    lead_time_hours: Mapped[float] = mapped_column(Float)
+    reliability_pct: Mapped[float] = mapped_column(Float)
+    max_monthly_capacity_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    min_share_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_share_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    min_order_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class ManufacturingEdgeRow(Base):
+    """纯图边 2：工厂→产线→成品 SKU 制造能力边（``manufacturing_edges``）。"""
+
+    __tablename__ = "manufacturing_edges"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    edge_id: Mapped[str] = mapped_column(String(128))
+    factory_id: Mapped[str] = mapped_column(String(128))
+    line_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str] = mapped_column(String(128))
+    bom_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    role: Mapped[str] = mapped_column(String(32))
+    priority_rank: Mapped[int] = mapped_column(Integer, default=1)
+    rate_units_per_hour: Mapped[float] = mapped_column(Float)
+    processing_cost_cny_per_unit: Mapped[float] = mapped_column(Float)
+    yield_rate: Mapped[float] = mapped_column(Float, default=1.0)
+
+
+class DistributionEdgeRow(Base):
+    """纯图边 3：起运地→目的地→成品 SKU 流通路由边（``distribution_edges``）。"""
+
+    __tablename__ = "distribution_edges"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    edge_id: Mapped[str] = mapped_column(String(128))
+    origin_site_id: Mapped[str] = mapped_column(String(128))
+    dest_site_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str] = mapped_column(String(128))
+    role: Mapped[str] = mapped_column(String(32))
+    priority_rank: Mapped[int] = mapped_column(Integer, default=1)
+    sourcing_policy: Mapped[str] = mapped_column(String(32), default="PRIORITY")
+    split_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    min_share_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_share_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lane_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class SimulationRunRow(Base):
+    """仿真/优化执行批次台账（``simulation_runs``）。"""
+
+    __tablename__ = "simulation_runs"
+
+    run_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128), index=True)
+    backend: Mapped[str] = mapped_column(String(64))
+    seed: Mapped[int] = mapped_column(Integer, default=0)
+    iter_no: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(32), default="COMPLETED")
+    converged: Mapped[bool] = mapped_column(Boolean, default=True)
+    source_dir: Mapped[str] = mapped_column(Text, default="")
+    summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class RunKpiRow(Base):
+    """批次级标准化 KPI 指标（``run_kpis``）。"""
+
+    __tablename__ = "run_kpis"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("simulation_runs.run_id", ondelete="CASCADE"), index=True
+    )
+    metric_group: Mapped[str] = mapped_column(String(64), default="summary")
+    metric_key: Mapped[str] = mapped_column(String(128))
+    metric_value: Mapped[float] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(32), default="")
+
+
+class RunTimeseriesRow(Base):
+    """批次级日/周期时序指标（``run_timeseries``）。"""
+
+    __tablename__ = "run_timeseries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("simulation_runs.run_id", ondelete="CASCADE"), index=True
+    )
+    metric_name: Mapped[str] = mapped_column(String(128), index=True)
+    object_id: Mapped[str] = mapped_column(String(128), default="ALL")
+    day_no: Mapped[float] = mapped_column(Float)
+    value: Mapped[float] = mapped_column(Float)
+
+
+class PlantProductionOrderRow(Base):
+    """契约表 1：厂际向车间下发工单（``plant_production_orders``）。"""
+
+    __tablename__ = "plant_production_orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(String(128), index=True)
+    wo_id: Mapped[str] = mapped_column(String(128), index=True)
+    trace_id: Mapped[str] = mapped_column(String(128), index=True)
+    factory_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str] = mapped_column(String(128))
+    qty: Mapped[float] = mapped_column(Float)
+    release_at: Mapped[str] = mapped_column(String(64))
+    due_at: Mapped[str] = mapped_column(String(64))
+    priority: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class ShopfloorWoFeedbackRow(Base):
+    """契约表 2A：车间工单执行反馈（``shopfloor_wo_feedback``）。"""
+
+    __tablename__ = "shopfloor_wo_feedback"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(String(128), index=True)
+    wo_id: Mapped[str] = mapped_column(String(128), index=True)
+    trace_id: Mapped[str] = mapped_column(String(128), index=True)
+    line_id: Mapped[str] = mapped_column(String(128))
+    actual_start_at: Mapped[str] = mapped_column(String(64))
+    actual_finish_at: Mapped[str] = mapped_column(String(64))
+    actual_qty: Mapped[float] = mapped_column(Float)
+    scrap_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    changeover_minutes: Mapped[float] = mapped_column(Float, default=0.0)
+    downtime_minutes: Mapped[float] = mapped_column(Float, default=0.0)
+    queue_wait_minutes: Mapped[float] = mapped_column(Float, default=0.0)
+    delay_reason_code: Mapped[str] = mapped_column(String(64), default="NONE")
+
+
+class ShopfloorCapacityFeedbackRow(Base):
+    """契约表 2B：车间时段有效产能折减反馈（``shopfloor_capacity_feedback``）。"""
+
+    __tablename__ = "shopfloor_capacity_feedback"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(String(128), index=True)
+    factory_id: Mapped[str] = mapped_column(String(128))
+    period_id: Mapped[str] = mapped_column(String(64))
+    line_or_family_id: Mapped[str] = mapped_column(String(128))
+    nominal_cap_hours: Mapped[float] = mapped_column(Float)
+    changeover_loss_hours: Mapped[float] = mapped_column(Float)
+    downtime_loss_hours: Mapped[float] = mapped_column(Float)
+    effective_cap_ratio: Mapped[float] = mapped_column(Float)
+
+
+class InterplantDcFlowRow(Base):
+    """契约表 3：厂际调拨与 DC 衔接台账（``interplant_and_dc_flows``）。"""
+
+    __tablename__ = "interplant_and_dc_flows"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(String(128), index=True)
+    flow_id: Mapped[str] = mapped_column(String(128), index=True)
+    trace_id: Mapped[str] = mapped_column(String(128), index=True)
+    origin_site_id: Mapped[str] = mapped_column(String(128))
+    dest_site_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str] = mapped_column(String(128))
+    ship_qty: Mapped[float] = mapped_column(Float)
+    dispatch_at: Mapped[str] = mapped_column(String(64))
+    arrival_at: Mapped[str] = mapped_column(String(64))
+    transport_mode: Mapped[str] = mapped_column(String(32))
+    vehicle_type: Mapped[str] = mapped_column(String(64))
+    load_factor: Mapped[float] = mapped_column(Float)
+    stockout_flag: Mapped[bool] = mapped_column(Boolean, default=False)
+    freight_cost_cny: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class LastmileScheduleRow(Base):
+    """契约表 4：最后一公里排班与反向约束（``lastmile_schedule_and_constraints``）。"""
+
+    __tablename__ = "lastmile_schedule_and_constraints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(String(128), index=True)
+    route_id: Mapped[str] = mapped_column(String(128), index=True)
+    stop_seq: Mapped[int] = mapped_column(Integer)
+    dc_id: Mapped[str] = mapped_column(String(128))
+    customer_id: Mapped[str] = mapped_column(String(128))
+    trace_id: Mapped[str] = mapped_column(String(128), index=True)
+    planned_eta: Mapped[str] = mapped_column(String(64))
+    tw_start: Mapped[str] = mapped_column(String(64))
+    tw_end: Mapped[str] = mapped_column(String(64))
+    dock_wait_minutes: Mapped[float] = mapped_column(Float, default=0.0)
+    missed_cutoff: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class OrderTraceRow(Base):
+    """全链路四段式归因追踪台账（``orders_trace``）。"""
+
+    __tablename__ = "orders_trace"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(String(128), index=True)
+    trace_id: Mapped[str] = mapped_column(String(128), index=True)
+    customer_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str] = mapped_column(String(128))
+    order_qty: Mapped[float] = mapped_column(Float)
+    order_created_at: Mapped[str] = mapped_column(String(64))
+    customer_due_at: Mapped[str] = mapped_column(String(64))
+    assigned_dc_id: Mapped[str] = mapped_column(String(128))
+    assigned_factory_id: Mapped[str] = mapped_column(String(128))
+    linked_wo_id: Mapped[str] = mapped_column(String(128))
+    linked_flow_id: Mapped[str] = mapped_column(String(128))
+    linked_route_id: Mapped[str] = mapped_column(String(128))
+    delivered_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    on_time_flag: Mapped[bool] = mapped_column(Boolean, default=True)
+    root_cause_tag: Mapped[str] = mapped_column(String(64), default="ON_TIME")
+
+
+class AsyncJobRow(Base):
+    """Web 工作台本地异步任务队列表（``async_jobs``）。"""
+
+    __tablename__ = "async_jobs"
+
+    job_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    job_type: Mapped[str] = mapped_column(String(64), index=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128), default="")
+    status: Mapped[str] = mapped_column(String(32), default="QUEUED", index=True)
+    progress_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    message: Mapped[str] = mapped_column(Text, default="")
+    result_json: Mapped[str] = mapped_column(Text, default="{}")
+    error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)

@@ -79,15 +79,17 @@
 
 ## 真实路径计算的具体方案
 
-项目已有 `engine/routing/providers.py` 的 GraphHopper、OSRM、Haversine provider、矩阵、OD 缓存及 fallback 抽象；所以需求应定义为“真实道路路由成为生产场景强制 provider，并把球面估算降级为显式不可验收 fallback”，不是另起炉灶。
+项目已有 `engine/routing/providers.py` 的 GraphHopper、OSRM、Haversine provider、矩阵、OD 缓存及 fallback 抽象；API/GFA 也已调用这些服务。但它目前**没有贯通两类运营求解**：`engine/orchestrator.py` 调用 `solve_lastmile_vrp_and_gates` 时未传 `routing_service`，所以走近似绕行；`engine/solvers/interplant_fast.py` 的干线单价直接读案例 `transport_lanes.distance_km`，并不会动态查询路网。VRP 虽支持注入 routing service，但 standalone fallback 仍是经验折线路径。故实现重点是把现有 provider 接到网络/订单求解路径，并以生产模式 fail-closed，而不是再做一套地图 API。
 
 1. **输入补齐**：站点与客户必须有经核验 WGS84 纬经度、地址/地理编码来源、精度与更新时间；不得把缺坐标时返回的 0,0 用于求解。
-2. **Provider 选择**：选择自托管 GraphHopper（OSM PBF、适配车型 profiles、合法许可与定期更新）或供应商商业 Directions API。GraphHopper/OSRM 生产矩阵使用真实网络，支持车型/单行道/转向限制；OSRM 公共 demo 只用于小规模开发，不作生产容量/SLA 承诺。
-3. **请求并行 OD matrix**：把候选起终点按区域切块请求矩阵 API，取路网距离米数与行驶秒数，保留 provider/profile/map snapshot/request timestamp/distance/duration/route status，必要时对优化选出的路线调用 route API 并保存 geometry。
+2. **Provider 选择**：首选自托管 GraphHopper（OSM PBF、适配车型 profiles、合法许可与定期更新）。先验证当前 OSS 部署的功能边界：当前适配器特意兼容 GraphHopper OSS 缺少 `/matrix` 的情况，会逐 OD 调 `/route`，因此全对全耗时按 OD 对数量增长。规模较大时，先按实际允许的运输 lanes/候选客户关系稀疏化，缓存和并行限流；若仍无法满足 SLA，再评估有矩阵能力的 GraphHopper 方案或自托管 OSRM Table/其他矩阵后端，保持 Anylo provider 契约不变。OSRM 公共 demo 只用于小规模开发，不作生产容量/SLA 承诺。
+3. **请求并行 OD matrix**：把候选起终点按区域切块请求矩阵 API，取路网距离米数与行驶秒数，保留 provider/profile/map snapshot/request timestamp/distance/duration/route status，必要时对优化选出的路线调用 route API 并保存 geometry。GraphHopper 现有 `/matrix` 失败会退化为逐对 `/route`；应暴露 mode（单对、有限候选矩阵、全矩阵），限制并发与超时，并在 UI/报告中展示实际 provider、缓存命中和耗时，防止误以为走了一次原生矩阵。
 4. **成本与可行性耦合**：按车辆 profile、载重、容量、班次、路桥费/燃料/司机、拥堵与时窗修正构造距离和时间；不可达边设禁止/极大成本并给明示诊断，不可静默直线 fallback。真实道路距离不能自动代替承运人价格，费率仍需 lane/carrier quote 或版本化车型成本模型。
 5. **稳定缓存**：SQLite/数据库 OD cache key 至少包含 provider、profile、origin/dest 坐标精度或 geohash、OSM 数据版本、routing options、地图匹配和时间修正版本；记录 TTL 与可审计缓存命中。
-6. **供应链两级求解**：先用 GFA/NO 生成粗略候选 lane，再对候选 OD 做真实路网重估和约束裁剪，迭代优化；末端 CVRPTW 用 matrix time/distance 成本矩阵，而非直线距离。
-7. **验收测试**：建立含山区/江河绕行、跨江桥、禁行车型、不可达点的代表性 OD；与商业地图/人工核验路线抽样对比，校验距离、时间、geocode 命中率、不可达处理、缓存和 fallback 率；输出真实路网覆盖率及 provider 数据版本。
+6. **供应链两级求解**：先用 GFA/NO 生成粗略候选 lane，再对候选 OD 做真实路网重估和约束裁剪，迭代优化。厂际：`solve_interplant_fast` 保留已有已开通 lane/承运商、费率结构和硬约束，用真实公里替换/校核 lane 距离，并重算每车/吨/公里费用；不要仅因为地图可达就让优化器开出未签约线路。末端：在 `run_fast_loop` 创建共享 `CachedRoutingService` 并注入 `solve_lastmile_vrp_and_gates`，CVRPTW 的距离和时间成本使用真实矩阵。S&OP calibrator、独立脚本与线上任务统一传递同一配置，避免默认路径又退回估算。
+7. **验收测试**：建立含山区/江河绕行、跨江桥、禁行车型、不可达点的代表性 OD；与商业地图/人工核验路线抽样对比，校验距离、时间、geocode 命中率、不可达处理、缓存和 fallback 率；输出真实路网覆盖率及 provider 数据版本。生产运行若实际 provider=`haversine` 或 fallback 占比非零，应明确失败/阻断，不得静默生成可发布 KPI。测试需从 `run_fast_loop` 入口验证真实 provider 贯穿到末端结果，而不只直接测试注入 routing service 的 VRP 函数。
+
+**两个现存实现注意点**：`CachedRoutingService` 在 GraphHopper/OSRM 不可用或路由请求失败时会自动落回 Haversine；应新增 `require_real_road` 开关，生产默认开启，离线 sandbox 明确标注 approximate。`GraphHopperProvider._map_profile` 把 `van` 映射到 `car`；`truck` profile 出错时还可能尝试 `car`。这对车型限高/限重/禁行有误路由风险。应定义 `van`/`truck` 对应的真实自定义 profile，严禁 truck 请求静默以 car 成功返回；在产品设计允许时，再将车辆高度、重量、长度和危险品属性映射至路由 profile/options。另需核对现有 `truck` custom model 是否正确表达道路实际限制，不能把人为限速近似当成完整的货车禁行规则。
 
 ## 建议的开发顺序与验收
 

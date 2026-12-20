@@ -1,0 +1,12 @@
+case_id: bm_t5b_ftl_consolidation
+description: T5b 干线 FTL 凑整车合运与工厂待发成品滞留基准
+scenario_version: 3.4.3
+scenario_type: SIM
+horizon_start: '2027-01-04T00:00:00'
+horizon_weeks: 12
+timezone: Asia/Shanghai
+currency: CNY
+alx_export_currency: USD
+cny_per_usd: 7.2
+default_country: China
+alx_template_path: data/alx_export_template/sim/带产线切换的太阳能板生产.xlsx

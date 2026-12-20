@@ -1,0 +1,4 @@
+scenario_id: BM_T7_LMO_Baseline
+description: T7 最后一公里 CVRPTW 3 聚类 4 点串点基准
+path_co2_per_unit:
+  VAN_LMO: 0.00024

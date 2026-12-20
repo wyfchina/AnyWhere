@@ -5,40 +5,75 @@ from __future__ import annotations
 import json
 import math
 import re
+import shutil
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 import yaml
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from engine.excel_onboarding import (
+    build_master_excel_template,
+    commit_excel_project,
+    export_bundle_to_master_excel,
+    parse_and_validate_master_excel,
+)
+from engine.project_templates import create_project_from_template, list_project_templates
+from engine import schema_registry as registry
 from engine.scenario_loader import ScenarioOverlay
 from engine.storage.models import ProjectRow, ScenarioRow, SimulationRunRow, SiteRow
-from engine.storage.repository import load_bundle_from_db, sync_case_to_db
-from web.api.bootstrap import sync_workspace_to_db
+from engine.storage.repository import (
+    SCENARIO_TABLE_CSV_FILES,
+    VALID_SCENARIO_TABLES,
+    delete_project_from_db,
+    get_locally_edited_tables,
+    get_scenario_table_schema,
+    load_bundle_from_db,
+    sync_case_to_db,
+    update_scenario_table_in_db,
+)
+from web.api.bootstrap import (
+    import_case_dir_to_db,
+    list_available_examples,
+    load_example_project,
+    sync_workspace_to_db,
+)
 from web.api.config import AppConfig
 from web.api.deps import get_app_config, get_db_session
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
-_VALID_TABLES = {
-    "sites",
-    "products",
-    "bom",
-    "supplier_catalog",
-    "production_lines",
-    "changeover_matrix",
-    "transport_lanes",
-    "inventory_policies",
-    "sourcing_rules",
-    "demand_orders",
-    "facility_expenses",
-    "events",
-    "fleets",
-}
+_VALID_TABLES = set(VALID_SCENARIO_TABLES)
+
+
+class LoadExampleRequest(BaseModel):
+    include_demo_runs: bool = True
+
+
+class CreateProjectRequest(BaseModel):
+    project_id: str = Field(min_length=2, max_length=64)
+    template_id: Literal["blank", "distribution_only", "single_factory_multi_dc", "multi_factory_bom"] = (
+        "distribution_only"
+    )
+    description: str = ""
+    horizon_start: str | None = None
+    horizon_weeks: int = Field(default=12, ge=1, le=104)
+    currency: Literal["CNY", "USD"] = "CNY"
+    alx_export_currency: Literal["USD", "CNY"] = "USD"
+    cny_per_usd: float = Field(default=7.2, gt=0.0, le=50.0)
+    default_country: str = "China"
+
+
+class UpdateTableRequest(BaseModel):
+    rows: list[dict[str, Any]]
+    dry_run: bool = False
+    write_back_csv: bool = False
 
 
 class DeriveScenarioRequest(BaseModel):
@@ -102,6 +137,202 @@ def list_projects(session: Session = Depends(get_db_session)) -> dict[str, Any]:
 @router.post("/sync")
 def sync_projects(cfg: AppConfig = Depends(get_app_config)) -> dict[str, Any]:
     return sync_workspace_to_db(cfg)
+
+
+@router.get("/templates")
+def get_project_templates() -> dict[str, Any]:
+    return {"templates": list_project_templates()}
+
+
+@router.get("/excel-template")
+def download_master_excel_template(
+    template_id: Literal["blank", "distribution_only", "single_factory_multi_dc", "multi_factory_bom"] = Query(
+        default="distribution_only"
+    ),
+    include_sample_rows: bool = Query(default=True),
+) -> Response:
+    data = build_master_excel_template(
+        template_id=template_id,
+        include_sample_rows=include_sample_rows,
+        project_id="my_supply_chain",
+        horizon_weeks=12,
+    )
+    fname = f"anylo_master_template_{template_id}.xlsx"
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@router.post("/import-excel")
+async def import_project_from_excel(
+    file: UploadFile = File(...),
+    project_id: str | None = Form(default=None),
+    description: str | None = Form(default=None),
+    dry_run: bool = Form(default=True),
+    cfg: AppConfig = Depends(get_app_config),
+    session: Session = Depends(get_db_session),
+) -> dict[str, Any]:
+    fname = (file.filename or "").lower()
+    if fname and not fname.endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="请上传 .xlsx 格式的标准主数据工作簿")
+
+    raw_bytes = await file.read()
+    existing_ids = set(session.scalars(select(ProjectRow.project_id)).all())
+
+    try:
+        parsed = parse_and_validate_master_excel(
+            raw_bytes,
+            override_project_id=project_id,
+            override_description=description,
+            existing_project_ids=existing_ids,
+            cases_dir=cfg.cases_dir,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    payload: dict[str, Any] = {
+        "valid": bool(parsed["valid"]),
+        "saved": False,
+        "dry_run": bool(dry_run),
+        "total_errors": int(parsed["total_errors"]),
+        "summary": parsed["summary"],
+        "sheet_reports": parsed["sheet_reports"],
+        "cross_table_errors": parsed["cross_table_errors"],
+        "cross_table_warnings": parsed.get("cross_table_warnings", []),
+        "cross_table_issues": parsed.get("cross_table_issues", []),
+        "project_id": parsed["summary"]["project_id"],
+        "scenarios": [],
+    }
+
+    if dry_run:
+        return payload
+
+    if not parsed["valid"]:
+        all_errs = list(parsed["cross_table_errors"])
+        for rep in parsed["sheet_reports"]:
+            if rep["errors"]:
+                all_errs.append(f"{rep['label_zh']}({rep['table_name']}): {rep['errors'][0]}")
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Excel 主数据校验未通过，已阻止建库",
+                "errors": all_errs[:10],
+                "warnings": list(parsed.get("cross_table_warnings", []))[:10],
+            },
+        )
+
+    case_dir = commit_excel_project(cfg.cases_dir, parsed)
+    imported = import_case_dir_to_db(cfg, case_dir, include_demo_runs=False)
+    payload["saved"] = True
+    payload["project_id"] = imported["project_id"]
+    payload["scenarios"] = imported["scenarios"]
+    payload["case_dir"] = str(case_dir)
+    return payload
+
+
+@router.post("")
+def create_project(
+    req: CreateProjectRequest,
+    cfg: AppConfig = Depends(get_app_config),
+    session: Session = Depends(get_db_session),
+) -> dict[str, Any]:
+    pid = req.project_id.strip()
+    if session.get(ProjectRow, pid) is not None:
+        raise HTTPException(status_code=409, detail=f"工程 ID '{pid}' 已存在于工作区")
+
+    start_dt: datetime | None = None
+    if req.horizon_start and req.horizon_start.strip():
+        try:
+            start_dt = datetime.fromisoformat(req.horizon_start.strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"无效计划起始日期格式: {req.horizon_start}") from exc
+
+    try:
+        case_dir = create_project_from_template(
+            cases_dir=cfg.cases_dir,
+            project_id=pid,
+            template_id=req.template_id,
+            description=req.description,
+            horizon_start=start_dt,
+            horizon_weeks=req.horizon_weeks,
+            currency=req.currency,
+            alx_export_currency=req.alx_export_currency,
+            cny_per_usd=req.cny_per_usd,
+            default_country=req.default_country,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    imported = import_case_dir_to_db(cfg, case_dir, include_demo_runs=False)
+    return {
+        "project_id": imported["project_id"],
+        "template_id": req.template_id,
+        "case_dir": str(case_dir),
+        "scenarios": imported["scenarios"],
+        "runs_imported": imported["runs_imported"],
+    }
+
+
+@router.get("/examples")
+def list_examples(cfg: AppConfig = Depends(get_app_config)) -> dict[str, Any]:
+    return {"examples": list_available_examples(cfg)}
+
+
+@router.post("/examples/{example_id}/load")
+def load_example(
+    example_id: str,
+    req: LoadExampleRequest | None = None,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    include_runs = req.include_demo_runs if req is not None else True
+    try:
+        return load_example_project(cfg, example_id, include_demo_runs=include_runs)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/{project_id}")
+def delete_project(
+    project_id: str,
+    delete_files: bool = Query(default=False),
+    cfg: AppConfig = Depends(get_app_config),
+    session: Session = Depends(get_db_session),
+) -> dict[str, Any]:
+    proj = session.get(ProjectRow, project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail=f"未找到工程: {project_id}")
+    proj_case_dir = Path(proj.case_dir) if proj.case_dir else None
+
+    try:
+        res = delete_project_from_db(cfg.project_db, project_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    files_deleted = False
+    if delete_files and proj_case_dir is not None:
+        resolved_cases = cfg.cases_dir.resolve()
+        expected_dir = (resolved_cases / project_id).resolve()
+        try:
+            is_direct_workspace_project = (
+                proj_case_dir.resolve() == expected_dir
+                and expected_dir.parent == resolved_cases
+                and expected_dir.name not in {"examples", "benchmarks", "templates"}
+                and expected_dir.is_dir()
+            )
+        except OSError:
+            is_direct_workspace_project = False
+        if is_direct_workspace_project:
+            shutil.rmtree(expected_dir)
+            files_deleted = True
+
+    res["files_deleted"] = files_deleted
+    return res
 
 
 @router.get("/{project_id}/scenarios")
@@ -214,7 +445,7 @@ def get_scenario_table_preview(
     scenario_id: str,
     table_name: str,
     offset: int = Query(default=0, ge=0),
-    limit: int = Query(default=100, ge=1, le=500),
+    limit: int = Query(default=100, ge=1, le=5000),
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
     if table_name not in _VALID_TABLES:
@@ -228,13 +459,96 @@ def get_scenario_table_preview(
     total = int(len(df))
     sliced = df.iloc[offset : offset + limit]
     rows = [_clean_record(r) for r in sliced.to_dict("records")]
+    edited_tables = get_locally_edited_tables(cfg.project_db, project_id, scenario_id)
+
+    table_meta: dict[str, Any] | None = None
+    reference_options: dict[str, list[str]] = {}
+    if registry.has_table(table_name):
+        table_meta = registry.describe_table_meta(table_name)
+        for f in registry.get_table(table_name).fields:
+            if not f.references:
+                continue
+            ref_table, _, ref_field = f.references.partition(".")
+            ref_df = getattr(bundle, ref_table, None)
+            if isinstance(ref_df, pd.DataFrame) and ref_field in ref_df.columns:
+                values = {
+                    str(v).strip()
+                    for v in ref_df[ref_field].tolist()
+                    if v is not None and not (isinstance(v, float) and math.isnan(v)) and str(v).strip()
+                }
+                reference_options[f.name] = sorted(values)[:500]
+
     return {
         "project_id": project_id,
         "scenario_id": scenario_id,
         "table_name": table_name,
         "columns": list(df.columns),
+        "column_schema": get_scenario_table_schema(table_name),
+        "table_meta": table_meta,
+        "reference_options": reference_options,
+        "locally_edited": table_name in edited_tables,
+        "csv_file": SCENARIO_TABLE_CSV_FILES.get(table_name, ""),
         "total_rows": total,
         "offset": offset,
         "limit": limit,
         "rows": rows,
     }
+
+
+@router.put("/{project_id}/scenarios/{scenario_id}/tables/{table_name}")
+def update_scenario_table(
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+    req: UpdateTableRequest,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    if table_name not in _VALID_TABLES:
+        raise HTTPException(status_code=400, detail=f"未知表名: {table_name}")
+    try:
+        res = update_scenario_table_in_db(
+            db_url_or_path=cfg.project_db,
+            project_id=project_id,
+            scenario_id=scenario_id,
+            table_name=table_name,
+            rows=req.rows,
+            dry_run=req.dry_run,
+            write_back_csv=req.write_back_csv,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not res["valid"] and not req.dry_run:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "数据校验未通过，已阻止写入",
+                "errors": res["errors"],
+                "warnings": res.get("warnings", []),
+                "report": res.get("report"),
+            },
+        )
+    return res
+
+
+@router.get("/{project_id}/scenarios/{scenario_id}/export-master-excel")
+def export_scenario_master_excel(
+    project_id: str,
+    scenario_id: str,
+    cfg: AppConfig = Depends(get_app_config),
+) -> Response:
+    try:
+        bundle = load_bundle_from_db(cfg.project_db, project_id, scenario_id)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    data = export_bundle_to_master_excel(bundle)
+    safe_pid = re.sub(r"[^A-Za-z0-9_-]+", "_", project_id).strip("_") or "project"
+    safe_sc = re.sub(r"[^A-Za-z0-9_-]+", "_", scenario_id).strip("_") or "scenario"
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{safe_pid}_{safe_sc}_master_data.xlsx"'},
+    )

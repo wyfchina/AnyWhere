@@ -19,6 +19,7 @@ import pandas as pd
 
 from engine.exporters._alx_common import (
     ALX_DATE_FORMAT,
+    DEMAND_DETERMINISTIC_22_HEADERS,
     EVENTS_13_HEADERS,
     GATES_10_HEADERS,
     build_gate_specs,
@@ -173,13 +174,20 @@ def export_case_to_alx_excel(
     bundle: CaseBundle,
     out_path: Path,
     template_path: Path | None = None,
+    benchmark_strict: bool = False,
+    benchmark_backorder_policy: str = "AllowedTotal",
+    benchmark_ftl_min_load_ratio: float | None = None,
+    benchmark_include_fleets: bool = False,
+    benchmark_risk_replications: int | None = None,
 ) -> Path:
     """将通用 ``CaseBundle`` 导出为严格对齐 anyLogistix 3.4.3 74-Sheet 规范的工作簿。"""
     tpl = template_path or Path(bundle.manifest.alx_template_path)
     if not tpl.is_absolute():
-        candidate = bundle.case_dir.parent.parent / tpl
-        if candidate.is_file():
-            tpl = candidate
+        for base_dir in (bundle.case_dir.parent.parent, Path(__file__).resolve().parents[2]):
+            candidate = base_dir / tpl
+            if candidate.is_file():
+                tpl = candidate
+                break
     if not tpl.is_file():
         raise FileNotFoundError(f"缺少原生模板基准文件: {tpl}")
 
@@ -409,9 +417,14 @@ def export_case_to_alx_excel(
             continue
         co_idx += 1
         cid = f"CO_{co_idx:02d}_{f_sku}_TO_{t_sku}"
-        mode_h = round(float(r["changeover_minutes"]) / 60.0, 3)
-        min_h = round(mode_h * 0.75, 3)
-        max_h = round(mode_h * 1.35, 3)
+        if benchmark_strict:
+            mode_h = max(0.001, round(float(r["changeover_minutes"]) / 60.0, 4))
+            min_h = max(0.0005, round(mode_h * 0.999, 4))
+            max_h = round(max(mode_h + 0.0001, mode_h * 1.001), 4)
+        else:
+            mode_h = round(float(r["changeover_minutes"]) / 60.0, 3)
+            min_h = round(mode_h * 0.75, 3)
+            max_h = round(mode_h * 1.35, 3)
         cost_ccy = round(to_export_ccy(float(r["changeover_cost_cny"]), bundle), 2)
         co_excel_rows.append(
             [
@@ -490,6 +503,8 @@ def export_case_to_alx_excel(
         sku_id = str(r["sku_id"])
         configured_inv.add((fac_id, sku_id))
         ss_min = float(r["safety_stock_s"])
+        ss_extra = 0.0 if benchmark_strict else round(ss_min * 0.35, 1)
+        min_split = 0.99 if benchmark_strict else 1.0
         inv_excel_rows.append(
             [
                 f"Inventory {inv_idx}",
@@ -501,7 +516,7 @@ def export_case_to_alx_excel(
                 "Min",
                 ss_min,
                 "Safety stock",
-                round(ss_min * 0.35, 1),
+                ss_extra,
                 float(r["initial_on_hand"]),
                 False,
                 1.0,
@@ -509,7 +524,7 @@ def export_case_to_alx_excel(
                 "Quantity",
                 0.0,
                 "day",
-                1.0,
+                min_split,
                 "(All periods)",
                 "Include",
             ]
@@ -521,6 +536,7 @@ def export_case_to_alx_excel(
             if (fid, sku_id) in configured_inv:
                 continue
             inv_idx += 1
+            min_split = 0.99 if benchmark_strict else 1.0
             inv_excel_rows.append(
                 [
                     f"Inventory {inv_idx}",
@@ -540,7 +556,7 @@ def export_case_to_alx_excel(
                     "Quantity",
                     0.0,
                     "day",
-                    1.0,
+                    min_split,
                     "(All periods)",
                     "Include",
                 ]
@@ -561,6 +577,11 @@ def export_case_to_alx_excel(
     # 11. Vehicle Types & Paths（完全由 transport_lanes 动态生成）
     lanes_df = bundle.transport_lanes
     avg_upp = float(products_df["units_per_pallet"].mean()) if not products_df.empty else 30.0
+    avg_wt_kg = (
+        float(products_df["unit_weight_kg"].mean())
+        if not products_df.empty and "unit_weight_kg" in products_df.columns
+        else 1.0
+    )
     vt_rows: list[list[Any]] = []
     path_rows: list[list[Any]] = []
     if not lanes_df.empty:
@@ -573,11 +594,30 @@ def export_case_to_alx_excel(
             speed_kmh = max(30.0, min(95.0, round(float((dists / trs).mean()), 1)))
             vt_rows.append([vname, vname, cap_pcs, "pcs", "Value", "Value", speed_kmh, "km/h"])
 
-            avg_cost_cny = (
-                float(grp["fixed_trip_cost_cny"].mean()) / max(1.0, cap_pcs * max(1.0, float(dists.mean())))
-                + float(grp["rate_per_km_cny"].mean()) / max(1.0, cap_pcs)
-            )
-            cost_per_unit_km = max(0.0005, round(to_export_ccy(avg_cost_cny, bundle), 5))
+            if benchmark_strict:
+                is_pure_per_kg = (
+                    "rate_type" in grp.columns
+                    and set(grp["rate_type"].astype(str).str.upper()) <= {"PER_KG_WITH_MIN"}
+                    and float(grp["fixed_trip_cost_cny"].astype(float).abs().max()) < 1e-9
+                    and float(grp["min_charge_cny"].astype(float).abs().max()) < 1e-9
+                )
+                if is_pure_per_kg and "rate_per_kg_cny" in grp.columns:
+                    raw_cny_per_unit_km = float(
+                        (grp["rate_per_kg_cny"].astype(float) * avg_wt_kg / dists.clip(lower=1.0)).mean()
+                    )
+                    cost_per_unit_km = max(0.0001, round(to_export_ccy(raw_cny_per_unit_km, bundle), 6))
+                else:
+                    avg_cost_cny = (
+                        float(grp["fixed_trip_cost_cny"].mean()) / max(1.0, cap_pcs * max(1.0, float(dists.mean())))
+                        + float(grp["rate_per_km_cny"].mean()) / max(1.0, cap_pcs)
+                    )
+                    cost_per_unit_km = max(0.0005, round(to_export_ccy(avg_cost_cny, bundle), 5))
+            else:
+                avg_cost_cny = (
+                    float(grp["fixed_trip_cost_cny"].mean()) / max(1.0, cap_pcs * max(1.0, float(dists.mean())))
+                    + float(grp["rate_per_km_cny"].mean()) / max(1.0, cap_pcs)
+                )
+                cost_per_unit_km = max(0.0005, round(to_export_ccy(avg_cost_cny, bundle), 5))
             co2_val = float(bundle.path_co2_per_unit.get(vname, 0.0))
             path_rows.append(
                 [
@@ -598,7 +638,7 @@ def export_case_to_alx_excel(
                     "Value",
                     0.0,
                     "day",
-                    False,
+                    bool(benchmark_strict),
                     vname,
                     "(All periods)",
                     f"{vname}_RATE",
@@ -618,28 +658,55 @@ def export_case_to_alx_excel(
         ship_idx = 0
 
         if not sup_lanes.empty:
-            for (vtype, cutoff), grp in sup_lanes.groupby(["vehicle_type", "cutoff_time_hhmm"], sort=False):
-                ship_idx += 1
-                sid = f"Shipping {ship_idx}"
-                end_t = f"{str(cutoff).strip()}:00" if len(str(cutoff).strip()) == 5 else "23:59:00"
-                ship_rows.append(
-                    [
-                        sid,
-                        "(All suppliers)",
-                        "(All products)",
-                        str(vtype),
-                        "ShippingPolicyLTL",
-                        "Forbid partial delivery",
-                        False,
-                        "FIFO",
-                        "00:00:00",
-                        end_t,
-                        "(All periods)",
-                        "Include",
-                    ]
-                )
-                for dest_id in sorted({str(x) for x in grp["dest_site_id"].tolist()}):
-                    ship_dest_rows.append([sid, dest_id])
+            sup_groups = list(sup_lanes.groupby(["vehicle_type", "cutoff_time_hhmm"], sort=False))
+            if len(sup_groups) == 1:
+                for (vtype, cutoff), grp in sup_groups:
+                    ship_idx += 1
+                    sid = f"Shipping {ship_idx}"
+                    end_t = f"{str(cutoff).strip()}:00" if len(str(cutoff).strip()) == 5 else "23:59:00"
+                    ship_rows.append(
+                        [
+                            sid,
+                            "(All suppliers)",
+                            "(All products)",
+                            str(vtype),
+                            "ShippingPolicyLTL",
+                            "Forbid partial delivery",
+                            False,
+                            "FIFO",
+                            "00:00:00",
+                            end_t,
+                            "(All periods)",
+                            "Include",
+                        ]
+                    )
+                    for dest_id in sorted({str(x) for x in grp["dest_site_id"].tolist()}):
+                        ship_dest_rows.append([sid, dest_id])
+            else:
+                for (orig_id, vtype, cutoff), grp in sup_lanes.groupby(
+                    ["origin_site_id", "vehicle_type", "cutoff_time_hhmm"], sort=False
+                ):
+                    ship_idx += 1
+                    sid = f"Shipping {ship_idx}"
+                    end_t = f"{str(cutoff).strip()}:00" if len(str(cutoff).strip()) == 5 else "23:59:00"
+                    ship_rows.append(
+                        [
+                            sid,
+                            str(orig_id),
+                            "(All products)",
+                            str(vtype),
+                            "ShippingPolicyLTL",
+                            "Forbid partial delivery",
+                            False,
+                            "FIFO",
+                            "00:00:00",
+                            end_t,
+                            "(All periods)",
+                            "Include",
+                        ]
+                    )
+                    for dest_id in sorted({str(x) for x in grp["dest_site_id"].tolist()}):
+                        ship_dest_rows.append([sid, dest_id])
 
         if not other_lanes.empty:
             for (org, vtype, cutoff), grp in other_lanes.groupby(
@@ -647,17 +714,34 @@ def export_case_to_alx_excel(
             ):
                 ship_idx += 1
                 sid = f"Shipping {ship_idx}"
-                start_t = "06:00:00" if site_type_map.get(str(org)) == "FACTORY" else "07:00:00"
-                end_t = f"{str(cutoff).strip()}:00" if len(str(cutoff).strip()) == 5 else "19:00:00"
+                if benchmark_strict:
+                    start_t = "00:00:00"
+                    end_t = "23:59:00"
+                else:
+                    start_t = "06:00:00" if site_type_map.get(str(org)) == "FACTORY" else "07:00:00"
+                    end_t = f"{str(cutoff).strip()}:00" if len(str(cutoff).strip()) == 5 else "19:00:00"
+                tmodes = (
+                    {str(x).upper() for x in grp["transport_mode"].tolist()}
+                    if "transport_mode" in grp.columns
+                    else set()
+                )
+                if benchmark_strict and benchmark_ftl_min_load_ratio is not None and "FTL" in tmodes:
+                    ship_type = "ShippingPolicyFTL"
+                    col1: Any = "Min load ratio"
+                    col2: Any = float(benchmark_ftl_min_load_ratio)
+                else:
+                    ship_type = "ShippingPolicyLTL"
+                    col1 = "Forbid partial delivery"
+                    col2 = False
                 ship_rows.append(
                     [
                         sid,
                         str(org),
                         "(All products)",
                         str(vtype),
-                        "ShippingPolicyLTL",
-                        "Forbid partial delivery",
-                        False,
+                        ship_type,
+                        col1,
+                        col2,
                         "FIFO",
                         start_t,
                         end_t,
@@ -673,7 +757,7 @@ def export_case_to_alx_excel(
 
     # 12B. Fleets / Loading and Unloading Gates / Time Windows（原生 LMO 支持）
     fleet_rows: list[list[Any]] = []
-    if not bundle.fleets.empty:
+    if (not benchmark_strict or benchmark_include_fleets) and not bundle.fleets.empty:
         for f_idx, (_, fr) in enumerate(bundle.fleets.iterrows(), 1):
             fleet_rows.append(
                 [
@@ -735,47 +819,94 @@ def export_case_to_alx_excel(
     if not dem_df.empty:
         grouped_dem = dem_df.groupby(["customer_id", "sku_id"], sort=False)
         for dem_idx, ((cid, sku), sub) in enumerate(grouped_dem, 1):
-            q_min = round(float(sub["order_qty"].min()), 1)
-            q_max = round(float(sub["order_qty"].max()), 1)
-            q_mode = round(float(sub["order_qty"].mean()), 1)
-            if q_max <= q_min:
-                q_max = round(q_min + 1.0, 1)
-            q_mode = min(max(q_mode, q_min), q_max)
-
-            avg_int = max(2.0, round(horizon_days / max(1, len(sub)), 1))
-            int_min = round(avg_int * 0.75, 1)
-            int_max = round(avg_int * 1.25, 1)
             rev_ccy = round(to_export_ccy(prod_val_map.get(str(sku), 100.0) * 1.25, bundle), 2)
-            demand_rows.append(
-                [
-                    f"Demand {dem_idx}",
-                    str(cid),
-                    str(sku),
-                    "PeriodicDemand",
-                    "First occurrence",
-                    "Random time within interval",
-                    "Order interval, days",
-                    "Uniform",
-                    "Min Max",
-                    int_min,
-                    int_max,
-                    "Quantity",
-                    "Triangular",
-                    "Min Max Mode",
-                    q_min,
-                    q_max,
-                    q_mode,
-                    "(All periods)",
-                    rev_ccy,
-                    ccy,
-                    3.0,
-                    "day",
-                    1.0,
-                    "AllowedTotal",
-                    "Include",
-                ]
-            )
-    _replace_sheet_rows(wb, "Demand", demand_rows)
+            if benchmark_strict:
+                sub_s = sub.copy()
+                sub_s["_c_dt"] = pd.to_datetime(sub_s["order_created_at"])
+                sub_s = sub_s.sort_values("_c_dt")
+                if len(sub_s) > 1:
+                    diffs_d = sub_s["_c_dt"].diff().dropna().dt.total_seconds() / 86400.0
+                    interval_days = round(float(diffs_d.median()), 4)
+                else:
+                    interval_days = round(horizon_days, 4)
+                qty_val = round(float(sub_s["order_qty"].mean()), 4)
+                if "customer_due_at" in sub_s.columns and sub_s["customer_due_at"].notna().all():
+                    elt_series = (
+                        pd.to_datetime(sub_s["customer_due_at"]) - sub_s["_c_dt"]
+                    ).dt.total_seconds() / 86400.0
+                    elt_days = round(max(0.5, float(elt_series.mean())), 3)
+                else:
+                    elt_days = 3.0
+                demand_rows.append(
+                    [
+                        f"Demand {dem_idx}",
+                        str(cid),
+                        str(sku),
+                        "PeriodicDemand",
+                        "First occurrence",
+                        "First day",
+                        "Order interval, days",
+                        "Value",
+                        "Value",
+                        interval_days,
+                        "Quantity",
+                        "Value",
+                        "Value",
+                        qty_val,
+                        "(All periods)",
+                        rev_ccy,
+                        ccy,
+                        elt_days,
+                        "day",
+                        1.0,
+                        benchmark_backorder_policy,
+                        "Include",
+                    ]
+                )
+            else:
+                q_min = round(float(sub["order_qty"].min()), 1)
+                q_max = round(float(sub["order_qty"].max()), 1)
+                q_mode = round(float(sub["order_qty"].mean()), 1)
+                if q_max <= q_min:
+                    q_max = round(q_min + 1.0, 1)
+                q_mode = min(max(q_mode, q_min), q_max)
+
+                avg_int = max(2.0, round(horizon_days / max(1, len(sub)), 1))
+                int_min = round(avg_int * 0.75, 1)
+                int_max = round(avg_int * 1.25, 1)
+                demand_rows.append(
+                    [
+                        f"Demand {dem_idx}",
+                        str(cid),
+                        str(sku),
+                        "PeriodicDemand",
+                        "First occurrence",
+                        "Random time within interval",
+                        "Order interval, days",
+                        "Uniform",
+                        "Min Max",
+                        int_min,
+                        int_max,
+                        "Quantity",
+                        "Triangular",
+                        "Min Max Mode",
+                        q_min,
+                        q_max,
+                        q_mode,
+                        "(All periods)",
+                        rev_ccy,
+                        ccy,
+                        3.0,
+                        "day",
+                        1.0,
+                        "AllowedTotal",
+                        "Include",
+                    ]
+                )
+    if benchmark_strict:
+        _replace_sheet_rows(wb, "Demand", demand_rows, new_headers=DEMAND_DETERMINISTIC_22_HEADERS)
+    else:
+        _replace_sheet_rows(wb, "Demand", demand_rows)
 
     # 14. Facility Expenses（8 列）
     exp_rows: list[list[Any]] = []
@@ -866,6 +997,15 @@ def export_case_to_alx_excel(
                 else horizon_end
             )
             row[2].number_format = ALX_DATE_FORMAT
+        elif exp_name == "Risk analysis" and benchmark_risk_replications is not None:
+            if prop_name == "replicationsNumber":
+                row[2].value = float(benchmark_risk_replications)
+            elif prop_name == "failureServiceLevel":
+                row[2].value = 0.96
+            elif prop_name == "recoveryServiceLevel":
+                row[2].value = 0.98
+            elif prop_name == "targetStatName":
+                row[2].value = "Service Level by Products"
 
     ws_met = wb["Experiment Metrics"]
     for row in ws_met.iter_rows(min_row=2):

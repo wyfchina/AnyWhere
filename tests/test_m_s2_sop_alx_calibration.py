@@ -24,7 +24,7 @@ from web.api.config import AppConfig
 from web.api.main import create_app
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-SANDBOX_CASE = ROOT_DIR / "cases" / "sandbox_24w"
+SANDBOX_CASE = ROOT_DIR / "cases" / "examples" / "sandbox_24w"
 REAL_ALX_NO_DIR = ROOT_DIR / "output" / "alx" / "sandbox_24w" / "outputs" / "no" / "consensus_18m"
 
 

@@ -1,0 +1,11 @@
+﻿facility_id,expense_type,value_cny,time_unit,product_unit,time_period
+DC_EAST,otherCost,600.0,day,,(All periods)
+DC_EAST,carryingCost,0.35,day,pcs,(All periods)
+DC_EAST,facilityCost,0.5,day,pcs,(All periods)
+DC_NORTH,otherCost,600.0,day,,(All periods)
+DC_NORTH,carryingCost,0.35,day,pcs,(All periods)
+DC_NORTH,facilityCost,0.5,day,pcs,(All periods)
+PLT_EAST,otherCost,1200.0,day,,(All periods)
+PLT_EAST,carryingCost,0.25,day,pcs,(All periods)
+PLT_NORTH,otherCost,1200.0,day,,(All periods)
+PLT_NORTH,carryingCost,0.25,day,pcs,(All periods)

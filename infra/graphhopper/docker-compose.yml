@@ -1,0 +1,14 @@
+services:
+  graphhopper:
+    image: israelhikingmap/graphhopper@sha256:2a0a2a373f1762123b01fb0f9db65526cf4ce96a3816f3609e9a8b607c336792
+    container_name: anylo-graphhopper
+    ports:
+      - "8989:8989"
+    volumes:
+      - ./data:/data
+      - ./custom_models:/graphhopper/custom_models:ro
+      - ./config.yml:/graphhopper/config.yml:ro
+    environment:
+      - JAVA_OPTS=-Xmx8g -Xms1g
+    command: --config /graphhopper/config.yml --input /data/region-corridor-turn-aware-2026-12-20.osm.pbf --graph-cache /data/corridor-gh-flex-2026-12-20
+    restart: unless-stopped

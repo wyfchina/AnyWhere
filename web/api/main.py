@@ -13,7 +13,20 @@ from fastapi.staticfiles import StaticFiles
 from web.api.bootstrap import sync_workspace_to_db
 from web.api.config import AppConfig, get_config
 from web.api.jobs import JobManager
-from web.api.routers import analytics, jobs, projects, reports, runs, simio, sop, studio, twin
+from web.api.routers import (
+    analytics,
+    des,
+    governance,
+    jobs,
+    projects,
+    reports,
+    routing,
+    runs,
+    simio,
+    sop,
+    studio,
+    twin,
+)
 
 
 def create_app(config: AppConfig | None = None) -> FastAPI:
@@ -67,6 +80,9 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     api_router.include_router(simio.router)
     api_router.include_router(twin.router)
     api_router.include_router(sop.router)
+    api_router.include_router(routing.router)
+    api_router.include_router(des.router)
+    api_router.include_router(governance.router)
 
     app.include_router(api_router)
 

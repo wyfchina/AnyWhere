@@ -1,0 +1,43 @@
+scenario_id: BM_T8_Risk_Baseline
+description: T8 风险分析4态概率断供对标基准（早停8天p=0.50 + 晚停12天p=0.50）
+path_co2_per_unit:
+  TRUCK_5T_LTL: 0.00024
+events:
+- event_id: EVT_T8_EARLY_STOP
+  name: T8_Early_Outage
+  event_type: FacilityStateChange
+  target_kind: Object
+  target_object: PLT_01
+  new_state: Temporarily closed
+  occurrence_type: Date
+  occurrence_at: '2027-01-24T00:00:00'
+  probability: 0.5
+- event_id: EVT_T8_EARLY_OPEN
+  name: T8_Early_Recover
+  event_type: FacilityStateChange
+  target_kind: Object
+  target_object: PLT_01
+  new_state: Open
+  occurrence_type: Delay
+  delay_days: 8.0
+  trigger: T8_Early_Outage
+  probability: 1.0
+- event_id: EVT_T8_LATE_STOP
+  name: T8_Late_Outage
+  event_type: FacilityStateChange
+  target_kind: Object
+  target_object: PLT_01
+  new_state: Temporarily closed
+  occurrence_type: Date
+  occurrence_at: '2027-02-21T00:00:00'
+  probability: 0.5
+- event_id: EVT_T8_LATE_OPEN
+  name: T8_Late_Recover
+  event_type: FacilityStateChange
+  target_kind: Object
+  target_object: PLT_01
+  new_state: Open
+  occurrence_type: Delay
+  delay_days: 12.0
+  trigger: T8_Late_Outage
+  probability: 1.0

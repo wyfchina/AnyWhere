@@ -1,0 +1,12 @@
+case_id: bm_t4_bom_shortage
+description: T4 双原料 BOM 齐套与长提前期关键件缺料阻塞基准
+scenario_version: 3.4.3
+scenario_type: SIM
+horizon_start: '2027-01-04T00:00:00'
+horizon_weeks: 12
+timezone: Asia/Shanghai
+currency: CNY
+alx_export_currency: USD
+cny_per_usd: 7.2
+default_country: China
+alx_template_path: data/alx_export_template/sim/带产线切换的太阳能板生产.xlsx

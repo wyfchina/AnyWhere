@@ -16,13 +16,16 @@ from engine.sop import (
     FirmWorkOrderLock,
     MonthlyActualRecord,
     PreviousPlanBaseline,
+    SolverPreference,
     SopRunConfig,
     SopStrategyPreset,
     TimeGranularity,
     apply_monthly_snapshot_to_sop,
     build_sop_data_package,
     compare_sop_strategies,
+    diagnose_sop_infeasibility,
     evaluate_plan_vs_actual,
+    probe_available_solvers,
     run_representative_week_calibration,
     solve_sop_plan,
 )
@@ -50,6 +53,11 @@ class SopPlanRequest(BaseModel):
     churn_penalty_cny_per_unit: float = Field(default=0.0, ge=0.0)
     firm_work_orders: list[FirmWorkOrderLock] = Field(default_factory=list)
     previous_plan_baseline: PreviousPlanBaseline | None = None
+    solver_preference: SolverPreference = "AUTO"
+    mip_gap: float = Field(default=0.005, ge=0.0, le=0.5)
+    time_limit_seconds: float = Field(default=120.0, gt=0.0, le=3600.0)
+    strict_hard_constraints: bool = False
+    require_full_demand_fulfillment: bool = False
 
 
 class SopCalibrateRequest(BaseModel):
@@ -163,6 +171,8 @@ def sop_meta(
             "monthly_demand_plan": int(len(pkg.monthly_demand_plan)),
         },
         "available_alx_no_sources": _discover_no_result_sources(cfg, project_id=project_id),
+        "available_solvers": probe_available_solvers(),
+        "default_solver": "AUTO",
     }
 
 
@@ -223,6 +233,11 @@ def sop_run_plan(
             churn_penalty_cny_per_unit=req.churn_penalty_cny_per_unit,
             firm_work_orders=req.firm_work_orders,
             previous_plan_baseline=req.previous_plan_baseline,
+            solver_preference=req.solver_preference,
+            mip_gap=req.mip_gap,
+            time_limit_seconds=req.time_limit_seconds,
+            strict_hard_constraints=req.strict_hard_constraints,
+            require_full_demand_fulfillment=req.require_full_demand_fulfillment,
         )
         active = results[req.strategy]
         strategies_payload = {
@@ -233,6 +248,7 @@ def sop_run_plan(
                 "heatmap": res.to_heatmap_records(),
                 "stability_metrics": res.stability_metrics,
                 "diagnostics": res.diagnostics,
+                "iis_report": res.iis_report,
                 "plan_baseline": res.to_previous_baseline(f"{req.scenario_id}_{st}").model_dump(),
             }
             for st, res in results.items()
@@ -257,6 +273,11 @@ def sop_run_plan(
             granularity=req.granularity,
             demand_version=req.demand_version,
             strategy=req.strategy,
+            solver_preference=req.solver_preference,
+            mip_gap=req.mip_gap,
+            time_limit_seconds=req.time_limit_seconds,
+            strict_hard_constraints=req.strict_hard_constraints,
+            require_full_demand_fulfillment=req.require_full_demand_fulfillment,
             frozen_months=req.frozen_months,
             slushy_months=req.slushy_months,
             churn_penalty_cny_per_unit=req.churn_penalty_cny_per_unit,
@@ -277,12 +298,69 @@ def sop_run_plan(
             "heatmap": res.to_heatmap_records(),
             "stability_metrics": res.stability_metrics,
             "diagnostics": res.diagnostics,
+            "iis_report": res.iis_report,
             "plan_baseline": res.to_previous_baseline(f"{req.scenario_id}_{req.strategy}").model_dump(),
         },
         "calibration": calibration_info,
         "snapshot_meta": snapshot_meta,
         "periods": [m.month_id for m in pkg.periods_monthly],
         "summary": res.summary,
+    }
+
+
+class SopDiagnoseIisRequest(BaseModel):
+    project_id: str
+    scenario_id: str
+    horizon_months: int = Field(default=18, ge=1, le=36)
+    granularity: TimeGranularity = "monthly_18"
+    demand_version: str = "CONSENSUS"
+    strategy: SopStrategyPreset = "mip_optimal"
+    solver_preference: SolverPreference = "AUTO"
+    require_full_demand_fulfillment: bool = True
+    calibrated_line_ratios: dict[str, float] = Field(default_factory=dict)
+    frozen_months: int = Field(default=0, ge=0, le=12)
+    firm_work_orders: list[FirmWorkOrderLock] = Field(default_factory=list)
+    previous_plan_baseline: PreviousPlanBaseline | None = None
+
+
+@router.post("/diagnose-iis")
+def sop_diagnose_iis(
+    req: SopDiagnoseIisRequest,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """在严格硬约束口径下执行不可行冲突核（IIS / Conflict Refiner）溯源并返回中文业务诊断。"""
+    try:
+        bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=f"未找到工程或场景: {exc}") from exc
+
+    pkg = build_sop_data_package(
+        bundle,
+        horizon_months=req.horizon_months,
+        demand_version=req.demand_version,
+    )
+    _apply_line_ratios(pkg, req.calibrated_line_ratios)
+    report = diagnose_sop_infeasibility(
+        bundle=bundle,
+        config=SopRunConfig(
+            horizon_months=req.horizon_months,
+            granularity=req.granularity,
+            demand_version=req.demand_version,
+            strategy=req.strategy,
+            solver_preference=req.solver_preference,
+            strict_hard_constraints=True,
+            require_full_demand_fulfillment=req.require_full_demand_fulfillment,
+            frozen_months=req.frozen_months,
+            firm_work_orders=req.firm_work_orders,
+            previous_plan_baseline=req.previous_plan_baseline,
+        ),
+        sop_package=pkg,
+    )
+    return {
+        "project_id": req.project_id,
+        "scenario_id": req.scenario_id,
+        "strategy": req.strategy,
+        **report,
     }
 
 

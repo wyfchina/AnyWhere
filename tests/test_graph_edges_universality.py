@@ -26,7 +26,7 @@ from engine.sop import (
 from scripts.generate_network_100x12_case import generate_network_100x12_case
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-SANDBOX_CASE = ROOT_DIR / "cases" / "sandbox_24w"
+SANDBOX_CASE = ROOT_DIR / "cases" / "examples" / "sandbox_24w"
 
 
 def test_graph_edge_contracts_deny_by_default_and_legacy_deprecation(tmp_path: Path) -> None:

@@ -1,0 +1,3 @@
+﻿facility_id,sku_id,initial_on_hand,safety_stock_s,target_max_S,annual_holding_rate,stockout_penalty_cny_per_unit
+DC_01,FG_A,200.0,120.0,200.0,0.18,50.0
+PLT_01,RM_01,160.0,80.0,160.0,0.18,20.0

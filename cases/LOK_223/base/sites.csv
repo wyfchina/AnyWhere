@@ -1,0 +1,11 @@
+﻿site_id,site_name,site_type,latitude,longitude,timezone,open_hours_json,dock_gates_count,city,region,country
+SUP_MAT_A,主原料供应商,SUPPLIER,31.57,120.3,Asia/Shanghai,"{""shipping"": ""07:00-21:00"", ""receiving"": ""07:00-21:00""}",2,无锡,华东,China
+SUP_MAT_B,备份原料供应商,SUPPLIER,36.65,117.12,Asia/Shanghai,"{""shipping"": ""07:00-21:00"", ""receiving"": ""07:00-21:00""}",2,济南,华北,China
+PLT_EAST,华东制造厂,FACTORY,31.3,120.6,Asia/Shanghai,"{""shipping"": ""07:00-21:00"", ""receiving"": ""07:00-21:00""}",4,苏州,华东,China
+PLT_NORTH,华北制造厂,FACTORY,39.12,117.2,Asia/Shanghai,"{""shipping"": ""07:00-21:00"", ""receiving"": ""07:00-21:00""}",4,天津,华北,China
+DC_EAST,华东分拨仓,DC,31.23,121.47,Asia/Shanghai,"{""shipping"": ""07:00-21:00"", ""receiving"": ""07:00-21:00""}",4,上海,华东,China
+DC_NORTH,华北分拨仓,DC,39.9,116.4,Asia/Shanghai,"{""shipping"": ""07:00-21:00"", ""receiving"": ""07:00-21:00""}",4,北京,华北,China
+CUST_E1,上海核心客户,CUSTOMER,31.18,121.42,Asia/Shanghai,"{""shipping"": ""07:00-21:00"", ""receiving"": ""07:00-21:00""}",2,上海,华东,China
+CUST_E2,杭州区域客户,CUSTOMER,30.27,120.15,Asia/Shanghai,"{""shipping"": ""07:00-21:00"", ""receiving"": ""07:00-21:00""}",2,杭州,华东,China
+CUST_N1,北京核心客户,CUSTOMER,39.85,116.32,Asia/Shanghai,"{""shipping"": ""07:00-21:00"", ""receiving"": ""07:00-21:00""}",2,北京,华北,China
+CUST_N2,天津区域客户,CUSTOMER,39.13,117.2,Asia/Shanghai,"{""shipping"": ""07:00-21:00"", ""receiving"": ""07:00-21:00""}",2,天津,华北,China

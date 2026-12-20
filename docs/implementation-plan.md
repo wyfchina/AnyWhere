@@ -1,0 +1,290 @@
+# Review Findings Implementation Plan
+
+基于 `docs/review-findings-handoff.md`。执行约束：遵守 `GEMINI.md` 与项目技能；保留当前工作树中的既有变更；每阶段记录证据、命令和未决事项；不修改只读参考资料和原始数据。
+
+## 阶段与验收
+
+
+
+| 阶段   | 范围与交付                                                 | 验收条件                                                                                                   | 状态                                                                                                    |
+| ---- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| P0.1 | 修正 ALX OTIF 字段选择；补充订单级字段优先级回归测试；核验 T1–T4 业务验收与自动门禁的差异 | 产品级 `mean` 不参与订单 OTIF；测试覆盖缺字段与字段冲突；严格同定义仍需逐订单履约数据佐证                                                    | 部分完成                                                                                                  |
+| P0.2 | 修复 T8 风险评估完整性：复制数 / 输入配置校验、TTR 缺失和截尾语义、关键比较缺项不得 PASS  | T8a/T8b 的门禁和报告逐项展示 n、定义、TTR；不完整返回 `INCOMPLETE`；边界测试覆盖                                                  | 完成（当前 P0.2 用例）                                                                                        |
+| P1   | 建立 KPI 口径清单 / 注册表并逐项核对成本、库存、运输、服务水平与风险统计              | 每项有分子分母、时间窗、单位、来源、缺失策略及针对性测试；未对齐项不得自动比较                                                                | 待开始                                                                                                   |
+| P2.1 | 厂际干线与末端配送接入真实道路距离 / 时间，以自托管 GraphHopper 为首选           | provider/profile/map snapshot 可追溯；坐标校验、缓存、超时、不可达处理；生产模式路由失败 fail-closed；两类求解均使用真实路网                    | 完成（已验证沪苏覆盖范围；扩大地域前不得用于全国生产）                                                                           |
+| P2.2 | 治理能力按规则控制面、证据分析层、只读解释层分层演进                            | 确定性规则仍为审批 / 合规权威；归因带证据和不确定性；LLM 不改数、不自动审批；先有可评测事故集                                                     | 完成（确定性只读分析与合成事故集；真实事故评测扩展待业务标注）                                                                       |
+| P3   | 建立统一输入 schema 驱动的建模体验：表格化维护为主、Excel 导入导出兼容、AI 仅生成待审草稿 | 多入口映射到同一 canonical schema 和同一校验器；错误定位到表 / 行 / 字段；未经确认且未通过校验的数据不能运行（**硬阻断，不提供任何强制运行选项**）；AI 不可绕过校验或直接运行 | **范围已确认**（2026-12-20：Q1-A 六类实体、Q2-A S\&OP 不纳入首期、Q6-A `engine/schema_registry.py`、Q8-A 零破坏迁移）；P3.1 待实现 |
+
+### P3 交接与执行约定
+
+
+
+* **主规格**：`docs/input-experience-spec.md`。本阶段以该规格作为开发和验收依据；如实现中发现其与现有代码 / 已确认业务契约冲突，开发 Agent 先提交差异与建议，不静默改变产品边界。
+
+* **开发 Agent 必读文件**：`GEMINI.md`、本文件、`docs/input-experience-spec.md`、`docs/data-dictionary.md`、`docs/engine-design.md`、`docs/solution-design.md`、`docs/roadmap.md`。涉及 18 个月 S\&OP 入口时再读 `docs/sop-18m-design.md`。
+
+* **首轮交接**：先交现状调用链和文件清单、规格差距表、分片计划、数据兼容 / 迁移及回滚方案、测试计划与未决问题；确认范围后再实现。具体字段见专项规格第 8 节。
+
+* **交接清单**：首轮必交 —— 现状调用链与涉及文件、规格差距表、实施切片、数据兼容 / 迁移与回滚方案、测试计划、未决问题；实现后逐切片交变更清单、测试命令与实测结果、UI 验证证据、已知限制。
+
+* **实现交付**：逐切片列变更文件、API/schema 兼容性、真实执行的测试命令与结果、UI 可复现步骤 / 截图（适用时）、已知限制和未完成项。ALX live 测试须隔离且不得作为默认离线测试依赖。
+
+* **复核责任**：开发 Agent 提交实现及证据后，由我按专项规格第 9 节逐项独立复核，包括代码 / 契约走查、测试结果、UI 主流程和旧案例 / Excel 兼容性；未验证或被阻塞的验收项不得记 PASS，P3 未全部满足前不标记完成。
+
+* **默认产品决策**：首期优先完成站点、产品、订单、运输车道、库存策略和场景参数的表格化维护；Excel 保留；AI 接入不是 P3 首期前置条件，只允许待审草稿且必须经过同一确定性校验。冲突行默认预览后拒绝隐式覆盖。需变更这些默认值时由产品方明确确认。
+
+* **运行门禁（2026-12-20 依评审定稿，硬性）**：存在任一 `ERROR`、数据版本未确认、或存在本地未回写编辑时，运行入口一律拒绝启动，**不提供任何 “仍要运行 / 强制运行” 选项**；`WARNING` 只能展示与留痕，不得作为放行依据。实现中若出现可绕过 `ERROR` 或未确认状态的开关，视为验收失败。
+
+* **数据契约权威（2026-12-20 依评审定稿，落点已确认 Q6-A）**：以**规范字段模型**为唯一业务真相源，落点 `engine/schema_registry.py`；ORM、Pydantic、CaseBundle、Excel 工作簿一律降级为持久化 / 交换映射，**不得另立运行时业务规则**。**职责边界**：字段模型是规则的唯一定义来源，统一校验服务只**执行**这些规则，不得维护第二份规则定义；执行层发现规则缺失只能提出登记请求，不得就地硬编码。字段定义、校验逻辑、映射冲突按 `docs/p3-input-experience-handoff.md` §2.1 的裁决规则处理，冲突未裁决前不得实现。
+
+* **校验严重级别与冲突交互（2026-12-20 依评审定稿）**：`ERROR` 阻断保存 / 确认 / 运行；`WARNING` 不阻断但必须展示留痕；`INFO` 仅提示。首期主键 / 唯一键冲突**整批拒绝**，不提供覆盖 / 跳过 / 合并。详见 handoff §2.2、§2.3。
+
+* **首期范围（2026-12-20 确认，Q1-A + Q2-A）**：首期只覆盖**站点、产品、客户订单、运输车道、库存策略、情景参数**六类；制造侧（bom、supply\_edges、production\_lines、changeover\_matrix、manufacturing\_edges）、低频表（fleets、sourcing\_rules、facility\_expenses、events）与 **S\&OP 4 张增量表均不纳入首期**（第二批）。**P3.1 的字段模型与测试完整性检查同样只覆盖已批准范围**，未纳入实体只登记映射或列为后续，不要求一次建完整个平台 schema。
+
+* **迁移策略（2026-12-20 确认，Q8-A）**：零破坏 —— 新增需求只新增表、不改现有表列；沿用 `create_all` 建新表并显式列出 DDL 范围；新增 schema 版本标记（`PRAGMA user_version` 或 `schema_meta`），启动时版本不匹配拒绝启动；首期不引入 Alembic；须在旧库副本完成升级 / 回滚 / 重建三向验证。`pyproject.toml` 未声明 `sqlalchemy`/`alembic`，补依赖声明作为独立小任务。
+
+### P3 路线（实施切片，范围已确认）
+
+
+
+| 切片   | 内容                                                                                                                                      | 状态      |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| P3.0 | 现状审计与契约决策：调用链、文件清单、差距表、范围与落点与迁移决策均已定稿                                                                                                   | **已完成** |
+| P3.1 | 规范字段模型（`engine/schema_registry.py`，**仅已批准六类 + 情景参数**）+ 统一校验服务（`ValidationReport`：稳定错误码 + 表 / 行 / 字段 /severity）+ 阻断语义；校验器只执行 registry 规则 | **待实现** |
+| P3.2 | 表格化主数据补齐：六类实体的引用下拉与单元格定位、冲突整批拒绝（S\&OP 与制造侧不在本切片）                                                                                        | 待实现     |
+| P3.3 | 情景向导与运行门禁：**硬阻断**，无强制运行选项                                                                                                               | 待实现     |
+| P3.4 | AI 草稿：只交接口边界，本轮不实现                                                                                                                      | 延期      |
+
+> 现状调用链与涉及文件、规格差距表、首期范围表、数据兼容 / 迁移与回滚方案、测试计划、未决问题 Q1–Q9 的完整交接包见 
+>
+> `docs/p3-input-experience-handoff.md`
+>
+> 。范围已确认，可进入 P3.1；每个切片动代码前仍须按 handoff §4.4 重新检查基线。
+
+## 证据记录
+
+### P3 首轮交接（2026-12-20）
+
+
+
+* **只读审计完成**：未修改任何产品运行时代码与数据。产出 `docs/p3-input-experience-handoff.md`（现状调用链与文件清单、规格差距表、首期范围表、切片 P3.0–P3.4、数据兼容 / 迁移与回滚、测试计划、未决问题 Q1–Q9）。
+
+* **核心结论**：P3 骨架已大量存在（16 表在线编辑器、14-sheet 主数据 Excel 导入导出、`audit_case_bundle`/`_coerce_table_rows` 校验、ETL 体检均已实现）。真正缺口集中在四件事：缺少单一规范字段模型（四处各自持有字段定义与业务规则）、S\&OP 4 张增量表未接入表格 / Excel、运行门禁缺失（`runs/des/sop/routing` 只 `load_bundle_from_db` 不校验已确认 / 未回写）、AI 草稿契约完全未实现。
+
+* **依评审修订（2026-12-20）**：① 删除原 “仍要运行” 逃生舱，改为硬阻断；② 废止 “ORM 为编辑 / 运行权威” 的表述，确立规范字段模型为唯一业务真相源并给出冲突裁决规则；③ 阶段状态与首期范围改为显式范围表；④ 补齐迁移策略（`create_all` 不会为已有表加列，须显式 DDL 范围 + 迁移工具 / 版本策略 + 旧库副本升级 / 回滚 / 重建三向验证）；⑤ 固化严重级别阻断语义与 “首期冲突只拒绝”；⑥ 工作树统计移入带日期审计快照，实施前必须重新检查基线。
+
+* **范围与口径确认（2026-12-20）**：Q1-A 六类实体、Q2-A S\&OP 不纳入首期、Q6-A 落点 `engine/schema_registry.py`、Q8-A 零破坏迁移；并补充两处职责澄清（字段模型 = 规则唯一定义来源、校验器只执行不另存规则；P3.1 覆盖范围与 Q1 决策联动、测试完整性检查仅限已批准范围）。
+
+* **下一步**：进入 P3.1 实现，交付《字段映射表》《冲突清单》并按切片提交变更清单、测试命令与实测结果、UI 验证证据与已知限制。
+
+### P0.1 初步核验
+
+
+
+* **场景边界修正（2026-12-20）**：`bm_t1_single_chain` 是单链生产 / 库存基准，不是最后一公里配送案例。该案例的主要 ALX 证据应为 `Production orders schedule （所有数据）.xlsx`、`Production orders （所有数据）.xlsx` 和 `Service Level （所有数据）.xlsx`；`Orders （所有数据）.xlsx` 只在末端客户订单 / 路线场景中要求。当前 P0.1 已按生产订单粒度重核：ALX 6 个生产订单、1,200 件、全部完成、总加工 48 小时；Anylo 同为 6 个生产订单、1,200 件、总加工 48 小时，服务水平 / OTIF 均为 1.0。此前把客户 `Orders` 作为本案例必需输出是比较场景误套，已纠正。
+
+* **已核实**：`scripts/benchmark_des_vs_alx.py::_extract_alx_value` 的 `otif` 原先优先读取 ALX `service_level_summary.mean`；解析器把该字段定义为产品 ELT 均值，订单末时点均值单独写入 `orders_end_mean`。`otif_orders` 也曾回退到产品级 `mean`，两类订单指标均已改为只接受 `orders_end_mean`，缺失时不使用其他服务率替代。
+
+* **已核实**：DES benchmark 订单服务字段为 `orders_end_mean`。它与 ALX 同名字段较接近，但不是严格证明的 “按时订单数 / 总订单数”。严格可比仍须由逐订单履约记录按共同 cohort、due time、数量满足规则及 horizon 截尾重算。
+
+* **分歧保留**：用户称 T1–T4 已通过业务验证；当前自动裁判对历史 ALX 导出仍判 FAIL。业务验收与自动口径门禁须分别记录，不通过改标签消除差异。
+
+* **本轮验证**：`python -m pytest tests/test_des_benchmarks.py -q`（Python 3.12）通过；另有 openpyxl 样式与依赖弃用 warning，不影响测试结果。覆盖 benchmark builder、T1/T5a 裁判、T7/T8 分支及新增冲突字段断言。T1 当前生产 / 库存场景已用生产订单计划复核；严格客户订单 OTIF 仅适用于末端配送场景，不作为本 T1 用例的必需证据。
+
+* **T1 快速实证与补充修复（2026-12-19）**：案例 `cases/benchmarks/bm_t1_single_chain/base/customer_demand_orders.csv` 有 12 笔、合计 1,200 件；现存 ALX `Orders （所有数据）.xlsx` 仅导出 2 笔、合计 200 件，且两笔均标记 `Satisfied`、按 `Created + Expected Lead Time` 均未逾期。解析结果仍为 `orders_end_mean=1.0`，若不检查样本量会让订单服务比较显示 PASS。已在 `evaluate_benchmark_case` 增加订单数差异门禁：DES/ALX 订单总数不一致时 OTIF 状态为 `INCOMPLETE`；回归测试验证匹配样本量的原 PASS 分支仍通过、样本量不匹配分支为 INCOMPLETE。真实 T1 快速复判得到 DES n=12、ALX n=2、OTIF INCOMPLETE（用 Python 3.12 单例执行）。这修复的是 “样本不完整仍参与裁判” 的代码缺陷；ALX 导出为何只有 2 笔仍待查，不能据此断言业务模型错误或 T1 业务验收失败。
+
+### P0.2 初步实现与验证
+
+
+
+* **已核实并修改**：T8a/T8b 不再允许缺失指标默认成 `0.0` 后得出 PASS；ALX 复制数须与 DES 复制数一致，TTR 关键统计缺失或触发复制缺 TTR 观测时状态为 `INCOMPLETE`。
+
+* **已核实并修改**：T8b 现在把双阈值 TTR 均值和最大值纳入逐项比较。当前历史 ALX 运行 10 次、DES 运行 20 次，测试验证其状态为 `INCOMPLETE`，不是 PASS。
+
+* **已核实并修改**：ALX `Recovery Time` 表中的数值开始日、缺失结束日现在标为右删失。当前 T8b 的 10/10 复制被标记删失；其 TTR 均值 107.4 天不是可直接参与门禁的完整恢复时长。
+
+* **当前复跑**：`evaluate_t8_risk_benchmark(Path('.').resolve(), n_replications=30)` 得到 T8a `FAIL`、T8b `INCOMPLETE`。T8a 最差利润偏差 `+8.01%` 超过 8% 门槛；TTR 均值偏差 `+0.766` 天、最大值 `-2.000` 天均在 3.5 天阈值内。T8b DES TTR 均值 11.5 天与 ALX 107.4 天因 ALX 全部右删失且样本数 10 vs 20，不作数值校准结论。
+
+* **边界**：`ttr_complete` 目前基于恢复表的开始 / 结束日判断；风险实验完整配置指纹（seed、horizon、需求 / 交期分布、事件规则、恢复阈值）尚未与 ALX 输入 / 元数据核验，复制总数仍是从可见结果复制集合推断而非配置声明值。
+
+* **P0.2 实测回传（2026-12-20）**：`P0.2_RISK_validation/alx_output/Events and Recovery （所有数据）.xlsx` 含 30 个 replication，ALX 触发 `24/30=80.0%`，FG\_A 恢复时间均值 `7.467` 天、P90 `14` 天、最大 `14` 天；Anylo 同场景为 `23/30=76.7%`、TTR 均值 `6.533` 天、P90 `12` 天、最大 `12` 天。由于随机复制未逐 seed 对齐，本轮确认输出完整且量级接近，但不把差异直接归因于代码错误。
+
+* **P0.2 TTR 修正（2026-12-20）**：按 ALX `Total Time to Recover` 的日桶语义，恢复观测日计入 TTR。修正前 Anylo 的非零 TTR 为 `4/8/12` 天，ALX 为 `5/9/14` 天；修正后 Anylo 为 `5/9/14` 天，事件总数仍为 32、守恒与 P\&L 勾稽仍通过。已增加 `test_t8_daily_ttr_uses_alx_inclusive_recovery_day` 回归测试。触发率的 `23/30` vs `24/30` 属随机样本差异，不判为实现错误。
+
+* **本轮验证**：`python -m pytest tests/test_des_benchmarks.py -q`（Python 3.12）通过；有 openpyxl 默认样式及依赖弃用 warning。
+
+### 待核验事项
+
+
+
+* T8：确认复制数元数据、零事件复制分母、TTR 缺失 / 右删失以及 T8b 比较是否阻止不完整结果 PASS。
+
+* 其他 KPI：成本组件与 ALX-only 固定费、采购支出与消耗成本、库存时间加权、运输费率 / 单位、风险分位数与触发率定义。
+
+* 路由：干线及末端求解接线、车型 profile 降级、Haversine fallback 是否会静默进入生产路径。
+
+### P2.1 阶段 1 完成记录
+
+
+
+* 代码走查、调用链图、现状差距与已有测试覆盖见 `docs/p2.1-routing-phase1-audit.md`。
+
+* 核心发现：独立路由 API /provider 已存在，但 orchestrator 主闭环未将其注入干线或末端求解；干线读取 lane 静态距离 / 时长，末端默认走平面近似距离。GraphHopper/OSRM 不可用或请求异常时存在 Haversine 静默回退，GraphHopper 还可能 truck→car 降级。
+
+* 未修改产品运行时代码，未启动路由容器；待用户确认阶段 2+ 实施方向。
+
+### P2.1 阶段 2 完成记录
+
+
+
+* 固定路线样例、坐标、车型、单位、ALX 证据和缺口见 `docs/p2.1-routing-baseline.md`。
+
+* 末端可复用 ALX mitigation 实际路线汇总：DC\_SH→CUST\_SH\_02→CUST\_SH\_01→DC\_SH，37.203 km、1.539444 h。
+
+* 厂际 PLT\_SZ→DC\_SH 可用坐标和车道参数（105 km、3.5 h），但尚无独立 ALX 路径输出；已标记为待补，禁止把输入参数当作 ALX 路径真值。
+
+* CRS、路线偏好和车型 profile 等比较口径仍待冻结。未运行 GraphHopper、未修改代码；实现前应先确认这些基准条件与厂际 ALX 证据获取方式。
+
+### P2.1 阶段 3 部署
+
+
+
+* **部署状态**：Docker Desktop Linux engine 正常；Compose 配置解析通过。`israelhikingmap/graphhopper:9.1` 镜像拉取成功，但镜像启动日志实际报告 GraphHopper `9.0|2024-06-12`，tag 与运行时版本存在差异，需在后续固定真实镜像 digest / 版本。
+
+* **地图范围**：从 Geofabrik 下载江苏与上海区域 OSM PBF（81,140,793 与 26,354,307 bytes），使用临时 Debian 容器中的 `osmium-tool 1.15.0` 合并成 `region-latest.osm.pbf`（107,316,398 bytes）。地图下载日期：2026-12-19。数据源：[Jiangsu](https://download.geofabrik.de/asia/china/jiangsu.html)、[Shanghai](https://download.geofabrik.de/asia/china/shanghai.html)。此局部图满足当前苏州 / 上海固定 OD，不代表全国覆盖；PBF 和 graph-cache 已加入 `.gitignore`。
+
+* **配置修正**：GraphHopper 9.0 要求 `graphhopper.import.osm.ignored_highways`；truck custom model 必须置于 JSON 文件并通过 `custom_model_files` 引用，不能使用原配置的 YAML inline model；本地自定义文件不可命名为内置 `truck.json`，现改为 `truck_custom.json`。car profile 引用内置 `car.json` 并建立 CH；truck 不建 CH。
+
+* **运行结果**：容器 `anylo-graphhopper` 当前为 `healthy`；`GET /health` 返回 `OK`。建图约 115 万节点、153 万边，冷启动含 car CH 首建约 8 分钟。
+
+* **固定路线试算**：`PLT_SZ→DC_SH` truck 为 92.612 km / 1.1982 h。末端闭环 `DC_SH→CUST_SH_02→CUST_SH_01→DC_SH`：car 为 46.075 km / 0.7677 h，truck 为 46.224 km / 0.6213 h。ALX 末端汇总为 37.203 km / 1.539444 h；里程差异约 23.8%，仅作待解释观察，未判定通过 / 失败。ALX 时长可能包含非道路行驶时间，在口径拆分前不可直接与 GraphHopper 纯行驶时长判定一致性。厂际 105 km / 3.5 h 仍是 ALX 场景输入，不是独立路径真值。
+
+* **接线约束**：truck 因无 CH profile，请求必须带 `ch.disable=true`；当前 Anylo provider 是否可发此参数尚未在阶段 3 修改或验证。阶段 4 需确认实际映射、GraphHopper 请求参数、超时 / 不可达及 fail-closed 行为，不能静默降级；也需验证 `max_weight < 10` 对 OSM 未标注限重道路的语义。
+
+* **范围说明**：本阶段只部署并调用 GraphHopper API；未修改 Anylo 求解运行时逻辑，因此还不能声称厂际干线 / 末端求解已改用真实道路路径。
+
+* **阶段 3 结束时待办（阶段 4 已推进）**：当时尚需审查 Anylo provider 接线、truck 的 `ch.disable=true`、profile 映射、坐标校验、生产 fail-closed，并完成固定输入对照；上述接线及固定 OD 的 Anylo → GraphHopper 对照现已有阶段 4 实测记录。扩大地图范围及冻结 ALX 路线权重 / 行驶时间口径仍是后续决策项。
+
+### P2.1 阶段 4：接入干线与末端求解主链
+
+**目标**：让 Anylo 厂际干线和末端配送的实际求解都使用可追溯的 GraphHopper 道路路由结果；路由不可用、OD 不可达或输入无效时，不得在生产求解中静默改用 Haversine / 直线近似。此阶段先完成产品接线和 Anylo→GraphHopper 固定输入验证；不将其表述为 ALX 路径一致性验收，也不以 ALX 场景输入参数充当实际路径真值。
+
+**实施步骤**：
+
+
+
+1. **冻结接线契约**：核对 provider 的请求 / 响应字段及 orchestrator 主入口；定义生产严格路由与显式近似 / 离线模式的边界。求解结果需能追溯实际 provider、实际 profile、地图 / 图数据版本或快照标识、路由选项、距离 / 时长、缓存命中及失败状态。确认 GraphHopper 当前运行版本实际为 9.0（镜像 tag 为 9.1），记录 truck 未建 CH 的限制，truck 请求需带 `ch.disable=true`。
+
+2. **车型与输入校验**：明确 van、truck 到 GraphHopper profile/custom model 的映射；truck 不得在 profile 不存在或请求失败时静默改用 car。核验自定义 truck model 对限重 / 限高 / 禁行等语义的边界，不把限速模型误称为完整货车道路限制。校验经纬度范围、缺失 / 占位坐标（尤其 `0,0`）、坐标顺序及单位；无效坐标在路由请求前明确拒绝。
+
+3. **接通末端主链**：在统一运行入口创建 / 复用配置化的 `CachedRoutingService`，注入 `solve_lastmile_vrp_and_gates`；保证 VRP 距离和时长矩阵来自所选真实 provider。超时、不可达、provider 异常在生产严格模式返回明确失败 / 不可行诊断，不退回经验绕行或 Haversine。近似模式必须显式配置且在结果中标注。
+
+4. **接通厂际干线主链**：为干线求解增加受控路由依赖；仅对案例中已授权 / 已开通的 lane 查询或校核真实道路距离和时间，保留原承运商 / 费率及 lane 约束，禁止因地图可达而自动引入未签约线路。明确道路距离如何进入运输成本、到货时效与结果溯源；没有坐标或道路路径时，严格模式阻止该 lane 参与求解并给出原因。
+
+5. **缓存、超时与错误策略**：验证缓存键区分 provider、profile、起终点、地图快照和 routing options，防止换图 / 换车型 / 换选项仍命中旧值；为矩阵及逐 OD route 回退设定有界请求数、并发与超时。GraphHopper 矩阵不可用而转逐 OD route 的行为必须显式可观测，且不得在 route 请求失败后隐藏转为近似结果。
+
+6. **从主入口验证与固定样例对照**：增加 orchestrator 级测试，证明末端主链和干线主链实际调用所配置 provider，并覆盖 profile 映射、`ch.disable=true`、坐标无效、超时、不可达、缓存隔离及生产 fail-closed。以阶段 2 固定 OD / 闭环输入直接请求本地 GraphHopper，再经 Anylo 主入口运行相同输入，核对路线距离、时长、所用 profile/provider 和错误行为；不把单独 provider/VRP 单元测试当作主链已接通的证据。
+
+**交付物**：实现变更及针对性测试；更新路由审查 / 基准记录，保存固定输入、GraphHopper 原始响应或必要摘要、Anylo 输出、配置和地图快照标识、运行命令与测试结果；未决的 truck 道路限制语义、地图覆盖范围及 ALX 时间 / 费用口径单列为风险，不以猜测补齐。
+
+**验收门槛**：
+
+
+
+* 从真实 orchestrator / 求解入口证明干线与末端均使用真实路由服务，而非仅证明 provider 可单独调用。
+
+* truck 请求不静默降级为 car，且按当前 GraphHopper 配置正确携带 `ch.disable=true`；结果记录实际执行的 profile。
+
+* 生产严格模式下，无效坐标、超时、不可达、provider / 矩阵失败均明确失败或阻断，不返回伪装成真实路线的近似值；显式近似模式可用且有清楚标记。
+
+* 缓存对 provider、车型 /profile、地图快照和选项变化隔离；路线距离 / 时长及来源可追溯。
+
+* 固定样例在同一输入与配置下可复现，Anylo 输出与 GraphHopper 直接结果一致到约定数值精度；测试覆盖两条求解主链和主要失败分支。
+
+* 阶段结论只说明 Anylo 路由接线与 GraphHopper 对照结果；ALX 路径准确性 / 成本口径验收需独立基准和明确比较定义，不因本阶段通过而自动宣称通过。
+
+**阶段 4 实施与验收状态**：
+
+
+
+* **已修改**：`CachedRoutingService` 增加严格真实路由模式；严格模式锁定 GraphHopper，服务不可用、请求异常、不可达或显式选择 OSRM/Haversine 时抛出错误，不再回落近似路径。增加 WGS84 数值 / 范围及 `(0,0)` 占位坐标校验。缓存主键现纳入可配置 `cache_namespace`，避免不同地图快照命名空间复用同一缓存。
+
+* **已修改**：GraphHopper truck 请求只使用 `truck` profile 并携带 `ch.disable=true`；不再在 profile 不存在时重试 car。`van` 明确映射到当前已部署配置中的 `car`，路由结果增加 `actual_profile`。严格生产模式拒绝 OSRM 的 `driving` 路径被误作 truck/van 车型路由。
+
+* **已修改**：`run_fast_loop` 可注入同一个路由服务与 backend 到干线、末端求解；干线成本及交期使用 GraphHopper 返回的距离 / 时长，流量落账也使用同一路由时长；末端 VRP 矩阵使用注入 provider。API 快循环和 Monte Carlo 入口现创建严格路由服务，路由来源 /profile/ 地图快照命名空间及运行内缓存命中 / 未命中数写入运行 summary，并随运行结果保存。`ANYLO_ROUTING_CACHE_NAMESPACE` 可覆盖地图快照命名空间；默认值已对应当前沪苏 PBF 下载日期及 GraphHopper 9.0 导入版本。
+
+* **已验证**：Python 3.12 下 `tests/test_routing_and_gfa.py::test_routing_providers_graphhopper_osrm_and_sqlite_cache` 与 `::test_lastmile_vrp_with_routing_service` 通过，覆盖 truck 参数 /profile、van→car 实际 profile、命名空间缓存隔离、严格模式失败关闭 / 占位坐标拒绝 / 超时传播，以及从 `run_fast_loop` 注入到干线和末端的调用。
+
+* **相关回归**：`tests/test_m22_shopfloor_solvers.py`、`tests/test_m23_orchestrator.py` 与 `tests/test_m51_simio_adapter.py -m 'not simio_live'` 通过；未过滤的 `simio_live` safety-gate 测试因本机 Simio MCP 返回 HTTP 502 失败，与路由改动无关。
+
+* **现场固定路线实测（2026-12-19）**：当前 Docker 容器 `anylo-graphhopper` healthy；`/health=OK`，`/info` 报 GraphHopper `9.0`（镜像 tag `9.1`）、profiles `car/truck`、`import_date=2026-12-19T13:25:49Z`。固定干线 `PLT_SZ→DC_SH`：GraphHopper 直接请求与 Anylo `CachedRoutingService` 均为 `92.612 km / 1.1982 h`，实际 profile `truck`。以相同坐标替换到隔离的微型 fixture 后，从 `run_fast_loop` 实际入口得到已选 lane metadata `92.612 km / 1.1982 h`、provider `graphhopper`、profile `truck`；run `P21_GH_LIVE_MAINLINE` 收敛且 `validation_passed=true`。固定末端闭环 `DC_SH→CUST_SH_02→CUST_SH_01→DC_SH`：Anylo `van` 请求逐段实际使用 `car`，分段为 `14.090 km / 0.2179 h`、`22.992 km / 0.3850 h`、`8.993 km / 0.1648 h`，总计 `46.075 km / 0.7677 h`；与 GraphHopper 直接 `car` 结果逐段一致。再以容量足够的隔离两订单 fixture 调用真实 `solve_lastmile_vrp_and_gates`，输出同序双站路线，里程 `46.08 km`（solver 输出按约 `0.01 km` 精度取整），与直接结果差 `0.005 km`。该验证夹具没有修改正式业务案例。
+
+* **失败关闭实测**：用本地地图外的北京坐标到上海 DC 请求 truck 路径，GraphHopper 返回 HTTP 400，严格服务向上传播异常，没有返回 Haversine 距离。provider mock 回归另覆盖 profile 错误和 read timeout 传播。
+
+* **矩阵回退及溯源补强**：GraphHopper `/matrix` 只有在明确返回 404/405/501（端点不支持）时才转逐 OD `/route`；超时、传输错误、其他 HTTP 错误和无效矩阵直接失败，不再被吞掉。逐 OD 回退默认最多 4,096 个 OD，超限前拒绝。`MatrixResult` 与运行路由 metadata 记录回退类型、原因、实际 route 请求数及路由选项版本；测试覆盖 404 可观测回退、500 不回退、超限拒绝。
+
+* **部署身份**：Compose 镜像固定为 `israelhikingmap/graphhopper@sha256:2a0a2a373f1762123b01fb0f9db65526cf4ce96a3816f3609e9a8b607c336792`；当前容器健康，配置镜像和实际 image ID 与该 digest 一致。该镜像运行时仍报告 GraphHopper 9.0，因此后续升级必须显式更换 digest 和地图缓存快照，不以 `9.1` tag 推断运行版本。
+
+* **最终验证（2026-12-19）**：Python 3.12 `tests/test_routing_and_gfa.py` 全部通过；`tests/test_m22_shopfloor_solvers.py tests/test_m23_orchestrator.py` 全部通过；`ruff check engine/routing/providers.py tests/test_routing_and_gfa.py`、`docker compose -f infra/graphhopper/docker-compose.yml config --quiet` 通过；容器 health 为 healthy。首次完整路由测试因新断言发现 MatrixResult 汇总丢失回退 metadata，已修复并重跑全套通过。pytest 仅有项目现存依赖 / 弃用 warning。
+
+* **完成范围与不承诺项**：P2.1 的代码接线、严格失败关闭、缓存隔离、错误 / 矩阵回退可观测性和已固定输入的实路网对照在沪苏地图范围完成。当前 PBF 仅覆盖江苏、上海及周边；超出覆盖范围会失败关闭，因此不能支撑全国干线生产。扩展全国 / 其他省份时须按区域部署或合并相应 PBF、单独建图并更新 snapshot namespace，再执行该区域的 OD 验收。van→car 只是当前明确映射，truck custom model 不是法规级限高 / 限重 / 禁行模型。ALX 独立路线精度与成本 / 时长口径仍不在本阶段结论内。
+
+**状态**：P2.1 已在明确的沪苏地图适用范围内完成，阶段 4 干线 / 末端接线、固定路线 live 对照、失败关闭、缓存隔离和矩阵回退诊断均有实现或验证证据。全国地图覆盖、法规级货车限制模型以及 Anylo 对 ALX 的独立路径精度 / 成本口径对标不属于已完成项；部署范围扩大前必须补地图快照并按目标区域复验。不得据此宣称 ALX 路径准确性通过。
+
+### 后续验证任务：拆分快速逻辑测试与 GraphHopper 集成测试（待闭环）
+
+**背景与目标**：完整重跑 `tests/test_routing_and_gfa.py` 曾耗时过长并中止，不能记为通过。ALX 约 1 分钟的 24 周仿真与 pytest 全套不是等量任务：测试文件同时覆盖 provider/cache、GFA、真实案例 K 扫描、末端求解、编排注入和 API；其中真实路由请求会引入外部服务耗时。后续要分别给出离线逻辑回归与 live GraphHopper 验收结果，禁止用其中一类的通过代替另一类。
+
+**建议拆分**：
+
+
+
+1. **快速逻辑 / 契约层（默认可离线）**：所有 GraphHopper HTTP 调用均用 mock/fake provider，不依赖 Docker、网络或完整 24 周案例。覆盖路由请求 / 响应解析、profile 映射、truck 的 `ch.disable=true`、坐标校验、缓存键隔离、矩阵 404/405/501 的显式逐 OD 回退、其他错误 / 超时失败关闭、回退 OD 上限、GFA 与 VRP 的矩阵计算、编排器 provider 注入及 API 响应契约。GFA 算法测试使用小型确定性 fixture；sandbox 24 周案例只留少数必要的回归，不在每个边界测试中反复跑完整案例。
+
+2. **GraphHopper live 集成层（显式 opt-in）**：新增专用 pytest marker（建议 `graphhopper_live`），只保留少量真实服务检查：健康 / 版本 / 配置快照读取；固定短 OD 与长 OD 的 route；固定小型 OD 矩阵；一条 truck profile 检查；一组地图外或不可达 OD 的失败关闭检查；可选的 sandbox 30 站点吸附 + 51 车道覆盖验收作为单独慢任务。设置显式服务 URL、请求超时、并发上限、测试总时限和逐项耗时输出；报告 GraphHopper 版本、地图快照 namespace、请求数、缓存命中 / 未命中及失败数。默认 CI / 普通回归不得自动触发 live suite。
+
+3. **分层命令与计时**：快速层应能单独一条命令运行并在常规开发周期内完成；live 层用单独命令运行，按短 OD、矩阵、全案例覆盖三档执行。每档报告收集 / 建 fixture、GraphHopper 请求、求解和断言的耗时，避免把进程启动、完整案例重复运行与单次路由延迟混为一谈。首次执行先做 `--collect-only` / 测试清单核对，再运行快速层；live 层先跑少量固定 OD，确认耗时有界后才扩大到 30 站点 / 51 车道。
+
+4. **闭环验收**：同一提交分别记录快速层与 live 层命令、总耗时、测试数、GraphHopper 请求数、结果状态及服务 / 地图版本。需证明快速层无需 GraphHopper 也能通过；live 层不可用时明确标记跳过 / 环境阻塞，不得伪报通过。出现耗时回归时能定位到具体测试和阶段，而非只报告整套 pytest 长时间运行。
+
+**当前证据与未完成项**：`tests/test_routing_and_gfa.py` 现有 5 个测试函数混合 provider/cache、GFA、sandbox K 扫描、VRP / 编排和 API 行为；历史记录中部分真实路由检查使用 GraphHopper，且曾有 30 站点吸附 + 51 车道并发实测约 39–45 秒，但尚未完成逐测试的耗时剖析，也未证实完整 pytest 中具体发出多少 live 请求。此任务目前是测试结构与可观测性规划，尚未修改测试代码或宣称拆分已完成。
+
+### 24 周示例案例重复数据核查（输入侧）
+
+
+
+* **核对对象**：`cases/examples/sandbox_24w/base/customer_demand_orders.csv` 与生成器 `scripts/generate_sandbox_data.py::_simulate_sandbox_records`。
+
+* **已核实**：输入 CSV 共 360 行、360 个唯一 `trace_id`、0 个重复 `trace_id` 分组、0 条完全重复业务行；覆盖 5 个固定客户和 6 个成品 SKU。因此订单主记录没有被重复复制。
+
+* **重复观感的设计来源**：生成器按 24 周 × 每周 3 个下单波次 × 5 个客户生成 `24 × 3 × 5 = 360` 笔订单。客户、SKU、工厂 / DC / 车道和业务规则在周期间重复使用，订单数量、时间戳和部分 SKU 由固定随机种子生成；固定 seed 使每次重建都得到同一套可复现实例。baseline、shock、mitigation 三个情景共同复用这份基础订单输入，只改变冲击、库存或换型参数，这是控制变量式情景对比；把多个情景输出放在一起看时，需求记录会重复出现，但不是单个订单表内部重复。重复的实体 / 情景模式属于示例设计，不等于重复订单行。案例声明的 “360 笔订单” 与实际记录数一致。
+
+* **边界**：以上结论只针对声明式案例的客户订单输入表。尚未据此检查 ALX 导出工作簿、仿真结果表、跨表 join 或各测试重复执行后生成的输出；若用户所指的是某个具体输出工作簿 / 表，请按其路径和业务主键另做重复键审计。不得仅凭行内容相似删除案例记录或把重复实体维度判为数据错误。
+
+**GIS 地图轨迹显示问题（截图复核与修复）**：
+
+
+
+* **根因已确认**：`真实路径轨迹` 与 `运输弧线` 原为独立图层开关；`showArcs=false` 时轨迹接口即使返回道路几何也不会渲染。截图表现与该前端状态一致。
+
+* **伴随风险已修正**：真实轨迹请求此前可静默回退到近似路由，前端在缺少 `route_coords` 时还会画起终点直线，容易把非道路几何误认为真实轨迹。真实模式现强制严格道路路由，逐通道返回 `available/unavailable` 状态和错误摘要，缺少有效几何时不画直线；启用轨迹时自动打开运输弧线并将视口适配到有效轨迹。服务区矩阵不可用时地图仍可显示，但显式标记服务区使用近似计算。
+
+* **验证**：Python 3.12 `pytest tests/test_routing_and_gfa.py::test_routing_and_gfa_api_endpoints -q` 通过；`npm run build` 通过（存在 Vite 对大 chunk 的常规提示）；`ruff check web/api/routers/analytics.py tests/test_routing_and_gfa.py` 通过。
+
+* **阶段判断**：这是 GIS 展示 / 可观测性缺陷的修复，不单独构成 P2.1 验收；P2.1 最终范围和未承诺项见上方 “完成范围与不承诺项”。
+
+### P2.2 分层治理与证据评测
+
+
+
+* **规则控制面保留**：合规红线、必答质询、人工签批和 SQLite 留痕继续由确定性规则 / API 执行；P2.2 未授予模型或解释器任何放行、改数或外部写回权限。
+
+* **证据分析层补齐**：异常结果包含 `evidence_refs` 字段路径及观测值，定位到异常角色隔离切片；每条结论标明 `signal_assessment`，因果状态固定为 `NOT_ESTABLISHED`，并给出不确定性说明。四角色切片的 SHA-256 仍作为审查包审计数据。
+
+* **只读解释层补齐**：治理页展示规则命中字段 / 值及 “根因未证实” 说明。审查包记录 `governance_engine_version=deterministic-rules-v1` 和 `explanation_mode=READ_ONLY_RULE_EXPLANATION`。当前没有接入 LLM；这确保现阶段不会有生成模型越权，但不应描述为已交付 LLM 分析能力。
+
+* **事故评测基线**：`cases/governance/incident-eval-v1.json` 提供 7 个已标注合成样例；执行 `python -m scripts.evaluate_governance_incidents` 可重现 Top-1、Top-3、证据字段覆盖与因果越界计数。评估代码在 `engine/ai_governance/evaluation.py`，回归在 `tests/test_governance_evaluation.py`。
+
+* **验收及边界**：Python 3.12 `pytest tests/test_governance_evaluation.py tests/test_ai_governance.py -q` 为 7 passed；评测命令的 Top-1、Top-3、证据字段覆盖均为 1.0，因果越界数为 0；相关 `ruff check` 与 `web/ui` 下 `npm run build` 通过（有现存 Vite 大 chunk 提示）。此小型合成集指标只用于防回归，不代表生产准确率、置信校准或因果推断能力。扩大事故集前需由业务专家标注脱敏真实事故，并纳入误报、漏报、多重异常、反例和跨案例样本；统计 / 因果分析和 LLM 只读解释需单独评审后再建设。
+
+* 详细实现边界、评测指标及后续责任项见 `docs/p2.2-governance-validation.md`。

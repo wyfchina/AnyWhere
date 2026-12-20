@@ -38,6 +38,9 @@ software/extracted/frontend-alx/
 software/extracted/app_jar_configs/
 software/deploy/pgdata/
 
+# Local GraphHopper OSM extracts and generated routing graph
+infra/graphhopper/data/
+
 # OS & IDE
 .DS_Store
 Thumbs.db

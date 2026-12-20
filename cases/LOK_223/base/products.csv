@@ -1,0 +1,5 @@
+﻿sku_id,sku_name,product_family,base_unit,unit_weight_kg,unit_volume_m3,units_per_pallet,unit_value
+SKU_FG_1,标准主力品 A,FAM_MAIN,pcs,10.0,0.05,20.0,180.0
+SKU_FG_2,高附加值品 B,FAM_MAIN,pcs,12.0,0.06,16.0,240.0
+RM_BASE,通用主原料,RAW_MAT,pcs,8.0,0.04,25.0,55.0
+RM_KEY,关键辅料件,RAW_MAT,pcs,4.0,0.02,40.0,30.0

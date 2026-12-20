@@ -1,0 +1,9 @@
+﻿facility_id,sku_id,initial_on_hand,safety_stock_s,target_max_S,annual_holding_rate,stockout_penalty_cny_per_unit
+DC_EAST,FG_A,220.0,120.0,320.0,0.18,50.0
+DC_EAST,FG_B,220.0,120.0,320.0,0.18,50.0
+DC_NORTH,FG_A,220.0,120.0,320.0,0.18,50.0
+DC_NORTH,FG_B,220.0,120.0,320.0,0.18,50.0
+DC_CENTRAL,FG_A,220.0,120.0,320.0,0.18,50.0
+DC_CENTRAL,FG_B,220.0,120.0,320.0,0.18,50.0
+PLT_EAST,RM_01,1200.0,600.0,1600.0,0.18,20.0
+PLT_NORTH,RM_01,1200.0,600.0,1600.0,0.18,20.0

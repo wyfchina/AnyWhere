@@ -23,7 +23,7 @@ from engine.storage import init_project_db
 from engine.storage.models import OrderTraceRow, SimulationRunRow
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-CASE_DIR = ROOT_DIR / "cases" / "sandbox_24w"
+CASE_DIR = ROOT_DIR / "cases" / "examples" / "sandbox_24w"
 RUNS_DIR = ROOT_DIR / "output" / "alx" / "sandbox_24w" / "outputs" / "sim"
 TEMPLATE_PATH = ROOT_DIR / "data" / "alx_export_template" / "sim" / "带产线切换的太阳能板生产.xlsx"
 

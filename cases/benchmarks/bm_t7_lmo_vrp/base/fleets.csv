@@ -1,0 +1,2 @@
+﻿fleet_id,facility_id,vehicle_type,quantity,fixed_cost_cny,cost_time_unit
+FLT_HUB_VAN,DC_HUB,VAN_LMO,6,0.0,day

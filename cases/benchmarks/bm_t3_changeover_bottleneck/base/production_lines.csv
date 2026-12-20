@@ -1,0 +1,2 @@
+﻿line_id,factory_id,line_name,supported_families,daily_shift_hours,rate_units_per_hour,processing_cost_cny_per_unit
+LINE_BN,PLT_01,单一瓶颈混流线,FAM_BOTTLENECK,24.0,6.0,22.0

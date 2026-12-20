@@ -1,0 +1,3 @@
+﻿sku_id,sku_name,product_family,base_unit,unit_weight_kg,unit_volume_m3,units_per_pallet,unit_value
+FG_LMO,末端配送标准件,FAM_LMO,pcs,10.0,0.05,20.0,200.0
+RM_LMO,标准原料,RAW_MAT,pcs,5.0,0.02,20.0,40.0

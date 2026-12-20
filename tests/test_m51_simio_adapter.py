@@ -39,7 +39,7 @@ from web.api.config import AppConfig
 from web.api.main import create_app
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-SANDBOX_CASE = ROOT_DIR / "cases" / "sandbox_24w"
+SANDBOX_CASE = ROOT_DIR / "cases" / "examples" / "sandbox_24w"
 
 
 def _make_sample_orders(bundle: CaseBundle, run_id: str) -> pd.DataFrame:

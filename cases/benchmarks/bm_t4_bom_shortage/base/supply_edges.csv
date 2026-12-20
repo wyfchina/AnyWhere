@@ -1,0 +1,3 @@
+﻿edge_id,supplier_id,factory_id,raw_sku_id,role,priority_rank,unit_cost_cny,lead_time_hours,reliability_pct
+SE_FAST,SUP_FAST,PLT_01,RM_FAST,PRIMARY,1,30.0,0.7434,100.0
+SE_SLOW,SUP_SLOW,PLT_01,RM_SLOW,PRIMARY,1,60.0,136.7217,100.0

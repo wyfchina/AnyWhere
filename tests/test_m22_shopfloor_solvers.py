@@ -19,7 +19,7 @@ from engine.solvers import (
 )
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-CASE_DIR = ROOT_DIR / "cases" / "sandbox_24w"
+CASE_DIR = ROOT_DIR / "cases" / "examples" / "sandbox_24w"
 TEMPLATE_PATH = ROOT_DIR / "data" / "alx_export_template" / "sim" / "带产线切换的太阳能板生产.xlsx"
 
 

@@ -1,0 +1,97 @@
+{
+  "scriptError": "locator.click: Timeout 45000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByRole('button', { name: '放弃改动' })\u001b[22m\n\u001b[2m    - locator resolved to <button disabled type=\"button\" class=\"inline-flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[var(--text-muted)] disabled:opacity-40\">…</button>\u001b[22m\n\u001b[2m  - attempting click action\u001b[22m\n\u001b[2m    2 × waiting for element to be visible, enabled and stable\u001b[22m\n\u001b[2m      - element is not enabled\u001b[22m\n\u001b[2m    - retrying click action\u001b[22m\n\u001b[2m    - waiting 20ms\u001b[22m\n\u001b[2m    2 × waiting for element to be visible, enabled and stable\u001b[22m\n\u001b[2m      - element is not enabled\u001b[22m\n\u001b[2m    - retrying click action\u001b[22m\n\u001b[2m      - waiting 100ms\u001b[22m\n\u001b[2m    87 × waiting for element to be visible, enabled and stable\u001b[22m\n\u001b[2m       - element is not enabled\u001b[22m\n\u001b[2m     - retrying click action\u001b[22m\n\u001b[2m       - waiting 500ms\u001b[22m\n\n    at run (C:\\Users\\吴一帆\\AppData\\Roaming\\LarkShell\\aha\\users\\d8b7a1d281e651080ed9751288866e5c\\doubao\\.doubao\\agent_mode\\workspace\\.sessions\\38460588393170946\\agents\\m_0cwrKtEKteN\\ui_verify\\ui_evidence.mjs:253:52)",
+  "steps": [
+    {
+      "name": "切换工程 sandbox_24w",
+      "ok": true,
+      "detail": {
+        "project": "sandbox_24w"
+      }
+    },
+    {
+      "name": "首期表显示「规范字段模型已覆盖」徽标",
+      "ok": true,
+      "detail": {
+        "count": 1
+      }
+    },
+    {
+      "name": "sites 表头渲染字段名/显示名/单位/必填星号/主键徽标",
+      "ok": true,
+      "detail": {
+        "site_id": "site_id\n*\n主键\n站点编码",
+        "site_type": "site_type\n*\n站点类型",
+        "latitude": "latitude\n*\n纬度（°）"
+      }
+    },
+    {
+      "name": "site_type 渲染为枚举下拉（registry 派生）",
+      "ok": true,
+      "detail": {
+        "options": [
+          "SUPPLIER",
+          "FACTORY",
+          "DC",
+          "CROSS_DOCK",
+          "CUSTOMER"
+        ]
+      }
+    },
+    {
+      "name": "清空必填字段触发 E_REQUIRED 并定位到单元格",
+      "ok": true,
+      "detail": {
+        "cellIssueText": "E_REQUIRED：站点名称（site_name）为必填字段"
+      }
+    },
+    {
+      "name": "外键字段渲染候选值 datalist（sites.site_id / products.sku_id）",
+      "ok": true,
+      "detail": {
+        "facility_id": {
+          "list": "ref-inventory_policies-facility_id",
+          "optionCount": 1140
+        },
+        "sku_id": {
+          "list": "ref-inventory_policies-sku_id",
+          "optionCount": 608
+        }
+      }
+    },
+    {
+      "name": "target_max_S < safety_stock_s 触发 E_CROSS_FIELD 并定位单元格",
+      "ok": true,
+      "detail": {
+        "cellIssueText": "E_CROSS_FIELD：目标上限 S 不得小于安全库存 s（target_max_S < safety_stock_s）（target_max_S=10.0, safety_stock_s=500.0）",
+        "rowBadgeHasIssue": false
+      }
+    },
+    {
+      "name": "存在 ERROR 时「保存入库」被 422 阻断且面板保留结构化报告",
+      "ok": true,
+      "detail": {
+        "putResponses": [
+          {
+            "url": "http://127.0.0.1:8010/api/projects/sandbox_24w/scenarios/Anylo_Sandbox_24W_SIM/tables/inventory_policies",
+            "status": 422
+          }
+        ],
+        "panelStillError": 2,
+        "draftUnchangedInUi": false
+      }
+    },
+    {
+      "name": "FTL 零载重 WARNING 场景",
+      "ok": false,
+      "detail": {
+        "ftlRow": -1,
+        "capIdx": 8,
+        "rowCount": 51
+      }
+    }
+  ],
+  "consoleErrors": [
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+  ],
+  "pageErrors": []
+}

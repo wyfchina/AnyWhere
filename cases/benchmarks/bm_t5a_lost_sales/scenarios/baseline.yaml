@@ -1,0 +1,4 @@
+scenario_id: BM_T5A_Baseline
+description: T5a 丢单模式与营收损失基准
+path_co2_per_unit:
+  TRUCK_5T_LTL: 0.00024

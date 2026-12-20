@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from engine.adapters._calendar import resolve_tz, to_aware_dt
 from engine.scenario_loader import CaseBundle
+from engine.sop.solver_backend import SolverPreference
 
 TimeGranularity = Literal["monthly_18", "hybrid_12w_15m"]
 SopStrategyPreset = Literal[
@@ -137,7 +138,12 @@ class SopRunConfig(BaseModel):
     demand_version: str = "CONSENSUS"
     strategy: SopStrategyPreset = "mip_optimal"
     allow_relax_integer_shifts: bool = False
-    solver_preference: Literal["CBC", "SCIP", "GLOP"] = "CBC"
+    solver_preference: SolverPreference = "AUTO"
+    mip_gap: float = Field(default=0.005, ge=0.0, le=0.5)
+    time_limit_seconds: float = Field(default=120.0, gt=0.0, le=3600.0)
+    solver_threads: int = Field(default=0, ge=0, le=128)
+    strict_hard_constraints: bool = False
+    require_full_demand_fulfillment: bool = False
     shortage_penalty_multiplier: float = Field(default=2.2, gt=0.0)
     frozen_months: int = Field(default=0, ge=0, le=12)
     slushy_months: int = Field(default=0, ge=0, le=12)
@@ -420,26 +426,58 @@ def _derive_transport_capacity_pools(
 
     rows: list[dict[str, object]] = []
     fac_ids = [sid for sid, st in site_type.items() if st == "FACTORY"]
+    sup_ids = [sid for sid, st in site_type.items() if st == "SUPPLIER"]
     dc_ids = [sid for sid, st in site_type.items() if st in ("DC", "CROSS_DOCK")]
-    n_fac = max(1, len(fac_ids))
+    dc_set = set(dc_ids)
+    sup_set = set(sup_ids)
 
-    for fid in fac_ids:
-        for did in dc_ids:
-            info = best_lane.get((fid, did), {"cost_pal": 180.0, "cap_pal": 20.0})
-            est_pal = max(120.0, dc_avg_pal.get(did, 150.0) / n_fac * 1.15)
-            rows.append(
-                {
-                    "pool_id": f"POOL_TRUNK_{fid}_{did}",
-                    "scope": "INTERPLANT_TRUNK",
-                    "origin_site_id": fid,
-                    "dest_site_or_region": did,
-                    "contract_capacity_pallets_per_month": round(est_pal, 1),
-                    "contract_cost_cny_per_pallet": info["cost_pal"],
-                    "spot_overflow_max_pallets_per_month": round(est_pal * 0.8, 1),
-                    "spot_overflow_cost_cny_per_pallet": round(info["cost_pal"] * 1.45, 2),
-                    "avg_pallet_utilization": 0.88,
-                }
-            )
+    direct_sup_pairs: list[tuple[str, str]] = []
+    if not bundle.distribution_edges.empty:
+        seen_sup_pairs: set[tuple[str, str]] = set()
+        for _, dr in bundle.distribution_edges.iterrows():
+            orig = str(dr["origin_site_id"])
+            dest = str(dr["dest_site_id"])
+            if orig in sup_set and dest in dc_set and (orig, dest) not in seen_sup_pairs:
+                seen_sup_pairs.add((orig, dest))
+                direct_sup_pairs.append((orig, dest))
+    elif not fac_ids:
+        seen_sup_pairs = set()
+        for _, lr in bundle.transport_lanes.iterrows():
+            orig = str(lr["origin_site_id"])
+            dest = str(lr["dest_site_id"])
+            if orig in sup_set and dest in dc_set and (orig, dest) not in seen_sup_pairs:
+                seen_sup_pairs.add((orig, dest))
+                direct_sup_pairs.append((orig, dest))
+        if not direct_sup_pairs:
+            for sid in sup_ids:
+                for did in dc_ids:
+                    direct_sup_pairs.append((sid, did))
+
+    # 每个 DC 的上游干线起运节点计数（兼容工厂与直供供应商分摊配额）
+    dc_upstream_counts: dict[str, int] = {did: len(fac_ids) for did in dc_ids}
+    for _, did in direct_sup_pairs:
+        dc_upstream_counts[did] = dc_upstream_counts.get(did, 0) + 1
+
+    trunk_pairs: list[tuple[str, str]] = [(fid, did) for fid in fac_ids for did in dc_ids]
+    trunk_pairs.extend(direct_sup_pairs)
+
+    for orig, did in trunk_pairs:
+        info = best_lane.get((orig, did), {"cost_pal": 180.0, "cap_pal": 20.0})
+        n_up = max(1, dc_upstream_counts.get(did, 1))
+        est_pal = max(120.0, dc_avg_pal.get(did, 150.0) / n_up * 1.15)
+        rows.append(
+            {
+                "pool_id": f"POOL_TRUNK_{orig}_{did}",
+                "scope": "INTERPLANT_TRUNK",
+                "origin_site_id": orig,
+                "dest_site_or_region": did,
+                "contract_capacity_pallets_per_month": round(est_pal, 1),
+                "contract_cost_cny_per_pallet": info["cost_pal"],
+                "spot_overflow_max_pallets_per_month": round(est_pal * 0.8, 1),
+                "spot_overflow_cost_cny_per_pallet": round(info["cost_pal"] * 1.45, 2),
+                "avg_pallet_utilization": 0.88,
+            }
+        )
 
     for did in dc_ids:
         lm_costs = [

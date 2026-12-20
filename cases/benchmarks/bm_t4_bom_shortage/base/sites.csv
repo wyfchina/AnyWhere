@@ -1,0 +1,6 @@
+﻿site_id,site_name,site_type,latitude,longitude,timezone,open_hours_json,dock_gates_count,city,region,country
+SUP_FAST,近地快料供应商,SUPPLIER,31.38,120.98,Asia/Shanghai,"{""shipping"": ""00:00-23:59""}",2,昆山,华东,China
+SUP_SLOW,远距长周期供应商,SUPPLIER,39.47,75.99,Asia/Shanghai,"{""shipping"": ""00:00-23:59""}",2,喀什,西北,China
+PLT_01,齐套基准工厂,FACTORY,31.3,120.6,Asia/Shanghai,"{""shipping"": ""00:00-23:59""}",2,苏州,华东,China
+DC_01,齐套基准仓,DC,31.23,121.47,Asia/Shanghai,"{""shipping"": ""00:00-23:59""}",2,上海,华东,China
+CUST_01,齐套基准客户,CUSTOMER,31.18,121.42,Asia/Shanghai,"{""shipping"": ""00:00-23:59""}",2,上海,华东,China

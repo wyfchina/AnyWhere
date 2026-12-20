@@ -1,0 +1,16 @@
+case_id: LOK_223
+description: 多厂多级 BOM 制造网络（LOK_223）
+scenario_version: 3.4.3
+scenario_type: SIM
+horizon_start: '2027-01-04T00:00:00'
+horizon_weeks: 12
+timezone: Asia/Shanghai
+currency: CNY
+alx_export_currency: USD
+cny_per_usd: 7.2
+default_country: China
+alx_template_path: data/alx_export_template/sim/带产线切换的太阳能板生产.xlsx
+alx_no_template_path: data/alx_export_template/no/主规划.xlsx
+alx_gfa_template_path: data/alx_export_template/gfa/冷链（多梯队）.xlsx
+lmo_window_days: 7
+strict_graph_mode: true

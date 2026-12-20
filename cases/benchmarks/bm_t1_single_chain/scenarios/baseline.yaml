@@ -1,0 +1,4 @@
+scenario_id: BM_T1_Baseline
+description: T1 极简单链全确定性基准（用于验证基础时钟、库存与账务守恒）
+path_co2_per_unit:
+  TRUCK_5T_LTL: 0.00024

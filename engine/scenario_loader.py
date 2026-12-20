@@ -11,13 +11,35 @@ import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pandas as pd
 import yaml
 from pydantic import BaseModel, Field
 
+from engine import schema_registry as _registry
 from engine.contracts import validate_graph_edges
+
+# ---------------------------------------------------------------------------
+# 情景参数对象的字段约束一律派生自规范字段模型（engine/schema_registry），
+# 本模块的 Pydantic 模型只承担 YAML/JSON 交换映射，不再另立业务规则。
+# ---------------------------------------------------------------------------
+_T_OVL = "scenario_overlay"
+_T_ISR = "scenario_overlay.inventory_scale_rule"
+_T_EVT = "scenario_overlay.event_spec"
+_T_FES = "scenario_overlay.facility_expense_spec"
+
+
+def _pf(table: str, field_name: str) -> dict[str, Any]:
+    """由规范字段模型派生 Pydantic 字段约束参数（映射派生，不新增规则）。"""
+    return _registry.pydantic_field_kwargs(table, field_name)
+
+
+#: 枚举类型别名（值来源：规范字段模型）
+EventTypeLiteral = Literal[_registry.enum_values(_T_EVT, "event_type")]
+OccurrenceTypeLiteral = Literal[_registry.enum_values(_T_EVT, "occurrence_type")]
+ExpenseTypeLiteral = Literal[_registry.enum_values(_T_FES, "expense_type")]
+ExpenseModeLiteral = Literal[_registry.enum_values(_T_OVL, "facility_expenses_mode")]
 
 
 class CaseManifest(BaseModel):
@@ -42,58 +64,58 @@ class CaseManifest(BaseModel):
 
 
 class InventoryScaleRule(BaseModel):
-    """按节点/物料维度缩放库存策略的补丁规则。"""
+    """按节点/物料维度缩放库存策略的补丁规则（约束派生自规范字段模型）。"""
 
-    site_type: str | None = None
-    facility_id: str | None = None
-    sku_family: str | None = None
-    sku_id: str | None = None
-    safety_stock_multiplier: float = Field(default=1.0, gt=0.0)
-    target_max_multiplier: float = Field(default=1.0, gt=0.0)
-    initial_on_hand_multiplier: float = Field(default=1.0, gt=0.0)
+    site_type: str | None = Field(**_pf(_T_ISR, "site_type"))
+    facility_id: str | None = Field(**_pf(_T_ISR, "facility_id"))
+    sku_family: str | None = Field(**_pf(_T_ISR, "sku_family"))
+    sku_id: str | None = Field(**_pf(_T_ISR, "sku_id"))
+    safety_stock_multiplier: float = Field(**_pf(_T_ISR, "safety_stock_multiplier"))
+    target_max_multiplier: float = Field(**_pf(_T_ISR, "target_max_multiplier"))
+    initial_on_hand_multiplier: float = Field(**_pf(_T_ISR, "initial_on_hand_multiplier"))
 
 
 class FacilityExpenseSpec(BaseModel):
     """站点费用定义（映射 anyLogistix ``Facility Expenses``）。"""
 
-    facility_id: str = Field(min_length=1)
-    expense_type: Literal["otherCost", "facilityCost", "carryingCost"]
-    value_cny: float = Field(ge=0.0)
-    time_unit: str = "day"
-    product_unit: str | None = None
-    time_period: str = "(All periods)"
+    facility_id: str = Field(**_pf(_T_FES, "facility_id"))
+    expense_type: ExpenseTypeLiteral  # type: ignore[valid-type]
+    value_cny: float = Field(**_pf(_T_FES, "value_cny"))
+    time_unit: str = Field(**_pf(_T_FES, "time_unit"))
+    product_unit: str | None = Field(**_pf(_T_FES, "product_unit"))
+    time_period: str = Field(**_pf(_T_FES, "time_period"))
 
 
 class EventSpec(BaseModel):
     """动态风险/扰动事件定义（映射 anyLogistix 13 列 ``Events``）。"""
 
-    event_id: str = Field(min_length=1)
-    name: str = Field(min_length=1)
-    event_type: Literal["FacilityStateChange", "DemandCoefficient", "PathStateChange"]
-    target_kind: str = Field(min_length=1)
-    target_object: str = Field(min_length=1)
-    new_state: str | None = None
-    coefficient: float | None = None
-    occurrence_type: Literal["Date", "Delay", "Random"] = "Date"
-    occurrence_at: datetime | None = None
-    end_at: datetime | None = None
-    delay_days: float | None = None
-    trigger: str | None = None
-    probability: float = Field(default=1.0, ge=0.0, le=1.0)
+    event_id: str = Field(**_pf(_T_EVT, "event_id"))
+    name: str = Field(**_pf(_T_EVT, "name"))
+    event_type: EventTypeLiteral  # type: ignore[valid-type]
+    target_kind: str = Field(**_pf(_T_EVT, "target_kind"))
+    target_object: str = Field(**_pf(_T_EVT, "target_object"))
+    new_state: str | None = Field(**_pf(_T_EVT, "new_state"))
+    coefficient: float | None = Field(**_pf(_T_EVT, "coefficient"))
+    occurrence_type: OccurrenceTypeLiteral = Field(**_pf(_T_EVT, "occurrence_type"))  # type: ignore[valid-type]
+    occurrence_at: datetime | None = Field(**_pf(_T_EVT, "occurrence_at"))
+    end_at: datetime | None = Field(**_pf(_T_EVT, "end_at"))
+    delay_days: float | None = Field(**_pf(_T_EVT, "delay_days"))
+    trigger: str | None = Field(**_pf(_T_EVT, "trigger"))
+    probability: float = Field(**_pf(_T_EVT, "probability"))
 
 
 class ScenarioOverlay(BaseModel):
     """轻量场景补丁（``scenarios/<scenario_name>.yaml``）。"""
 
-    scenario_id: str = Field(min_length=1)
-    description: str = ""
-    period_demand_multipliers: dict[str, float] = Field(default_factory=dict)
-    inventory_multipliers: list[InventoryScaleRule] = Field(default_factory=list)
-    changeover_time_multiplier: float = Field(default=1.0, gt=0.0)
-    facility_expenses_mode: Literal["append", "replace"] = "append"
-    facility_expenses: list[FacilityExpenseSpec] = Field(default_factory=list)
-    events: list[EventSpec] = Field(default_factory=list)
-    path_co2_per_unit: dict[str, float] = Field(default_factory=dict)
+    scenario_id: str = Field(**_pf(_T_OVL, "scenario_id"))
+    description: str = Field(**_pf(_T_OVL, "description"))
+    period_demand_multipliers: dict[str, float] = Field(**_pf(_T_OVL, "period_demand_multipliers"))
+    inventory_multipliers: list[InventoryScaleRule] = Field(**_pf(_T_OVL, "inventory_multipliers"))
+    changeover_time_multiplier: float = Field(**_pf(_T_OVL, "changeover_time_multiplier"))
+    facility_expenses_mode: ExpenseModeLiteral = Field(**_pf(_T_OVL, "facility_expenses_mode"))  # type: ignore[valid-type]
+    facility_expenses: list[FacilityExpenseSpec] = Field(**_pf(_T_OVL, "facility_expenses"))
+    events: list[EventSpec] = Field(**_pf(_T_OVL, "events"))
+    path_co2_per_unit: dict[str, float] = Field(**_pf(_T_OVL, "path_co2_per_unit"))
 
 
 @dataclass

@@ -1,0 +1,12 @@
+case_id: bm_t3_changeover_bottleneck
+description: T3 单线瓶颈与强非对称换型矩阵对标基准（互质周期错峰下单，负荷约85%-92%）
+scenario_version: 3.4.3
+scenario_type: SIM
+horizon_start: '2027-01-04T00:00:00'
+horizon_weeks: 12
+timezone: Asia/Shanghai
+currency: CNY
+alx_export_currency: USD
+cny_per_usd: 7.2
+default_country: China
+alx_template_path: data/alx_export_template/sim/带产线切换的太阳能板生产.xlsx

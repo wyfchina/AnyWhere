@@ -78,7 +78,11 @@ class MonteCarloResult:
 
 
 def _compute_cap_delta(prev_cap: pd.DataFrame | None, cur_cap: pd.DataFrame) -> float | None:
-    if prev_cap is None or prev_cap.empty or cur_cap.empty:
+    if prev_cap is None:
+        return None
+    if prev_cap.empty and cur_cap.empty:
+        return 0.0
+    if prev_cap.empty or cur_cap.empty:
         return None
     key_cols = ["factory_id", "period_id", "line_or_family_id"]
     merged = prev_cap[key_cols + ["effective_cap_ratio"]].merge(
@@ -141,6 +145,8 @@ def run_fast_loop(
     project_db: Path | str | None = None,
     validate_contracts: bool = True,
     max_vrp_seconds_per_wave: int = 1,
+    routing_service: Any | None = None,
+    routing_mode: str = "auto",
 ) -> FastLoopResult:
     """执行内层快循环（厂际 GLOP ↔ L1/外部车间 ↔ 末端 CVRPTW+月台），直至收敛或达到上限。"""
     adapter = shopfloor_adapter or PythonShopfloorAdapter()
@@ -169,16 +175,23 @@ def run_fast_loop(
             info_delay_weeks=info_delay_weeks,
             lead_time_feedback_hours=lt_fb,
             seed=seed,
+            routing_service=routing_service,
+            routing_mode=routing_mode,
         )
         sf_params = {**sf_base, "bundle": bundle, "run_id": rid, "seed": seed}
         wo_df, cur_cap_df = adapter.run_schedule(fast_res.plant_orders_df, sf_params)
-        flows_df = materialize_interplant_flows(bundle, rid, fast_res.orders_trace_df, wo_df, fast_res)
+        flows_df = materialize_interplant_flows(
+            bundle, rid, fast_res.orders_trace_df, wo_df, fast_res,
+            routing_service=routing_service, routing_mode=routing_mode,
+        )
         lm_res = solve_lastmile_vrp_and_gates(
             bundle=bundle,
             run_id=rid,
             orders_trace_df=fast_res.orders_trace_df,
             interplant_flows_df=flows_df,
             max_solve_seconds_per_wave=max_vrp_seconds_per_wave,
+            routing_service=routing_service,
+            routing_mode=routing_mode,
         )
 
         lm_sched = lm_res.lastmile_schedule_df
@@ -265,6 +278,11 @@ def run_fast_loop(
         "delay_reason_counts": reason_counts,
         "validation_passed": val_ok,
     }
+    if routing_service is not None and hasattr(routing_service, "routing_metadata"):
+        summary["routing"] = {
+            "interplant": routing_service.routing_metadata("truck", routing_mode),
+            "lastmile": routing_service.routing_metadata("van", routing_mode),
+        }
 
     result = FastLoopResult(
         run_id=rid,
@@ -306,6 +324,8 @@ def run_monte_carlo(
     max_iters: int = 2,
     info_delay_weeks: int = 1,
     shopfloor_overrides: dict[str, Any] | None = None,
+    routing_service: Any | None = None,
+    routing_mode: str = "auto",
 ) -> MonteCarloResult:
     """运行多随机种子蒙特卡洛快循环实验，输出核心 KPI 均值/标准差与 P10/P50/P90/P95 分位数。"""
     if n_replications < 1:
@@ -337,6 +357,8 @@ def run_monte_carlo(
             shopfloor_overrides=shopfloor_overrides,
             run_id=f"MC_{bundle.scenario_id}_{cur_seed}",
             validate_contracts=False,
+            routing_service=routing_service,
+            routing_mode=routing_mode,
         )
         if res.converged:
             converged_cnt += 1

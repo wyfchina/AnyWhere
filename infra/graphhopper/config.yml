@@ -1,0 +1,27 @@
+graphhopper:
+  datareader.file: /data/region-corridor-turn-aware-2026-12-20.osm.pbf
+  graph.location: /data/corridor-gh-flex-2026-12-20
+  graph.encoded_values: car_access,car_average_speed,road_class,road_environment,max_speed,max_width,max_weight,max_height
+  import.osm.ignored_highways: footway,construction,cycleway,path,steps
+  custom_models.directory: /graphhopper/custom_models
+
+  profiles:
+    - name: car
+      custom_model_files: [car.json]
+      turn_costs:
+        vehicle_types: [motorcar, motor_vehicle]
+    - name: truck
+      weighting: custom
+      custom_model_files: [truck_custom.json]
+      turn_costs:
+        vehicle_types: [motorcar, motor_vehicle]
+
+server:
+  application_connectors:
+    - type: http
+      port: 8989
+      bind_host: 0.0.0.0
+  admin_connectors:
+    - type: http
+      port: 8990
+      bind_host: 0.0.0.0

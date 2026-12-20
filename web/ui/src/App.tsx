@@ -3,13 +3,19 @@ import { CheckCircle2, Info, X, XCircle } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { apiClient } from './api/client'
 import { AppShell } from './components/AppShell'
+import { CreateProjectModal } from './components/CreateProjectModal'
 import { DeriveScenarioModal } from './components/DeriveScenarioModal'
+import { ExampleLibraryModal } from './components/ExampleLibraryModal'
 import { ImportAlxModal } from './components/ImportAlxModal'
+import { ImportExcelProjectModal } from './components/ImportExcelProjectModal'
 import { JobsDrawer } from './components/JobsDrawer'
 import { RunBasketDrawer } from './components/RunBasketDrawer'
+import { WorkspaceWelcomePanel } from './components/WorkspaceWelcomePanel'
 import { DataStudioPage } from './pages/DataStudioPage'
+import { DesWorkbenchPage } from './pages/DesWorkbenchPage'
 import { DigitalTwinPage } from './pages/DigitalTwinPage'
 import { FinancialsPage } from './pages/FinancialsPage'
+import { GovernancePage } from './pages/GovernancePage'
 import { NetworkGisPage } from './pages/NetworkGisPage'
 import { OperationsCarbonPage } from './pages/OperationsCarbonPage'
 import { OverviewPage } from './pages/OverviewPage'
@@ -22,6 +28,7 @@ export function App() {
   const qc = useQueryClient()
   const {
     activeNav,
+    setActiveNav,
     projectId,
     setProjectId,
     benchmarkRunId,
@@ -42,12 +49,20 @@ export function App() {
   })
   const projects = projectsQuery.data?.projects ?? []
 
-  // 默认选中首个已入库工程（无案例硬编码）
+  // 工程列表变动时同步当前选中工程（空工作区置空，有效工程则优先选中）
   useEffect(() => {
-    if (!projectId && projects.length > 0) {
+    if (projectsQuery.isLoading) return
+    if (projects.length === 0) {
+      if (projectId !== null) {
+        setProjectId(null)
+      }
+      return
+    }
+    const exists = projectId && projects.some((p) => p.project_id === projectId)
+    if (!exists) {
       setProjectId(projects[0].project_id)
     }
-  }, [projectId, projects, setProjectId])
+  }, [projectsQuery.isLoading, projectId, projects, setProjectId])
 
   const currentProject = projects.find((p) => p.project_id === projectId)
 
@@ -159,6 +174,43 @@ export function App() {
     }
   }
 
+  const handleLoadedProject = (loadedProjectId: string) => {
+    setProjectId(loadedProjectId)
+    void qc.invalidateQueries({ queryKey: ['project-examples'] })
+    refreshAll()
+  }
+
+  const handleCreatedProject = (
+    createdProjectId: string,
+    templateId: 'blank' | 'distribution_only' | 'single_factory_multi_dc' | 'multi_factory_bom',
+  ) => {
+    setProjectId(createdProjectId)
+    setActiveNav(templateId === 'blank' ? 'studio' : 'overview')
+    refreshAll()
+  }
+
+  const handleExcelImported = (importedProjectId: string) => {
+    setProjectId(importedProjectId)
+    setActiveNav('overview')
+    refreshAll()
+  }
+
+  const handleUnloadProject = async (targetProjectId: string) => {
+    try {
+      await apiClient.deleteProject(targetProjectId)
+      pushToast('success', `已从工作区移出工程「${targetProjectId}」（示例库源文件保留）`)
+      if (projectId === targetProjectId) {
+        setProjectId(null)
+      }
+      void qc.invalidateQueries({ queryKey: ['project-examples'] })
+      refreshAll()
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : '移出工程失败')
+    }
+  }
+
+  const showEmptyWorkspace = !projectsQuery.isLoading && projects.length === 0
+
   return (
     <>
       <AppShell
@@ -167,75 +219,106 @@ export function App() {
         jobs={jobs}
         isSyncing={projectsQuery.isFetching}
         onSync={handleSync}
+        onUnloadProject={handleUnloadProject}
       >
-        {activeNav === 'overview' && (
-          <OverviewPage
-            project={currentProject}
-            scenarios={scenarios}
-            comparison={compareQuery.data}
-            isComparing={compareQuery.isFetching}
-            onRefreshAll={refreshAll}
+        {showEmptyWorkspace ? (
+          <WorkspaceWelcomePanel
+            onLoadedProject={handleLoadedProject}
+            onSyncWorkspace={handleSync}
           />
-        )}
-        {activeNav === 'sop' && (
-          <SopWorkbenchPage project={currentProject} scenarios={scenarios} />
-        )}
-        {activeNav === 'financials' && (
-          <FinancialsPage
-            project={currentProject}
-            comparison={compareQuery.data}
-            onRefreshAll={refreshAll}
-          />
-        )}
-        {activeNav === 'network' && (
-          <NetworkGisPage project={currentProject} scenarios={scenarios} runs={runs} />
-        )}
-        {activeNav === 'operations' && (
-          <OperationsCarbonPage comparison={compareQuery.data} />
-        )}
-        {activeNav === 'shopfloor' && (
-          <ShopfloorTracePage
-            project={currentProject}
-            scenarios={scenarios}
-            runs={runs}
-            onRefreshAll={refreshAll}
-          />
-        )}
-        {activeNav === 'simio' && (
-          <SimioLabPage
-            project={currentProject}
-            scenarios={scenarios}
-            runs={runs}
-            onRefreshAll={refreshAll}
-          />
-        )}
-        {activeNav === 'twin' && (
-          <DigitalTwinPage
-            project={currentProject}
-            scenarios={scenarios}
-            onRefreshAll={refreshAll}
-          />
-        )}
-        {activeNav === 'studio' && (
-          <DataStudioPage
-            project={currentProject}
-            scenarios={scenarios}
-            jobs={jobs}
-            onRefreshAll={refreshAll}
-          />
+        ) : (
+          <>
+            {activeNav === 'overview' && (
+              <OverviewPage
+                project={currentProject}
+                scenarios={scenarios}
+                comparison={compareQuery.data}
+                isComparing={compareQuery.isFetching}
+                onRefreshAll={refreshAll}
+              />
+            )}
+            {activeNav === 'sop' && (
+              <SopWorkbenchPage project={currentProject} scenarios={scenarios} />
+            )}
+            {activeNav === 'des' && (
+              <DesWorkbenchPage
+                project={currentProject}
+                scenarios={scenarios}
+                onRefreshAll={refreshAll}
+              />
+            )}
+            {activeNav === 'financials' && (
+              <FinancialsPage
+                project={currentProject}
+                comparison={compareQuery.data}
+                onRefreshAll={refreshAll}
+              />
+            )}
+            {activeNav === 'network' && (
+              <NetworkGisPage project={currentProject} scenarios={scenarios} runs={runs} />
+            )}
+            {activeNav === 'operations' && (
+              <OperationsCarbonPage comparison={compareQuery.data} />
+            )}
+            {activeNav === 'shopfloor' && (
+              <ShopfloorTracePage
+                project={currentProject}
+                scenarios={scenarios}
+                runs={runs}
+                onRefreshAll={refreshAll}
+              />
+            )}
+            {activeNav === 'simio' && (
+              <SimioLabPage
+                project={currentProject}
+                scenarios={scenarios}
+                runs={runs}
+                onRefreshAll={refreshAll}
+              />
+            )}
+            {activeNav === 'twin' && (
+              <DigitalTwinPage
+                project={currentProject}
+                scenarios={scenarios}
+                onRefreshAll={refreshAll}
+              />
+            )}
+            {activeNav === 'governance' && (
+              <GovernancePage
+                project={currentProject}
+                runs={runs}
+                onRefreshAll={refreshAll}
+              />
+            )}
+            {activeNav === 'studio' && (
+              <DataStudioPage
+                project={currentProject}
+                scenarios={scenarios}
+                jobs={jobs}
+                onRefreshAll={refreshAll}
+              />
+            )}
+          </>
         )}
       </AppShell>
 
       <RunBasketDrawer runs={runs} />
       <JobsDrawer jobs={jobs} />
+      <CreateProjectModal onCreated={handleCreatedProject} />
+      <ImportExcelProjectModal onImported={handleExcelImported} />
+      <ExampleLibraryModal onLoadedProject={handleLoadedProject} />
       <DeriveScenarioModal
         projectId={projectId}
         scenarios={scenarios}
         onSuccess={refreshAll}
       />
       <ImportAlxModal
-        onSuccess={(newRid) => {
-          toggleOrAppendRun(newRid, selectedRunIds, setSelectedRunIds)
+        onSuccess={(newRids) => {
+          let next = [...selectedRunIds]
+          for (const rid of newRids) {
+            if (!next.includes(rid)) next = [...next, rid]
+          }
+          setSelectedRunIds(next)
           refreshAll()
         }}
       />
@@ -263,16 +346,6 @@ export function App() {
       </div>
     </>
   )
-}
-
-function toggleOrAppendRun(
-  newRid: string,
-  selected: string[],
-  setSelected: (ids: string[]) => void,
-) {
-  if (!selected.includes(newRid)) {
-    setSelected([...selected, newRid])
-  }
 }
 
 export default App

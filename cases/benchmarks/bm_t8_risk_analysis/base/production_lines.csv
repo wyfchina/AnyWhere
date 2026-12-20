@@ -1,0 +1,2 @@
+﻿line_id,factory_id,line_name,supported_families,daily_shift_hours,rate_units_per_hour,processing_cost_cny_per_unit
+L1,PLT_01,风险单线L1,FAM_A,24.0,5.0,20.0

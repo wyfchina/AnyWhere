@@ -1,0 +1,13 @@
+case_id: bm_t7_lmo_vrp
+description: T7 最后一公里路径优化同边界基准（1仓12客3聚类，6车×150件）
+scenario_version: 3.4.3
+scenario_type: SIM
+horizon_start: '2027-01-04T00:00:00'
+horizon_weeks: 1
+timezone: Asia/Shanghai
+currency: CNY
+alx_export_currency: USD
+cny_per_usd: 7.2
+default_country: China
+alx_template_path: data/alx_export_template/sim/带产线切换的太阳能板生产.xlsx
+lmo_window_days: 1

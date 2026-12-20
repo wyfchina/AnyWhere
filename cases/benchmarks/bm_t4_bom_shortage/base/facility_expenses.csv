@@ -1,0 +1,6 @@
+﻿facility_id,expense_type,value_cny,time_unit,product_unit,time_period
+PLT_01,otherCost,720.0,day,,(All periods)
+PLT_01,carryingCost,0.36,day,pcs,(All periods)
+DC_01,otherCost,360.0,day,,(All periods)
+DC_01,carryingCost,0.54,day,pcs,(All periods)
+DC_01,facilityCost,0.72,day,pcs,(All periods)

@@ -7,8 +7,35 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import pandas as pd
 
+from engine.sop.solver_backend import ConstraintMeta, IisRawResult
+
 if TYPE_CHECKING:
     from engine.scenario_loader import CaseBundle
+
+
+_IIS_METHOD_LABELS_ZH: dict[str, str] = {
+    "GUROBI_NATIVE_IIS": "Gurobi 原生 IIS",
+    "ELASTIC_DELETION_IIS": "开源 Farkas+删减 IIS",
+    "BOUND_SANITY_CHECK": "变量上下界直接矛盾",
+}
+
+_CATEGORY_LABELS_ZH: dict[str, str] = {
+    "LINE_CAPACITY": "产线工时上限",
+    "FIRM_WORK_ORDER": "已锁定工单要求",
+    "FROZEN_ZONE": "冻结期锁定计划",
+    "DEMAND_FULFILLMENT": "全额履约/刚性需求",
+    "SUPPLIER_SHARE": "供应商采购份额配比",
+    "DIST_SHARE": "厂际分销分流份额",
+    "SUPPLIER_CAPACITY": "供应商供料能力上限",
+    "WAREHOUSE_CAPACITY": "仓储库容/出入库吞吐",
+    "TRANSPORT_POOL": "干线/城配运力池",
+    "MATERIAL_BALANCE": "物料与库存守恒",
+    "SUPPLIER_MOQ": "供应商最小起订量 (MOQ)",
+    "SINGLE_SOURCE_LOCK": "单目的地单源锁定",
+    "SUBCONTRACT_CAPACITY": "工厂委外产能上限",
+    "STRATEGY_BOUND": "策略边界限制",
+    "OTHER": "其他模型约束",
+}
 
 
 @dataclass
@@ -217,3 +244,372 @@ def build_sop_diagnostics(
             )
 
     return [it.to_dict() for it in items]
+
+
+def _fallback_parse_constraint(name: str, side: str) -> ConstraintMeta:
+    parts = name.split("_")
+    prefix = parts[0] if parts else "OTHER"
+    if prefix in ("MOQLO", "MOQHI"):
+        return ConstraintMeta(
+            name=name,
+            category="SUPPLIER_MOQ",
+            period_id=parts[-1] if len(parts) > 1 else "ALL",
+            entity_id="->".join(parts[1:3]) if len(parts) >= 3 else name,
+            sku_id=parts[3] if len(parts) >= 4 else "",
+            description_zh=f"供应商最小起订量 (MOQ) 联动约束 {name}",
+            suggested_action_zh="核查起订量是否超出当期需求或供应商供料上限。",
+        )
+    if prefix == "SSRC":
+        return ConstraintMeta(
+            name=name,
+            category="SINGLE_SOURCE_LOCK",
+            period_id=parts[-1] if len(parts) > 1 else "ALL",
+            entity_id=name,
+            description_zh=f"单客单源二元选择约束 {name}",
+            suggested_action_zh="放开单源锁定或允许双厂分流供货。",
+        )
+    if prefix == "CAP":
+        return ConstraintMeta(
+            name=name,
+            category="LINE_CAPACITY",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id="_".join(parts[1:-1]) if len(parts) >= 3 else name,
+            description_zh=f"产线可用工时上限约束 {name}",
+            suggested_action_zh="启用增班/加班/委外或调整锁定工单与交期。",
+        )
+    if prefix == "FIRM":
+        return ConstraintMeta(
+            name=name,
+            category="FIRM_WORK_ORDER",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=parts[1] if len(parts) >= 2 else name,
+            sku_id=parts[2] if len(parts) >= 3 else "",
+            description_zh=f"已锁定工单硬性履约约束 {name}",
+            suggested_action_zh="释放非紧急锁单或调剂至兼容产线。",
+        )
+    if prefix in ("FRZP", "SFRZ"):
+        return ConstraintMeta(
+            name=name,
+            category="FROZEN_ZONE",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=name,
+            description_zh=f"冻结区计划锁定约束 {name}",
+            suggested_action_zh="缩短冻结期或特批调整上期冻结锁定量。",
+        )
+    if prefix in ("SSHRMIN", "SSHRMAX"):
+        return ConstraintMeta(
+            name=name,
+            category="SUPPLIER_SHARE",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=name,
+            description_zh=f"供应商采购份额比例约束 {name}",
+            suggested_action_zh="检查同工厂同物料多供应商 min_share_pct 总和是否超 100% 或 max_share_pct 过低。",
+        )
+    if prefix in ("DSHRMIN", "DSHRMAX"):
+        return ConstraintMeta(
+            name=name,
+            category="DIST_SHARE",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=name,
+            description_zh=f"厂际分销份额比例约束 {name}",
+            suggested_action_zh="检查同一 DC 成品的供应工厂配额比例上下限是否矛盾。",
+        )
+    if prefix == "DEM":
+        return ConstraintMeta(
+            name=name,
+            category="DEMAND_FULFILLMENT",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=parts[1] if len(parts) >= 2 else name,
+            sku_id=parts[2] if len(parts) >= 3 else "",
+            description_zh=f"需求交付平衡约束 {name}（约束方向 {side}）",
+            suggested_action_zh="核查是否强制全额履约与现有可用产能/库存矛盾。",
+        )
+    if prefix in ("STO", "INCAP", "OUTCAP"):
+        return ConstraintMeta(
+            name=name,
+            category="WAREHOUSE_CAPACITY",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id="_".join(parts[1:-1]) if len(parts) >= 3 else name,
+            description_zh=f"仓储库容或出入库吞吐约束 {name}",
+            suggested_action_zh="启用外租溢流仓配额或提高仓库吞吐上限。",
+        )
+    if prefix in ("TPOOL", "LPOOL"):
+        return ConstraintMeta(
+            name=name,
+            category="TRANSPORT_POOL",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=name,
+            description_zh=f"干线/末端运力池平衡约束 {name}",
+            suggested_action_zh="开放旺季现货外协运力或提高长协运力配额。",
+        )
+    if prefix in ("BRM", "BFG", "BDC"):
+        return ConstraintMeta(
+            name=name,
+            category="MATERIAL_BALANCE",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=parts[1] if len(parts) >= 2 else name,
+            sku_id=parts[2] if len(parts) >= 3 else "",
+            description_zh=f"节点物料/库存跨期守恒平衡 {name}",
+            suggested_action_zh="核查期初库存、BOM 耗用量与上下游供给链路是否完整。",
+        )
+    if prefix == "SUPTOT":
+        return ConstraintMeta(
+            name=name,
+            category="SUPPLIER_CAPACITY",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=parts[1] if len(parts) >= 2 else name,
+            sku_id=parts[2] if len(parts) >= 3 else "",
+            description_zh=f"供应商供料总产能上限 {name}",
+            suggested_action_zh="启用备选供应商或放宽供应商月度供货上限。",
+        )
+    return ConstraintMeta(
+        name=name,
+        category="OTHER",
+        period_id="ALL",
+        entity_id=name,
+        description_zh=f"约束 {name}（方向 {side}）参与不可行冲突",
+        suggested_action_zh="核查该约束对应的边界参数与上下游连接。",
+    )
+
+
+def _fallback_parse_var_bound(name: str, side: Literal["LB", "UB"], bound_val: float) -> ConstraintMeta:
+    parts = name.split("_")
+    prefix = parts[0] if parts else "VAR"
+    if prefix == "SHO" and side == "UB" and abs(bound_val) <= 1e-9:
+        return ConstraintMeta(
+            name=name,
+            category="DEMAND_FULFILLMENT",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=parts[1] if len(parts) >= 2 else name,
+            sku_id=parts[2] if len(parts) >= 3 else "",
+            description_zh=f"强制 100% 履约要求（禁止缺货变量 {name} 取正值）",
+            suggested_action_zh="允许适度缺货权衡或切换至 flex_capacity / mip_optimal 扩容策略。",
+        )
+    if prefix == "OT" and side == "UB":
+        msg = "当前策略禁止加班（加班上限 = 0）" if abs(bound_val) <= 1e-9 else f"产线加班上限 ≤ {bound_val:.1f} 小时"
+        return ConstraintMeta(
+            name=name,
+            category="STRATEGY_BOUND",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id="_".join(parts[1:-1]) if len(parts) >= 3 else name,
+            description_zh=msg,
+            suggested_action_zh="开放产线加班策略（allow_overtime）或增加加班额度。",
+        )
+    if prefix in ("ES", "ES0") and side == "UB":
+        msg = "当前策略禁止增开班次（增班上限 = 0）" if abs(bound_val) <= 1e-9 else f"产线增开班次上限 ≤ {bound_val:.0f} 班"
+        return ConstraintMeta(
+            name=name,
+            category="STRATEGY_BOUND",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id="_".join(parts[1:-1]) if len(parts) >= 3 else name,
+            description_zh=msg,
+            suggested_action_zh="开放增开班次策略（allow_extra_shifts）或提升 max_shifts。",
+        )
+    if prefix == "RNT" and side == "UB":
+        msg = "当前策略禁止外租溢流仓（外租上限 = 0）" if abs(bound_val) <= 1e-9 else f"外租溢流仓上限 ≤ {bound_val:,.0f} 托"
+        return ConstraintMeta(
+            name=name,
+            category="WAREHOUSE_CAPACITY",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id="_".join(parts[1:-1]) if len(parts) >= 3 else name,
+            description_zh=msg,
+            suggested_action_zh="启用外租溢流仓策略或上调 overflow_rental_max_pallets。",
+        )
+    if prefix in ("TS", "LS") and side == "UB":
+        msg = "当前策略禁止临采现货运力（现货上限 = 0）" if abs(bound_val) <= 1e-9 else f"现货外协运力上限 ≤ {bound_val:,.0f} 托"
+        return ConstraintMeta(
+            name=name,
+            category="TRANSPORT_POOL",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=name,
+            description_zh=msg,
+            suggested_action_zh="开放现货外协运力池或提升长协运力配额。",
+        )
+    if prefix in ("TC", "LC") and side == "UB":
+        return ConstraintMeta(
+            name=name,
+            category="TRANSPORT_POOL",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=name,
+            description_zh=f"长协运力池月度配额上限 ≤ {bound_val:,.1f} 托（{name}）",
+            suggested_action_zh="提升长协运力配额或启用现货外协补齐。",
+        )
+    if prefix == "BUY" and side == "UB":
+        desc = "供应商处于停供/闭园期（可采购上限 = 0）" if abs(bound_val) <= 1e-9 else f"供应商原料采购上限 ≤ {bound_val:,.0f} 件"
+        return ConstraintMeta(
+            name=name,
+            category="SUPPLIER_CAPACITY",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=name,
+            description_zh=desc,
+            suggested_action_zh="核查供应边 max_monthly_capacity_qty 或停供日历事件，启用备选供应商。",
+        )
+    if side == "LB" and abs(bound_val) <= 1e-9:
+        return ConstraintMeta(
+            name=name,
+            category="MATERIAL_BALANCE",
+            period_id=parts[-1] if len(parts) >= 2 else "ALL",
+            entity_id=name,
+            description_zh=f"物理非负下界 {name} ≥ 0（不允许负库存/负产量/负发运）",
+            suggested_action_zh="上游可用库存/产能不足以平衡下游需求或锁定工单。",
+        )
+    bound_desc = f"≥ {bound_val:,.2f}" if side == "LB" else f"≤ {bound_val:,.2f}"
+    return ConstraintMeta(
+        name=name,
+        category="STRATEGY_BOUND",
+        period_id="ALL",
+        entity_id=name,
+        description_zh=f"变量边界限制 {name} {bound_desc}",
+        suggested_action_zh="核查该变量对应的策略开关或主数据上下界设置。",
+    )
+
+
+def translate_iis_to_chinese(
+    iis_raw: IisRawResult,
+    constraint_meta: dict[str, ConstraintMeta],
+    var_meta: dict[str, ConstraintMeta],
+    bundle: CaseBundle | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """将求解器原生 IIS / Conflict Refiner 或开源 Farkas+删减 冲突核翻译为中文供应链业务报告。"""
+    _ = bundle
+    members: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str, str]] = set()
+
+    for base_name, side in iis_raw.constraints:
+        key = ("CONSTRAINT", base_name, side)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        meta = constraint_meta.get(base_name) or _fallback_parse_constraint(base_name, side)
+        members.append(
+            {
+                "name": base_name,
+                "kind": "CONSTRAINT",
+                "side": side,
+                "category": meta.category,
+                "category_label_zh": _CATEGORY_LABELS_ZH.get(meta.category, meta.category),
+                "period_id": meta.period_id,
+                "entity_id": meta.entity_id,
+                "sku_id": meta.sku_id,
+                "description_zh": meta.description_zh,
+                "suggested_action_zh": meta.suggested_action_zh,
+            }
+        )
+
+    for var_name, bound_side, bound_val in iis_raw.var_bounds:
+        kind = "VAR_LB" if bound_side == "LB" else "VAR_UB"
+        key = (kind, var_name, bound_side)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        meta = var_meta.get(var_name)
+        fallback_meta = _fallback_parse_var_bound(var_name, bound_side, bound_val)
+        use_meta = meta if meta is not None else fallback_meta
+        desc = use_meta.description_zh
+        if meta is not None:
+            if bound_side == "UB" and abs(bound_val) <= 1e-9:
+                desc = f"{meta.description_zh}（当前边界被锁死为 0）"
+            elif bound_side == "LB" and abs(bound_val) <= 1e-9:
+                desc = f"{meta.description_zh}（物理非负下界 ≥ 0）"
+            else:
+                op = "≥" if bound_side == "LB" else "≤"
+                desc = f"{meta.description_zh}（边界 {op} {bound_val:,.2f}）"
+
+        members.append(
+            {
+                "name": var_name,
+                "kind": kind,
+                "side": bound_side,
+                "category": use_meta.category,
+                "category_label_zh": _CATEGORY_LABELS_ZH.get(use_meta.category, use_meta.category),
+                "period_id": use_meta.period_id,
+                "entity_id": use_meta.entity_id,
+                "sku_id": use_meta.sku_id,
+                "description_zh": desc,
+                "suggested_action_zh": use_meta.suggested_action_zh or fallback_meta.suggested_action_zh,
+            }
+        )
+
+    priority_order = {
+        "FIRM_WORK_ORDER": 0,
+        "FROZEN_ZONE": 1,
+        "SUPPLIER_SHARE": 2,
+        "DIST_SHARE": 3,
+        "SUPPLIER_MOQ": 4,
+        "SINGLE_SOURCE_LOCK": 5,
+        "DEMAND_FULFILLMENT": 6,
+        "LINE_CAPACITY": 7,
+        "SUPPLIER_CAPACITY": 8,
+        "TRANSPORT_POOL": 9,
+        "WAREHOUSE_CAPACITY": 10,
+        "STRATEGY_BOUND": 11,
+        "MATERIAL_BALANCE": 12,
+        "OTHER": 99,
+    }
+    members.sort(key=lambda m: (priority_order.get(m["category"], 50), m["period_id"], m["name"]))
+
+    categories: list[str] = []
+    actions_zh: list[str] = []
+    for m in members:
+        if m["category"] not in categories:
+            categories.append(m["category"])
+        act = str(m.get("suggested_action_zh") or "").strip()
+        if act and act not in actions_zh:
+            actions_zh.append(act)
+
+    if not actions_zh:
+        actions_zh.append("检查上述极小冲突子系统涉及的产线工时、锁定工单、采购份额及策略扩容开关。")
+
+    method_label_zh = _IIS_METHOD_LABELS_ZH.get(iis_raw.method, iis_raw.method)
+    non_balance = [m for m in members if m["category"] != "MATERIAL_BALANCE"]
+    focus_items = non_balance[:3] if non_balance else members[:3]
+    focus_text = "；".join(m["description_zh"] for m in focus_items) if focus_items else "未提取到具体冲突成员"
+    cat_labels = "、".join(_CATEGORY_LABELS_ZH.get(c, c) for c in categories[:4])
+
+    summary_zh = (
+        f"经 {method_label_zh} 定位，模型存在不可行硬冲突（极小冲突核含 {len(members)} 条约束/边界，涉及 {cat_labels or '关键约束'}）："
+        f"{focus_text}"
+    )
+
+    iis_report = {
+        "has_iis": True,
+        "method": iis_raw.method,
+        "method_label_zh": method_label_zh,
+        "solver_name": iis_raw.solver_name,
+        "elapsed_seconds": iis_raw.elapsed_seconds,
+        "member_count": len(members),
+        "summary_zh": summary_zh,
+        "root_cause_categories": categories,
+        "members": members,
+        "suggested_actions_zh": actions_zh[:8],
+        "notes": list(iis_raw.notes),
+    }
+
+    diag_items: list[dict[str, Any]] = [
+        ConflictDiagnosisItem(
+            severity="CRITICAL",
+            category="IIS_CONFLICT",
+            period_id=focus_items[0]["period_id"] if focus_items else "ALL",
+            entity_id=focus_items[0]["entity_id"] if focus_items else "MODEL_IIS",
+            shortfall_value=float(len(members)),
+            unit="条冲突约束",
+            summary_zh=summary_zh,
+            suggested_actions_zh=actions_zh[:5],
+        ).to_dict()
+    ]
+
+    for m in non_balance[:5]:
+        diag_items.append(
+            ConflictDiagnosisItem(
+                severity="CRITICAL",
+                category=f"IIS_{m['category']}",
+                period_id=str(m["period_id"]),
+                entity_id=str(m["entity_id"] or m["name"]),
+                shortfall_value=1.0,
+                unit="项",
+                summary_zh=m["description_zh"],
+                suggested_actions_zh=[m["suggested_action_zh"]] if m["suggested_action_zh"] else [],
+            ).to_dict()
+        )
+
+    return iis_report, diag_items

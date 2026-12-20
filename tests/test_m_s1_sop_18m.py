@@ -20,7 +20,7 @@ from engine.sop import (
 )
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-SANDBOX_CASE = ROOT_DIR / "cases" / "sandbox_24w"
+SANDBOX_CASE = ROOT_DIR / "cases" / "examples" / "sandbox_24w"
 
 
 def _build_hetero_sop_case(tmp_path: Path) -> Path:

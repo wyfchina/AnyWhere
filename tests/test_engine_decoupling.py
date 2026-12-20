@@ -24,7 +24,7 @@ from engine.scenario_loader import load_case_scenario
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 ENGINE_DIR = ROOT_DIR / "engine"
-CASE_DIR = ROOT_DIR / "cases" / "sandbox_24w"
+CASE_DIR = ROOT_DIR / "cases" / "examples" / "sandbox_24w"
 REAL_RESULTS_DIR = ROOT_DIR / "output" / "alx" / "sandbox_24w" / "outputs" / "sim" / "base"
 TEMPLATE_PATH = ROOT_DIR / "data" / "alx_export_template" / "sim" / "带产线切换的太阳能板生产.xlsx"
 
@@ -201,7 +201,7 @@ def test_universal_exporter_works_on_heterogeneous_case(tmp_path: Path) -> None:
 
 
 def test_scenario_overlay_derives_shock_and_mitigation(tmp_path: Path) -> None:
-    """验证声明式案例包 cases/sandbox_24w 可通过补丁派生 3 组对照工作簿。"""
+    """验证声明式案例包 cases/examples/sandbox_24w 可通过补丁派生 3 组对照工作簿。"""
     b_base = load_case_scenario(CASE_DIR, "baseline")
     b_shock = load_case_scenario(CASE_DIR, "shock_disruption")
     b_mit = load_case_scenario(CASE_DIR, "mitigation_buffer")

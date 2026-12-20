@@ -1,0 +1,48 @@
+{
+  "dataset_id": "governance-incidents-v1",
+  "description": "用于测试可观测异常分类与证据引用的人工标注合成案例，不作为真实事故或因果真值。",
+  "cases": [
+    {
+      "incident_id": "service-loss",
+      "expected_root_causes": ["ANOM_OTIF_LOSS"],
+      "expected_evidence_fields": ["otif", "late_qty", "trace_root_causes"],
+      "slice_data": {"otif": 0.78, "late_qty": 120.0, "dropped_qty": 0.0, "trace_root_causes": {"LASTMILE_LATE": 4}, "profit_cny": 250000.0, "net_margin_ratio": 0.12}
+    },
+    {
+      "incident_id": "line-overload",
+      "expected_root_causes": ["ANOM_LINE_BOTTLENECK"],
+      "expected_evidence_fields": ["max_line_utilization", "overloaded_lines", "changeover_total_hours"],
+      "slice_data": {"max_line_utilization": 0.96, "overloaded_lines": [{"line_id": "L-1", "utilization": 0.96}], "changeover_total_hours": 3.0, "profit_cny": 250000.0, "net_margin_ratio": 0.12}
+    },
+    {
+      "incident_id": "benchmark-cost-divergence",
+      "expected_root_causes": ["ANOM_BENCHMARK_DIVERGENCE"],
+      "expected_evidence_fields": ["benchmark_deltas", "total_cost_cny", "profit_cny"],
+      "slice_data": {"benchmark_deltas": {"total_cost_delta_pct": 0.08, "total_cost_delta_cny": 80000.0, "profit_delta_cny": -90000.0, "otif_delta": -0.01}, "total_cost_cny": 1080000.0, "profit_cny": 120000.0}
+    },
+    {
+      "incident_id": "low-transport-load",
+      "expected_root_causes": ["ANOM_LOW_LOAD_FACTOR"],
+      "expected_evidence_fields": ["avg_load_factor"],
+      "slice_data": {"avg_load_factor": 0.42, "profit_cny": 250000.0, "net_margin_ratio": 0.12}
+    },
+    {
+      "incident_id": "bullwhip-spike",
+      "expected_root_causes": ["ANOM_BULLWHIP"],
+      "expected_evidence_fields": ["bullwhip_ratio"],
+      "slice_data": {"bullwhip_ratio": 1.8, "profit_cny": 250000.0, "net_margin_ratio": 0.12}
+    },
+    {
+      "incident_id": "dock-delay",
+      "expected_root_causes": ["ANOM_DOCK_CONGESTION"],
+      "expected_evidence_fields": ["avg_dock_wait_minutes"],
+      "slice_data": {"avg_dock_wait_minutes": 52.0, "profit_cny": 250000.0, "net_margin_ratio": 0.12}
+    },
+    {
+      "incident_id": "stable-observed-kpis",
+      "expected_root_causes": ["ANOM_HEALTHY"],
+      "expected_evidence_fields": ["otif", "max_line_utilization", "avg_load_factor"],
+      "slice_data": {"otif": 0.98, "max_line_utilization": 0.6, "avg_load_factor": 0.8, "bullwhip_ratio": 1.1, "avg_dock_wait_minutes": 5.0, "profit_cny": 300000.0, "net_margin_ratio": 0.2}
+    }
+  ]
+}

@@ -1,0 +1,735 @@
+"""Anylo 规范字段模型（canonical field model）——P3.1 唯一业务规则定义来源。
+
+职责边界（见 ``docs/p3-input-experience-handoff.md`` §2.1、``docs/input-experience-spec.md`` §4.1）：
+
+- 本模块**只声明规则**，不执行校验、不读写数据、不依赖任何第三方库（仅标准库）。
+- 统一校验服务（``engine/validation_service.py``）**只读取本模块并执行规则**，
+  不得维护第二份规则定义；执行层发现规则缺失或不可执行时只能提出登记请求，不得就地硬编码。
+- ORM（``engine/storage/models.py``）、Pydantic 契约（``engine/contracts.py`` 等）、
+  ``CaseBundle`` 列定义与 Excel 工作簿结构一律降级为**持久化或交换映射**，不得另立运行时业务规则。
+- ``docs/data-dictionary.md`` 是业务语义来源；本模块是可执行载体，二者不一致时以字典为准并登记差异。
+
+覆盖范围（2026-12-20 确认 Q1-A / Q2-A）：首期只覆盖**站点、产品、客户订单、运输车道、库存策略、情景参数**；
+未纳入首期的实体只在 :data:`DEFERRED_ENTITIES` 登记映射，字段模型与规则迁移列第二批。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+# ---------------------------------------------------------------------------
+# 严重级别（阻断语义见 handoff §2.2）
+# ---------------------------------------------------------------------------
+ERROR = "ERROR"  # 阻断保存、确认与运行
+WARNING = "WARNING"  # 不阻断，但必须展示并留痕
+INFO = "INFO"  # 仅提示
+SEVERITIES: tuple[str, ...] = (ERROR, WARNING, INFO)
+
+
+# ---------------------------------------------------------------------------
+# 稳定错误码（code 稳定；严重级别由具体规则声明，缺省取本表默认值）
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class ErrorCodeSpec:
+    """稳定错误码定义。"""
+
+    code: str
+    default_severity: str
+    message: str
+    hint: str = ""
+
+
+ERROR_CODES: dict[str, ErrorCodeSpec] = {
+    "E_REQUIRED": ErrorCodeSpec("E_REQUIRED", ERROR, "必填字段为空"),
+    "E_TYPE": ErrorCodeSpec("E_TYPE", ERROR, "值类型不合法"),
+    "E_ENUM": ErrorCodeSpec("E_ENUM", ERROR, "值不在允许的枚举范围内"),
+    "E_RANGE": ErrorCodeSpec("E_RANGE", ERROR, "数值超出允许范围"),
+    "E_FORMAT": ErrorCodeSpec("E_FORMAT", ERROR, "值格式不符合要求"),
+    "E_DUPLICATE_KEY": ErrorCodeSpec("E_DUPLICATE_KEY", ERROR, "主键/唯一键重复"),
+    "E_FK_NOT_FOUND": ErrorCodeSpec("E_FK_NOT_FOUND", ERROR, "外键引用的记录不存在"),
+    "E_CROSS_FIELD": ErrorCodeSpec("E_CROSS_FIELD", ERROR, "跨字段约束不满足"),
+    "E_CONDITIONAL": ErrorCodeSpec("E_CONDITIONAL", ERROR, "条件约束不满足"),
+    "E_LEGACY_RULE": ErrorCodeSpec(
+        "E_LEGACY_RULE",
+        ERROR,
+        "遗留校验器规则命中（未纳入首期规范字段模型的实体）",
+        "该实体的规则迁移列第二批；如需纳入请提交登记请求",
+    ),
+    "I_UNKNOWN_FIELD": ErrorCodeSpec(
+        "I_UNKNOWN_FIELD",
+        INFO,
+        "字段未在规范字段模型中登记，已忽略",
+        "如需支持该字段，请提交规则登记请求",
+    ),
+}
+
+
+# ---------------------------------------------------------------------------
+# 规则数据结构（纯声明）
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class FieldRule:
+    """单字段规则声明。"""
+
+    name: str
+    display_name: str
+    dtype: str = "string"  # string | int | float | datetime | json | number_map | object_list
+    required: bool = True
+    unit: str | None = None
+    enum: tuple[str, ...] | None = None
+    ge: float | None = None
+    gt: float | None = None
+    le: float | None = None
+    lt: float | None = None
+    pattern: str | None = None
+    pattern_hint: str = ""
+    references: str | None = None  # "table.field"
+    key: bool = False
+    editable: bool = True
+    default: Any = None
+    has_default: bool = False
+    description: str = ""
+    severity: str = ERROR
+    item_table: str | None = None  # object_list 元素的规则表名
+
+    @property
+    def nullable(self) -> bool:
+        return not self.required
+
+    @property
+    def legacy_type(self) -> str:
+        """兼容既有前端/接口的粗粒度类型（int / float / string）。"""
+        if self.dtype == "int":
+            return "int"
+        if self.dtype == "float":
+            return "float"
+        return "string"
+
+
+@dataclass(frozen=True)
+class CrossFieldRule:
+    """跨字段比较规则：``left`` 必须 ``>=`` ``right``（数值或日期时间）。"""
+
+    code: str
+    left: str
+    right: str
+    message: str
+    hint: str = ""
+    severity: str = ERROR
+
+
+@dataclass(frozen=True)
+class ConditionalRule:
+    """条件规则：当 ``when_field`` 取值等于 ``when_equals`` 时，``then_field`` 必须满足阈值。"""
+
+    code: str
+    when_field: str
+    when_equals: Any
+    then_field: str
+    message: str
+    hint: str = ""
+    then_gt: float | None = None
+    then_ge: float | None = None
+    severity: str = WARNING
+
+
+@dataclass(frozen=True)
+class TableRule:
+    """表级（或对象级）规则声明。"""
+
+    name: str
+    display_name: str
+    entity: str
+    kind: str = "table"  # table | object | object_item
+    fields: tuple[FieldRule, ...] = ()
+    key_fields: tuple[str, ...] = ()
+    cross_field_rules: tuple[CrossFieldRule, ...] = ()
+    conditional_rules: tuple[ConditionalRule, ...] = ()
+    description: str = ""
+    source: str = ""
+
+    def field_map(self) -> dict[str, FieldRule]:
+        return {f.name: f for f in self.fields}
+
+
+# ---------------------------------------------------------------------------
+# 首期已批准范围：站点 / 产品 / 运输车道 / 库存策略 / 客户订单 / 情景参数
+# 规则来源：docs/data-dictionary.md §2.1–§2.3（语义权威）+ 评审确认（2026-12-20）
+# ---------------------------------------------------------------------------
+SITES = TableRule(
+    name="sites",
+    display_name="站点主数据",
+    entity="站点",
+    key_fields=("site_id",),
+    source="data-dictionary §2.1；ORM sites 表列集合",
+    description="定义供应商、工厂、分拨仓、越库点与客户节点及其地理坐标",
+    fields=(
+        FieldRule(
+            "site_id",
+            "站点编码",
+            description="节点唯一编码（业务主键，如 S001 / F001 / D001）",
+            key=True,
+        ),
+        FieldRule("site_name", "站点名称", description="直观业务名称"),
+        FieldRule(
+            "site_type",
+            "站点类型",
+            enum=("SUPPLIER", "FACTORY", "DC", "CROSS_DOCK", "CUSTOMER"),
+            description="节点角色",
+        ),
+        FieldRule("latitude", "纬度", dtype="float", unit="°", ge=-90.0, le=90.0, description="地理纬度（GIS 与 LMO 必需）"),
+        FieldRule("longitude", "经度", dtype="float", unit="°", ge=-180.0, le=180.0, description="地理经度"),
+        FieldRule(
+            "timezone",
+            "时区",
+            description="IANA 时区，如 Asia/Shanghai；首期不校验时区库（见已知限制）",
+        ),
+        FieldRule(
+            "open_hours_json",
+            "营业时间 JSON",
+            dtype="json",
+            required=False,
+            description="分作业类型营业时间窗，必须是合法 JSON",
+        ),
+        FieldRule("dock_gates_count", "装卸月台数", dtype="int", required=False, ge=0.0, description="月台门数量（LMO 月台约束）"),
+        FieldRule("city", "城市", required=False, description="城市（持久化扩展列，字典未定义业务规则）"),
+        FieldRule("region", "区域", required=False, description="区域（持久化扩展列，字典未定义业务规则）"),
+        FieldRule("country", "国家", required=False, description="国家（持久化扩展列，字典未定义业务规则）"),
+    ),
+)
+
+PRODUCTS = TableRule(
+    name="products",
+    display_name="物料主数据",
+    entity="产品",
+    key_fields=("sku_id",),
+    source="data-dictionary §2.2；ORM products 表列集合",
+    description="定义成品/原料编码、计量单位、重量体积、托盘换算与货值",
+    fields=(
+        FieldRule("sku_id", "物料编码", description="产品/物料唯一编码", key=True),
+        FieldRule("sku_name", "物料名称", description="业务名称"),
+        FieldRule("product_family", "物料组", description="产品族/换型家族（换型矩阵分组与聚合）"),
+        FieldRule(
+            "base_unit",
+            "基准计量单位",
+            enum=("pcs", "kg", "m3", "pallet"),
+            description="基准计量单位",
+        ),
+        FieldRule("unit_weight_kg", "单件重量", dtype="float", unit="kg", gt=0.0, description="单件毛重（FTL 载重折算与吨公里计费）"),
+        FieldRule("unit_volume_m3", "单件体积", dtype="float", unit="m³", gt=0.0, description="单件体积（车厢容积约束）"),
+        FieldRule("units_per_pallet", "每托盘件数", dtype="float", unit="件/托盘", gt=0.0, description="托盘换算系数"),
+        FieldRule("unit_value", "单件货值", dtype="float", unit="CNY", required=False, ge=0.0, description="标准成本/货值"),
+    ),
+)
+
+TRANSPORT_LANES = TableRule(
+    name="transport_lanes",
+    display_name="运输通道与运价",
+    entity="运输车道",
+    key_fields=("lane_id",),
+    source="ORM transport_lanes 表列集合；枚举与格式来自 Excel 列注释与案例数据；非负约束来自 data-dictionary 强制校验红线 2",
+    description="定义站间运距、车型载重、时效、截单时间及计费标准",
+    fields=(
+        FieldRule("lane_id", "运输通道编码", description="运输通道唯一编码", key=True),
+        FieldRule("origin_site_id", "起点站点", references="sites.site_id", description="起点站点编码（须存在于 sites）"),
+        FieldRule("dest_site_id", "终点站点", references="sites.site_id", description="终点站点编码（须存在于 sites）"),
+        FieldRule(
+            "transport_mode",
+            "运输方式",
+            enum=("FTL", "LTL", "VAN", "RAIL", "PARCEL"),
+            description="运输方式",
+        ),
+        FieldRule("vehicle_type", "车型", description="车型标识"),
+        FieldRule(
+            "rate_type",
+            "计费方式",
+            enum=("PER_KG_WITH_MIN", "FIXED_PER_TRIP", "DISTANCE_AND_FIXED"),
+            description="计费方式",
+        ),
+        FieldRule("distance_km", "公路里程", dtype="float", unit="km", ge=0.0, description="公路里程"),
+        FieldRule("capacity_weight_kg", "载重上限", dtype="float", unit="kg", ge=0.0, description="车辆载重上限"),
+        FieldRule("capacity_volume_m3", "容积上限", dtype="float", unit="m³", ge=0.0, description="车辆容积上限"),
+        FieldRule("capacity_pallets", "托盘位上限", dtype="float", unit="托盘", ge=0.0, description="车辆托盘位上限"),
+        FieldRule("min_charge_cny", "最低收费", dtype="float", unit="CNY", ge=0.0, description="单票最低收费"),
+        FieldRule("fixed_trip_cost_cny", "单程固定费", dtype="float", unit="CNY", ge=0.0, description="单程固定成本"),
+        FieldRule("rate_per_km_cny", "每公里费率", dtype="float", unit="CNY/km", ge=0.0, description="里程费率"),
+        FieldRule("rate_per_kg_cny", "每公斤费率", dtype="float", unit="CNY/kg", ge=0.0, description="重量费率"),
+        FieldRule("transit_hours", "在途时长", dtype="float", unit="小时", ge=0.0, description="在途时长"),
+        FieldRule(
+            "cutoff_time_hhmm",
+            "截单时刻",
+            pattern=r"^([01]?\d|2[0-3]):[0-5]\d$",
+            pattern_hint="HH:MM（00:00–23:59）",
+            description="每日截单时刻",
+        ),
+    ),
+    conditional_rules=(
+        ConditionalRule(
+            code="E_CONDITIONAL",
+            when_field="transport_mode",
+            when_equals="FTL",
+            then_field="capacity_weight_kg",
+            then_gt=0.0,
+            severity=WARNING,
+            message="FTL 通道载重上限为 0，无法支撑载重折算与吨公里计费",
+            hint="data-dictionary 强制校验红线 2 要求 FTL 流向具备合法非零车辆容量；首期记为警告，不阻断保存",
+        ),
+    ),
+)
+
+INVENTORY_POLICIES = TableRule(
+    name="inventory_policies",
+    display_name="库存策略",
+    entity="库存策略",
+    key_fields=("facility_id", "sku_id"),
+    source="ORM inventory_policies 表列集合；上下限关系来自 data-dictionary 与既有体检口径",
+    description="定义各节点 SKU 的期初库存、安全库存 s、上限 S 与持货费率",
+    fields=(
+        FieldRule("facility_id", "设施站点", references="sites.site_id", description="设施站点编码（须存在于 sites）", key=True),
+        FieldRule("sku_id", "物料编码", references="products.sku_id", description="物料编码（须存在于 products）", key=True),
+        FieldRule("initial_on_hand", "期初库存", dtype="float", unit="件", ge=0.0, description="期初可用库存"),
+        FieldRule("safety_stock_s", "安全库存 s", dtype="float", unit="件", ge=0.0, description="再订货点 / 安全库存"),
+        FieldRule("target_max_S", "目标上限 S", dtype="float", unit="件", ge=0.0, description="目标库存上限（须 >= safety_stock_s）"),
+        FieldRule("annual_holding_rate", "年持货费率", dtype="float", unit="比率", ge=0.0, description="年持货费率（如 0.18）"),
+        FieldRule(
+            "stockout_penalty_cny_per_unit",
+            "缺货损失单价",
+            dtype="float",
+            unit="CNY/件",
+            ge=0.0,
+            description="单位缺货损失",
+        ),
+    ),
+    cross_field_rules=(
+        CrossFieldRule(
+            code="E_CROSS_FIELD",
+            left="target_max_S",
+            right="safety_stock_s",
+            message="目标上限 S 不得小于安全库存 s（target_max_S < safety_stock_s）",
+            hint="(s, S) 策略要求 S >= s",
+        ),
+    ),
+)
+
+DEMAND_ORDERS = TableRule(
+    name="demand_orders",
+    display_name="客户需求订单",
+    entity="客户订单",
+    key_fields=("trace_id",),
+    source="data-dictionary §2.3 orders_trace（场景表为同一实体的持久化映射，缺 scenario_id 列）",
+    description="定义客户 SKU 需求数量、下单时间与期望交期",
+    fields=(
+        FieldRule("trace_id", "订单追溯号", description="全链路唯一溯源 ID", key=True),
+        FieldRule("customer_id", "客户编码", references="sites.site_id", description="最终客户节点（须存在于 sites）"),
+        FieldRule("sku_id", "物料编码", references="products.sku_id", description="需求物料（须存在于 products）"),
+        FieldRule("order_qty", "订单数量", dtype="float", unit="件", gt=0.0, description="原始需求数量（base_unit）"),
+        FieldRule("order_created_at", "下单时间", dtype="datetime", description="需求产生时刻（ISO-8601）"),
+        FieldRule("customer_due_at", "期望交期", dtype="datetime", description="客户期望交付截止时间（须不早于下单时间）"),
+    ),
+    cross_field_rules=(
+        CrossFieldRule(
+            code="E_CROSS_FIELD",
+            left="customer_due_at",
+            right="order_created_at",
+            message="期望交期不得早于下单时间（customer_due_at < order_created_at）",
+            hint="data-dictionary §2.3 要求 customer_due_at >= order_created_at",
+        ),
+    ),
+)
+
+SCENARIO_OVERLAY = TableRule(
+    name="scenario_overlay",
+    display_name="情景参数",
+    entity="情景参数",
+    kind="object",
+    source="engine/scenario_loader.ScenarioOverlay（Pydantic 为映射载体，规则以本表为准）",
+    description="轻量场景补丁：需求乘子、库存乘子、换型乘子、事件、费用与 CO₂ 系数",
+    fields=(
+        FieldRule("scenario_id", "情景编号", description="情景唯一编号"),
+        FieldRule("description", "情景说明", required=False, default="", has_default=True, description="情景说明"),
+        FieldRule(
+            "period_demand_multipliers",
+            "分期需求乘子",
+            dtype="number_map",
+            required=False,
+            default={},
+            has_default=True,
+            description="按期间的需求乘子（值必须为数字）",
+        ),
+        FieldRule(
+            "inventory_multipliers",
+            "库存缩放规则",
+            dtype="object_list",
+            required=False,
+            default=[],
+            has_default=True,
+            item_table="scenario_overlay.inventory_scale_rule",
+            description="按节点/物料维度缩放库存策略的补丁规则",
+        ),
+        FieldRule(
+            "changeover_time_multiplier",
+            "换型时间乘子",
+            dtype="float",
+            required=False,
+            default=1.0,
+            has_default=True,
+            gt=0.0,
+            description="换型时间缩放系数",
+        ),
+        FieldRule(
+            "facility_expenses_mode",
+            "费用合并方式",
+            required=False,
+            default="append",
+            has_default=True,
+            enum=("append", "replace"),
+            description="情景费用与案例费用的合并方式",
+        ),
+        FieldRule(
+            "facility_expenses",
+            "情景费用",
+            dtype="object_list",
+            required=False,
+            default=[],
+            has_default=True,
+            item_table="scenario_overlay.facility_expense_spec",
+            description="情景追加/替换的站点费用",
+        ),
+        FieldRule(
+            "events",
+            "情景事件",
+            dtype="object_list",
+            required=False,
+            default=[],
+            has_default=True,
+            item_table="scenario_overlay.event_spec",
+            description="情景风险与扰动事件",
+        ),
+        FieldRule(
+            "path_co2_per_unit",
+            "路径 CO₂ 系数",
+            dtype="number_map",
+            required=False,
+            default={},
+            has_default=True,
+            description="按路径的 CO₂ 系数（值必须为数字）",
+        ),
+    ),
+)
+
+SCENARIO_OVERLAY_INVENTORY_SCALE_RULE = TableRule(
+    name="scenario_overlay.inventory_scale_rule",
+    display_name="库存缩放规则项",
+    entity="情景参数",
+    kind="object_item",
+    source="engine/scenario_loader.InventoryScaleRule",
+    description="库存缩放规则项",
+    fields=(
+        FieldRule("site_type", "站点类型", required=False, description="按站点类型匹配（可空）"),
+        FieldRule("facility_id", "设施站点", required=False, description="按站点匹配（可空）"),
+        FieldRule("sku_family", "物料组", required=False, description="按物料组匹配（可空）"),
+        FieldRule("sku_id", "物料编码", required=False, description="按物料匹配（可空）"),
+        FieldRule("safety_stock_multiplier", "安全库存乘子", dtype="float", required=False, default=1.0, has_default=True, gt=0.0),
+        FieldRule("target_max_multiplier", "上限乘子", dtype="float", required=False, default=1.0, has_default=True, gt=0.0),
+        FieldRule("initial_on_hand_multiplier", "期初库存乘子", dtype="float", required=False, default=1.0, has_default=True, gt=0.0),
+    ),
+)
+
+SCENARIO_OVERLAY_EVENT_SPEC = TableRule(
+    name="scenario_overlay.event_spec",
+    display_name="情景事件项",
+    entity="情景参数",
+    kind="object_item",
+    source="engine/scenario_loader.EventSpec",
+    description="情景风险与扰动事件项",
+    fields=(
+        FieldRule("event_id", "事件编号", description="事件唯一编号"),
+        FieldRule("name", "事件名称", description="事件名称"),
+        FieldRule(
+            "event_type",
+            "事件类型",
+            enum=("FacilityStateChange", "DemandCoefficient", "PathStateChange"),
+            description="事件类型",
+        ),
+        FieldRule("target_kind", "目标类别", description="目标对象类别"),
+        FieldRule("target_object", "目标对象", description="目标对象编码"),
+        FieldRule("new_state", "新状态", required=False, description="设施/路径新状态"),
+        FieldRule("coefficient", "系数", dtype="float", required=False, description="需求系数等"),
+        FieldRule(
+            "occurrence_type",
+            "发生方式",
+            required=False,
+            default="Date",
+            has_default=True,
+            enum=("Date", "Delay", "Random"),
+            description="发生方式",
+        ),
+        FieldRule("occurrence_at", "发生时间", dtype="datetime", required=False, description="发生时刻"),
+        FieldRule("end_at", "结束时间", dtype="datetime", required=False, description="结束时刻"),
+        FieldRule("delay_days", "延迟天数", dtype="float", required=False, description="延迟天数"),
+        FieldRule("trigger", "触发条件", required=False, description="触发条件"),
+        FieldRule(
+            "probability",
+            "发生概率",
+            dtype="float",
+            required=False,
+            default=1.0,
+            has_default=True,
+            ge=0.0,
+            le=1.0,
+            description="发生概率",
+        ),
+    ),
+)
+
+SCENARIO_OVERLAY_FACILITY_EXPENSE_SPEC = TableRule(
+    name="scenario_overlay.facility_expense_spec",
+    display_name="情景费用项",
+    entity="情景参数",
+    kind="object_item",
+    source="engine/scenario_loader.FacilityExpenseSpec",
+    description="情景站点费用项",
+    fields=(
+        FieldRule("facility_id", "设施站点", description="设施站点编码"),
+        FieldRule(
+            "expense_type",
+            "费用类型",
+            enum=("otherCost", "facilityCost", "carryingCost"),
+            description="费用类型",
+        ),
+        FieldRule("value_cny", "费用金额", dtype="float", unit="CNY", ge=0.0, description="费用金额"),
+        FieldRule("time_unit", "时间单位", required=False, default="day", has_default=True, description="时间单位"),
+        FieldRule("product_unit", "计量单位", required=False, description="计量单位（可空）"),
+        FieldRule(
+            "time_period",
+            "时间期间",
+            required=False,
+            default="(All periods)",
+            has_default=True,
+            description="时间期间",
+        ),
+    ),
+)
+
+
+TABLES: dict[str, TableRule] = {
+    t.name: t
+    for t in (
+        SITES,
+        PRODUCTS,
+        TRANSPORT_LANES,
+        INVENTORY_POLICIES,
+        DEMAND_ORDERS,
+        SCENARIO_OVERLAY,
+        SCENARIO_OVERLAY_INVENTORY_SCALE_RULE,
+        SCENARIO_OVERLAY_EVENT_SPEC,
+        SCENARIO_OVERLAY_FACILITY_EXPENSE_SPEC,
+    )
+}
+
+#: 首期已批准的实体表（不含情景参数对象及其子项）
+APPROVED_TABLE_NAMES: tuple[str, ...] = (
+    "sites",
+    "products",
+    "transport_lanes",
+    "inventory_policies",
+    "demand_orders",
+)
+
+#: 首期不纳入、仅登记映射的实体（Q1-A / Q2-A：第二批）
+DEFERRED_ENTITIES: dict[str, str] = {
+    "bom": "制造侧，第二批；现由 repository 遗留校验器覆盖",
+    "supplier_catalog": "制造侧旧格式兼容表，第二批",
+    "production_lines": "制造侧，第二批",
+    "changeover_matrix": "制造侧，第二批",
+    "manufacturing_edges": "图边，第二批",
+    "supply_edges": "图边，第二批",
+    "distribution_edges": "图边，第二批",
+    "fleets": "低频表，第二批",
+    "sourcing_rules": "旧格式兼容表，第二批",
+    "facility_expenses": "低频表，第二批（情景参数内的费用项已纳入 scenario_overlay）",
+    "events": "低频表，第二批（情景参数内的事件项已纳入 scenario_overlay）",
+    "warehouse_capacities": "S&OP 增量表，Q2-A 不纳入首期",
+    "production_shift_tiers": "S&OP 增量表，Q2-A 不纳入首期",
+    "transport_capacity_pools": "S&OP 增量表，Q2-A 不纳入首期",
+    "monthly_demand_plan": "S&OP 增量表，Q2-A 不纳入首期",
+}
+
+
+# ---------------------------------------------------------------------------
+# 只读访问接口（供校验服务、仓储层、API 与前端元数据使用）
+# ---------------------------------------------------------------------------
+def has_table(name: str) -> bool:
+    """该表是否已有规范字段模型条目。"""
+    return name in TABLES
+
+
+def get_table(name: str) -> TableRule:
+    """取表级规则；未登记时抛 KeyError。"""
+    if name not in TABLES:
+        raise KeyError(f"规范字段模型未登记该表: {name}")
+    return TABLES[name]
+
+
+def get_field(table_name: str, field_name: str) -> FieldRule | None:
+    """取字段规则；表或字段未登记时返回 None。"""
+    rule = TABLES.get(table_name)
+    if rule is None:
+        return None
+    return rule.field_map().get(field_name)
+
+
+def list_table_names() -> tuple[str, ...]:
+    return tuple(TABLES.keys())
+
+
+def is_deferred(name: str) -> bool:
+    return name in DEFERRED_ENTITIES
+
+
+def describe_table(name: str) -> list[dict[str, Any]]:
+    """导出字段元数据（供 ``get_scenario_table_schema`` 与前端渲染使用）。
+
+    保留既有 ``name`` / ``type`` / ``nullable`` 三个键以兼容现有接口与前端。
+    """
+    rule = get_table(name)
+    out: list[dict[str, Any]] = []
+    for f in rule.fields:
+        out.append(
+            {
+                "name": f.name,
+                "type": f.legacy_type,
+                "nullable": f.nullable,
+                "display_name": f.display_name,
+                "dtype": f.dtype,
+                "required": f.required,
+                "unit": f.unit,
+                "enum": list(f.enum) if f.enum else None,
+                "key": f.key,
+                "references": f.references,
+                "editable": f.editable,
+                "description": f.description,
+                "severity": f.severity,
+                "default": f.default if f.has_default else None,
+                "has_default": f.has_default,
+                "constraints": {
+                    "ge": f.ge,
+                    "gt": f.gt,
+                    "le": f.le,
+                    "lt": f.lt,
+                    "pattern": f.pattern,
+                    "pattern_hint": f.pattern_hint,
+                    "item_table": f.item_table,
+                },
+                "in_registry": True,
+            }
+        )
+    return out
+
+
+def describe_table_meta(name: str) -> dict[str, Any]:
+    """导出表级元数据（键、跨字段规则、条件规则、来源）。"""
+    rule = get_table(name)
+    return {
+        "name": rule.name,
+        "display_name": rule.display_name,
+        "entity": rule.entity,
+        "kind": rule.kind,
+        "key_fields": list(rule.key_fields),
+        "description": rule.description,
+        "source": rule.source,
+        "cross_field_rules": [
+            {
+                "code": r.code,
+                "left": r.left,
+                "right": r.right,
+                "message": r.message,
+                "hint": r.hint,
+                "severity": r.severity,
+            }
+            for r in rule.cross_field_rules
+        ],
+        "conditional_rules": [
+            {
+                "code": r.code,
+                "when_field": r.when_field,
+                "when_equals": r.when_equals,
+                "then_field": r.then_field,
+                "then_gt": r.then_gt,
+                "then_ge": r.then_ge,
+                "message": r.message,
+                "hint": r.hint,
+                "severity": r.severity,
+            }
+            for r in rule.conditional_rules
+        ],
+    }
+
+
+def enum_values(table_name: str, field_name: str) -> tuple[str, ...]:
+    """取字段枚举值（供 Pydantic ``Literal`` 映射派生，避免第二份枚举定义）。"""
+    field = get_field(table_name, field_name)
+    if field is None or not field.enum:
+        raise KeyError(f"规范字段模型未登记该枚举字段: {table_name}.{field_name}")
+    return tuple(field.enum)
+
+
+def pydantic_field_kwargs(table_name: str, field_name: str) -> dict[str, Any]:
+    """由规范字段模型派生 Pydantic ``Field(...)`` 约束参数。
+
+    本函数只是**映射派生**（不新增、不改写规则）：Pydantic 契约模型借此引用 registry，
+    不再自行声明必填/范围/枚举，从而满足“校验器与契约模型不得维护第二份规则定义”。
+    """
+    field = get_field(table_name, field_name)
+    if field is None:
+        raise KeyError(f"规范字段模型未登记该字段: {table_name}.{field_name}")
+    kwargs: dict[str, Any] = {}
+    if field.dtype in ("int", "float"):
+        if field.ge is not None:
+            kwargs["ge"] = field.ge
+        if field.gt is not None:
+            kwargs["gt"] = field.gt
+        if field.le is not None:
+            kwargs["le"] = field.le
+        if field.lt is not None:
+            kwargs["lt"] = field.lt
+    if field.dtype == "string" and field.required:
+        kwargs["min_length"] = 1
+    if field.has_default:
+        if isinstance(field.default, dict):
+            kwargs["default_factory"] = lambda d=field.default: dict(d)
+        elif isinstance(field.default, list):
+            kwargs["default_factory"] = lambda d=field.default: list(d)
+        else:
+            kwargs["default"] = field.default
+    elif not field.required:
+        # 可空且无显式默认：保持“缺省即 None”的映射语义
+        kwargs["default"] = None
+    return kwargs
+
+
+__all__ = [
+    "ERROR",
+    "WARNING",
+    "INFO",
+    "SEVERITIES",
+    "ErrorCodeSpec",
+    "ERROR_CODES",
+    "FieldRule",
+    "CrossFieldRule",
+    "ConditionalRule",
+    "TableRule",
+    "TABLES",
+    "APPROVED_TABLE_NAMES",
+    "DEFERRED_ENTITIES",
+    "has_table",
+    "get_table",
+    "get_field",
+    "list_table_names",
+    "is_deferred",
+    "describe_table",
+    "describe_table_meta",
+    "enum_values",
+    "pydantic_field_kwargs",
+]

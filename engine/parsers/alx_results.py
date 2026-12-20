@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import openpyxl
 import pandas as pd
 
@@ -63,6 +64,7 @@ class AlxScenarioMetrics:
     safety_stock_summary: dict[str, float] | None = None
     changeover_matrix_stats: list[dict[str, Any]] = field(default_factory=list)
     replication_bands: dict[str, list[dict[str, float]]] = field(default_factory=dict)
+    risk_summary: dict[str, Any] | None = None
     capabilities: list[str] = field(default_factory=list)
 
 
@@ -242,6 +244,8 @@ def parse_alx_results_dir(results_dir: Path, scenario_id: str) -> AlxScenarioMet
     elt_all_values: list[float] = []
     order_sl_end_values: list[float] = []
     inv_values: list[float] = []
+    inv_pair_tw_map: dict[tuple[str, str], float] = {}
+    inv_min_phys: float | None = None
     inv_daily_acc: dict[int, float] = {}
     bullwhip_values: list[float] = []
     co2_values: list[float] = []
@@ -257,6 +261,12 @@ def parse_alx_results_dir(results_dir: Path, scenario_id: str) -> AlxScenarioMet
     orders_rows_seen = False
     fulfillment_received_customer: float | None = None
     seen_ts_keys: set[tuple[str, str, float]] = set()
+    risk_all_reps: set[str] = set()
+    risk_triggered_reps: set[str] = set()
+    risk_ttr_censored_reps: set[str] = set()
+    risk_ttr_by_rep_prod: dict[str, dict[str, float]] = {}
+    risk_recovery_dur_by_rep_prod: dict[str, dict[str, float]] = {}
+    risk_rep_final: dict[str, dict[str, float]] = {}
 
     for xlsx_path in sorted(results_dir.glob("*.xlsx")):
         if xlsx_path.name.startswith("~$") or _is_alx_scenario_input(xlsx_path):
@@ -440,21 +450,66 @@ def parse_alx_results_dir(results_dir: Path, scenario_id: str) -> AlxScenarioMet
                     max_t = float(valid["Time"].max())
                     order_sl_end_values.extend(valid[valid["Time"] == max_t]["Value"].tolist())
 
-            elif "Available Inventory" in stat_tag and "Value" in df.columns:
+            elif (
+                "Available Inventory" in stat_tag
+                and "backlog" not in stat_tag.lower()
+                and "backlog" not in chart_name.lower()
+                and "Value" in df.columns
+            ):
                 file_used = True
                 df["Value"] = pd.to_numeric(df["Value"], errors="coerce")
-                vals = df["Value"].dropna()
-                if not vals.empty:
-                    inv_values.extend(vals.tolist())
-                if "Time" in df.columns:
+                if {"Object", "Product", "Time"}.issubset(df.columns):
                     df["Time_num"] = pd.to_numeric(df["Time"], errors="coerce")
-                    valid_inv = df.dropna(subset=["Time_num", "Value"]).copy()
+                    valid_inv = df.dropna(subset=["Object", "Product", "Time_num", "Value"]).copy()
                     if not valid_inv.empty:
-                        valid_inv["day_bucket"] = valid_inv["Time_num"].round(0).astype(int)
-                        for d_bkt, grp_sum in valid_inv.groupby("day_bucket")["Value"].sum().items():
-                            # 避免多工作表重复累加，仅在尚未采样该天或单文件聚合时赋值
-                            if int(d_bkt) not in inv_daily_acc:
-                                inv_daily_acc[int(d_bkt)] = float(grp_sum)
+                        valid_inv["phys_val"] = valid_inv["Value"].clip(lower=0.0)
+                        cur_min = float(valid_inv["phys_val"].min())
+                        inv_min_phys = cur_min if inv_min_phys is None else min(inv_min_phys, cur_min)
+
+                        horizon_t = max(float(valid_inv["Time_num"].max()), 1.0)
+                        max_day = int(round(horizon_t))
+                        sample_days = np.arange(0, max_day + 1, dtype=float)
+                        daily_sum_vec = np.zeros(len(sample_days), dtype=float)
+                        added_new = False
+
+                        for (obj_k, prod_k), grp in valid_inv.groupby(["Object", "Product"], sort=False):
+                            pair_key = (str(obj_k), str(prod_k))
+                            if pair_key in inv_pair_tw_map:
+                                continue
+                            added_new = True
+                            grp_s = grp.sort_values("Time_num").drop_duplicates(subset=["Time_num"], keep="last")
+                            t_arr = grp_s["Time_num"].to_numpy(dtype=float)
+                            v_arr = grp_s["phys_val"].to_numpy(dtype=float)
+                            if len(t_arr) > 1:
+                                dt_arr = np.diff(t_arr)
+                                area = float(np.sum(v_arr[:-1] * dt_arr)) + float(v_arr[-1]) * max(
+                                    0.0, horizon_t - float(t_arr[-1])
+                                )
+                                tw = area / horizon_t
+                            else:
+                                tw = float(v_arr[0])
+                            inv_pair_tw_map[pair_key] = tw
+
+                            pos = np.clip(np.searchsorted(t_arr, sample_days, side="right") - 1, 0, len(v_arr) - 1)
+                            daily_sum_vec += v_arr[pos]
+
+                        if added_new:
+                            for d_i, d_val in zip(sample_days, daily_sum_vec, strict=True):
+                                if int(d_i) not in inv_daily_acc:
+                                    inv_daily_acc[int(d_i)] = float(d_val)
+                else:
+                    vals = df["Value"].dropna()
+                    if not vals.empty:
+                        inv_values.extend(vals.tolist())
+                    if "Time" in df.columns:
+                        df["Time_num"] = pd.to_numeric(df["Time"], errors="coerce")
+                        valid_inv = df.dropna(subset=["Time_num", "Value"]).copy()
+                        if not valid_inv.empty:
+                            valid_inv["day_bucket"] = valid_inv["Time_num"].round(0).astype(int)
+                            for d_bkt, grp_sum in valid_inv.groupby("day_bucket")["Value"].sum().items():
+                                # 避免多工作表重复累加，仅在尚未采样该天或单文件聚合时赋值
+                                if int(d_bkt) not in inv_daily_acc:
+                                    inv_daily_acc[int(d_bkt)] = float(grp_sum)
 
             elif "Bullwhip Effect" in stat_tag:
                 file_used = True
@@ -606,16 +661,77 @@ def parse_alx_results_dir(results_dir: Path, scenario_id: str) -> AlxScenarioMet
                                             "value": pt["mean"],
                                         }
                                     )
+                        elif {"Replication", "Time", "Value"}.issubset(df.columns) and rkey in {
+                            "total_cost",
+                            "profit",
+                            "revenue",
+                            "target_service_level",
+                        }:
+                            file_used = True
+                            sub_rep = df[["Replication", "Time", "Value"]].copy()
+                            sub_rep["Time"] = pd.to_numeric(sub_rep["Time"], errors="coerce")
+                            sub_rep["Value"] = pd.to_numeric(sub_rep["Value"], errors="coerce")
+                            sub_rep = sub_rep.dropna(subset=["Replication", "Time", "Value"])
+                            for rep_name, grp_r in sub_rep.groupby("Replication"):
+                                rep_s = str(rep_name).strip()
+                                if not rep_s:
+                                    continue
+                                risk_all_reps.add(rep_s)
+                                entry = risk_rep_final.setdefault(rep_s, {})
+                                if rkey == "target_service_level":
+                                    entry["daily_sl_mean"] = float(grp_r["Value"].mean())
+                                    entry["daily_sl_min"] = float(grp_r["Value"].min())
+                                else:
+                                    last_idx = grp_r["Time"].idxmax()
+                                    entry[rkey] = float(grp_r.loc[last_idx, "Value"])
                         break
 
             elif "Events Table" in stat_tag and "Event" in df.columns:
                 file_used = True
                 metrics.events_triggered_count = len(df)
+                if "Replication" in df.columns:
+                    for rep_v in df["Replication"].dropna().astype(str).tolist():
+                        rep_s = rep_v.strip()
+                        if rep_s:
+                            risk_triggered_reps.add(rep_s)
+
+            elif "Total Time to Recover" in stat_tag and {"Product", "Replication", "Time", "Value"}.issubset(df.columns):
+                file_used = True
+                sub_ttr = df[["Product", "Replication", "Time", "Value"]].copy()
+                sub_ttr["Time"] = pd.to_numeric(sub_ttr["Time"], errors="coerce")
+                sub_ttr["Value"] = pd.to_numeric(sub_ttr["Value"], errors="coerce")
+                sub_ttr = sub_ttr.dropna(subset=["Product", "Replication", "Time", "Value"])
+                if not sub_ttr.empty:
+                    idx_last = sub_ttr.groupby(["Replication", "Product"])["Time"].idxmax()
+                    for _, r_ttr in sub_ttr.loc[idx_last].iterrows():
+                        rep_s = str(r_ttr["Replication"]).strip()
+                        prod_s = str(r_ttr["Product"]).strip()
+                        if rep_s and prod_s:
+                            risk_all_reps.add(rep_s)
+                            risk_ttr_by_rep_prod.setdefault(rep_s, {})[prod_s] = float(r_ttr["Value"])
 
             elif "Recovery Time" in stat_tag and "Duration, days" in df.columns:
                 file_used = True
                 dvals = pd.to_numeric(df["Duration, days"], errors="coerce").dropna()
                 recovery_days.extend(dvals.tolist())
+                if {"Replication", "Product"}.issubset(df.columns):
+                    if {"Start day", "End day"}.issubset(df.columns):
+                        starts = pd.to_numeric(df["Start day"], errors="coerce")
+                        ends = pd.to_numeric(df["End day"], errors="coerce")
+                        censored_rows = df.loc[starts.notna() & ends.isna(), ["Replication", "Product"]]
+                        risk_ttr_censored_reps.update(
+                            str(rep).strip()
+                            for rep in censored_rows["Replication"].dropna().tolist()
+                            if str(rep).strip()
+                        )
+                    sub_rec = df[["Replication", "Product", "Duration, days"]].copy()
+                    sub_rec["dur"] = pd.to_numeric(sub_rec["Duration, days"], errors="coerce").fillna(0.0)
+                    for (rep_v, prod_v), grp_rec in sub_rec.groupby(["Replication", "Product"]):
+                        rep_s = str(rep_v).strip()
+                        prod_s = str(prod_v).strip()
+                        if rep_s and prod_s:
+                            risk_all_reps.add(rep_s)
+                            risk_recovery_dur_by_rep_prod.setdefault(rep_s, {})[prod_s] = float(grp_rec["dur"].sum())
 
             elif "Total CO2" in stat_tag and "Value" in df.columns:
                 file_used = True
@@ -661,7 +777,16 @@ def parse_alx_results_dir(results_dir: Path, scenario_id: str) -> AlxScenarioMet
             sl_dict["orders_end_mean"] = round(sum(order_sl_end_values) / len(order_sl_end_values), 4)
         metrics.service_level_summary = sl_dict
 
-    if inv_values:
+    if inv_pair_tw_map:
+        tw_vals = list(inv_pair_tw_map.values())
+        tot_net = sum(tw_vals)
+        metrics.inventory_summary = {
+            "mean": round(tot_net / len(tw_vals), 2),
+            "total_network_mean": round(tot_net, 2),
+            "active_pairs": float(len(tw_vals)),
+            "min": round(float(inv_min_phys if inv_min_phys is not None else 0.0), 2),
+        }
+    elif inv_values:
         metrics.inventory_summary = {
             "mean": round(sum(inv_values) / len(inv_values), 2),
             "min": round(min(inv_values), 2),
@@ -754,6 +879,104 @@ def parse_alx_results_dir(results_dir: Path, scenario_id: str) -> AlxScenarioMet
         }
     if co2_values:
         metrics.co2_total = round(sum(co2_values), 2)
+
+    if risk_all_reps or risk_ttr_by_rep_prod or risk_triggered_reps:
+        all_rep_names = sorted(risk_all_reps | risk_triggered_reps)
+        n_risk_reps = len(all_rep_names)
+
+        # 自动从同复制 Revenue - Total Cost 补全 profit 分布（当未单独导出 Profit 工作簿时）
+        for rep_s in all_rep_names:
+            entry = risk_rep_final.get(rep_s, {})
+            if "profit" not in entry and "revenue" in entry and "total_cost" in entry:
+                entry["profit"] = entry["revenue"] - entry["total_cost"]
+
+        def _dist_summary(vals: list[float], higher_is_better: bool, band_key: str) -> dict[str, float]:
+            if vals:
+                arr = np.array(vals, dtype=float)
+                return {
+                    "mean": round(float(np.mean(arr)), 4),
+                    "best": round(float(np.max(arr) if higher_is_better else np.min(arr)), 4),
+                    "worst": round(float(np.min(arr) if higher_is_better else np.max(arr)), 4),
+                    "p10": round(float(np.percentile(arr, 10)), 4),
+                    "p50": round(float(np.percentile(arr, 50)), 4),
+                    "p90": round(float(np.percentile(arr, 90)), 4),
+                }
+            band = metrics.replication_bands.get(band_key, [])
+            if band:
+                last_pt = band[-1]
+                return {
+                    "mean": round(float(last_pt["mean"]), 4),
+                    "best": round(float(last_pt["best"]), 4),
+                    "worst": round(float(last_pt["worst"]), 4),
+                }
+            return {}
+
+        ttr_src = risk_ttr_by_rep_prod if risk_ttr_by_rep_prod else risk_recovery_dur_by_rep_prod
+        rep_ttr_vals: list[float] = []
+        trig_ttr_vals: list[float] = []
+        missing_ttr_reps: list[str] = []
+        prod_ttr_buckets: dict[str, list[float]] = {}
+        for rep_s in all_rep_names:
+            pmap = ttr_src.get(rep_s, {})
+            if pmap:
+                rep_ttr = max(pmap.values())
+                rep_ttr_vals.append(rep_ttr)
+                if rep_s in risk_triggered_reps:
+                    trig_ttr_vals.append(rep_ttr)
+            elif rep_s in risk_triggered_reps:
+                missing_ttr_reps.append(rep_s)
+            else:
+                rep_ttr_vals.append(0.0)
+            for p_name, pv in pmap.items():
+                prod_ttr_buckets.setdefault(p_name, []).append(pv)
+
+        ttr_arr = np.array(rep_ttr_vals, dtype=float) if rep_ttr_vals else np.array([], dtype=float)
+        sl_means = [risk_rep_final[r]["daily_sl_mean"] for r in all_rep_names if "daily_sl_mean" in risk_rep_final.get(r, {})]
+        sl_mins = [risk_rep_final[r]["daily_sl_min"] for r in all_rep_names if "daily_sl_min" in risk_rep_final.get(r, {})]
+        sl_band = metrics.replication_bands.get("target_service_level", [])
+
+        metrics.risk_summary = {
+            "n_replications": n_risk_reps,
+            "ttr_missing_replications": len(missing_ttr_reps),
+            "ttr_censored_replications": len(risk_ttr_censored_reps),
+            "ttr_censored": bool(risk_ttr_censored_reps),
+            "ttr_complete": not missing_ttr_reps and not risk_ttr_censored_reps,
+            "triggered_replications_count": len(risk_triggered_reps),
+            "trigger_rate": round(len(risk_triggered_reps) / max(1, n_risk_reps), 4),
+            "ttr_by_product_mean": {
+                k: round(sum(v) / max(1, len(v)), 3) for k, v in sorted(prod_ttr_buckets.items())
+            },
+            "ttr_mean_days": round(float(np.mean(ttr_arr)), 3) if len(ttr_arr) else 0.0,
+            "ttr_triggered_mean_days": round(float(np.mean(trig_ttr_vals)), 3) if trig_ttr_vals else 0.0,
+            "ttr_p50_days": round(float(np.percentile(ttr_arr, 50)), 3) if len(ttr_arr) else 0.0,
+            "ttr_p90_days": round(float(np.percentile(ttr_arr, 90)), 3) if len(ttr_arr) else 0.0,
+            "ttr_max_days": round(float(np.max(ttr_arr)), 3) if len(ttr_arr) else 0.0,
+            "total_cost": _dist_summary(
+                [risk_rep_final[r]["total_cost"] for r in all_rep_names if "total_cost" in risk_rep_final.get(r, {})],
+                False,
+                "total_cost",
+            ),
+            "profit": _dist_summary(
+                [risk_rep_final[r]["profit"] for r in all_rep_names if "profit" in risk_rep_final.get(r, {})],
+                True,
+                "profit",
+            ),
+            "revenue": _dist_summary(
+                [risk_rep_final[r]["revenue"] for r in all_rep_names if "revenue" in risk_rep_final.get(r, {})],
+                True,
+                "revenue",
+            ),
+            "daily_sl_mean": (
+                round(float(np.mean(sl_means)), 4)
+                if sl_means
+                else (round(sum(pt["mean"] for pt in sl_band) / len(sl_band), 4) if sl_band else 1.0)
+            ),
+            "daily_sl_worst": (
+                round(float(np.min(sl_mins)), 4)
+                if sl_mins
+                else (round(min(pt["worst"] for pt in sl_band), 4) if sl_band else 1.0)
+            ),
+        }
 
     caps: set[str] = set()
     if metrics.pnl:

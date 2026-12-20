@@ -1,0 +1,11 @@
+{
+  "speed": [
+    {"if": "true", "limit_to": 80},
+    {"if": "road_class == MOTORWAY", "limit_to": 85},
+    {"if": "road_class == TRUNK || road_class == PRIMARY", "limit_to": 65}
+  ],
+  "priority": [
+    {"if": "road_class == RESIDENTIAL || road_class == LIVING_STREET", "multiply_by": 0.4},
+    {"if": "max_weight < 10", "multiply_by": 0}
+  ]
+}

@@ -27,6 +27,9 @@ interface WorkspaceState {
   basketOpen: boolean
   jobsOpen: boolean
   deriveModalOpen: boolean
+  exampleModalOpen: boolean
+  createProjectModalOpen: boolean
+  excelImportModalOpen: boolean
   importAlxTarget: { projectId: string; scenarioId: string } | null
   toasts: ToastItem[]
 
@@ -44,6 +47,9 @@ interface WorkspaceState {
   setBasketOpen: (open: boolean) => void
   setJobsOpen: (open: boolean) => void
   setDeriveModalOpen: (open: boolean) => void
+  setExampleModalOpen: (open: boolean) => void
+  setCreateProjectModalOpen: (open: boolean) => void
+  setExcelImportModalOpen: (open: boolean) => void
   setImportAlxTarget: (target: { projectId: string; scenarioId: string } | null) => void
   pushToast: (tone: ToastItem['tone'], message: string) => void
   dismissToast: (id: string) => void
@@ -71,6 +77,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   basketOpen: false,
   jobsOpen: false,
   deriveModalOpen: false,
+  exampleModalOpen: false,
+  createProjectModalOpen: false,
+  excelImportModalOpen: false,
   importAlxTarget: null,
   toasts: [],
 
@@ -120,6 +129,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   setBasketOpen: (basketOpen) => set({ basketOpen }),
   setJobsOpen: (jobsOpen) => set({ jobsOpen }),
   setDeriveModalOpen: (deriveModalOpen) => set({ deriveModalOpen }),
+  setExampleModalOpen: (exampleModalOpen) => set({ exampleModalOpen }),
+  setCreateProjectModalOpen: (createProjectModalOpen) => set({ createProjectModalOpen }),
+  setExcelImportModalOpen: (excelImportModalOpen) => set({ excelImportModalOpen }),
   setImportAlxTarget: (importAlxTarget) => set({ importAlxTarget }),
   pushToast: (tone, message) => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`

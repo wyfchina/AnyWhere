@@ -37,16 +37,37 @@ def _approx_geo_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return math.hypot((lat1 - lat2) * 111.0, (lon1 - lon2) * 95.0) * 1.2
 
 
-def _build_lane_unit_cost_map(bundle: CaseBundle) -> tuple[dict[tuple[str, str], float], dict[tuple[str, str], dict[str, Any]]]:
+def _build_lane_unit_cost_map(
+    bundle: CaseBundle,
+    routing_service: Any | None = None,
+    routing_mode: str = "auto",
+) -> tuple[dict[tuple[str, str], float], dict[tuple[str, str], dict[str, Any]]]:
     """按起讫节点提取最优运输单价与主用线路参数。"""
     avg_weight = float(bundle.products["unit_weight_kg"].mean()) if not bundle.products.empty else 10.0
     avg_upp = float(bundle.products["units_per_pallet"].mean()) if not bundle.products.empty else 30.0
 
     cost_map: dict[tuple[str, str], float] = {}
     lane_meta: dict[tuple[str, str], dict[str, Any]] = {}
+    coords = {
+        str(r["site_id"]): (float(r["latitude"]), float(r["longitude"]))
+        for _, r in bundle.sites.iterrows()
+    }
     for _, lr in bundle.transport_lanes.iterrows():
         key = (str(lr["origin_site_id"]), str(lr["dest_site_id"]))
         dist = float(lr["distance_km"])
+        transit_hours = float(lr["transit_hours"])
+        route_provider = "lane_input"
+        route_profile = None
+        if routing_service is not None:
+            if key[0] not in coords or key[1] not in coords:
+                raise ValueError(f"运输通道缺少端点坐标: {key[0]} -> {key[1]}")
+            route = routing_service.get_route(
+                coords[key[0]], coords[key[1]], profile="truck", mode=routing_mode, include_geometry=False
+            )
+            dist = float(route.distance_km)
+            transit_hours = float(route.duration_hours)
+            route_provider = str(route.provider)
+            route_profile = str(getattr(route, "actual_profile", None) or route.profile)
         cap_pal = max(1.0, float(lr["capacity_pallets"]))
         cap_pcs = max(20.0, cap_pal * avg_upp)
         unit_cost = (
@@ -59,8 +80,11 @@ def _build_lane_unit_cost_map(bundle: CaseBundle) -> tuple[dict[tuple[str, str],
             cost_map[key] = unit_cost
             lane_meta[key] = {
                 "transport_mode": str(lr["transport_mode"]).upper(),
-                "transit_hours": float(lr["transit_hours"]),
+                "transit_hours": transit_hours,
                 "vehicle_type": str(lr["vehicle_type"]),
+                "distance_km": dist,
+                "routing_provider": route_provider,
+                "routing_profile": route_profile,
             }
     return cost_map, lane_meta
 
@@ -137,6 +161,8 @@ def solve_interplant_fast(
     info_delay_weeks: int = 1,
     lead_time_feedback_hours: dict[str, float] | None = None,
     seed: int = 42,
+    routing_service: Any | None = None,
+    routing_mode: str = "auto",
 ) -> InterplantFastResult:
     """使用 OR-Tools GLOP 求解多周期厂际产销存快循环模型，并桥接订单级契约表。"""
     del seed  # GLOP 确定性线性规划，保留统一签名便于后续随机化扩展
@@ -153,8 +179,8 @@ def solve_interplant_fast(
         for x in sites_df.loc[sites_df["site_type"].isin(["DC", "CROSS_DOCK"]), "site_id"].tolist()
     ]
     cust_ids = [str(x) for x in sites_df.loc[sites_df["site_type"] == "CUSTOMER", "site_id"].tolist()]
-    if not fac_ids or not dc_ids or not cust_ids:
-        raise ValueError("网络拓扑至少需包含 FACTORY、DC/CROSS_DOCK 与 CUSTOMER 节点")
+    if not dc_ids or not cust_ids or (not fac_ids and not sup_ids):
+        raise ValueError("网络拓扑至少需包含 DC/CROSS_DOCK、CUSTOMER 以及上游货源节点（FACTORY 或 SUPPLIER）")
 
     site_coords = {
         str(r["site_id"]): (float(r["latitude"]), float(r["longitude"]))
@@ -236,12 +262,24 @@ def solve_interplant_fast(
                     fac_sku_hours_per_unit[(fid, sku)] = 1.0 / max(1.0, float(best_l["rate_units_per_hour"]))
                     fac_sku_proc_cost[(fid, sku)] = float(best_l["processing_cost_cny_per_unit"])
 
+    fac_set = set(fac_ids)
+    sup_set = set(sup_ids)
+    direct_sup_fg_cost: dict[tuple[str, str], float] = {}
+    if not bundle.supplier_catalog.empty:
+        for _, scr in bundle.supplier_catalog.iterrows():
+            s_id = str(scr["supplier_id"])
+            r_sku = str(scr["raw_sku_id"])
+            if pd.notna(scr.get("unit_cost_cny")):
+                direct_sup_fg_cost[(s_id, r_sku)] = float(scr["unit_cost_cny"])
+
     allowed_trunk_pairs: set[tuple[str, str, str]] = set()
+    direct_sup_ids: list[str] = []
+    direct_sup_seen: set[str] = set()
     if not dist_edges_df.empty:
         for _, dr in dist_edges_df.iterrows():
             orig = str(dr["origin_site_id"])
             dest = str(dr["dest_site_id"])
-            if orig in fac_ids and dest in dc_ids:
+            if dest in dc_ids and orig in fac_set:
                 raw_sku = str(dr["sku_id"])
                 if raw_sku == "*":
                     for s_fg in fg_skus:
@@ -249,10 +287,28 @@ def solve_interplant_fast(
                             allowed_trunk_pairs.add((orig, dest, s_fg))
                 elif (orig, raw_sku) in fac_sku_hours_per_unit:
                     allowed_trunk_pairs.add((orig, dest, raw_sku))
+            elif dest in dc_ids and orig in sup_set:
+                raw_sku = str(dr["sku_id"])
+                expanded = list(fg_skus) if raw_sku == "*" else ([raw_sku] if raw_sku in fg_skus else [])
+                for s_fg in expanded:
+                    allowed_trunk_pairs.add((orig, dest, s_fg))
+                if expanded and orig not in direct_sup_seen:
+                    direct_sup_seen.add(orig)
+                    direct_sup_ids.append(orig)
     else:
         for (fid, sku) in fac_sku_hours_per_unit:
             for did in dc_ids:
                 allowed_trunk_pairs.add((fid, did, sku))
+        if not fac_ids:
+            for sid in sup_ids:
+                if sid not in direct_sup_seen:
+                    direct_sup_seen.add(sid)
+                    direct_sup_ids.append(sid)
+                for did in dc_ids:
+                    for s_fg in fg_skus:
+                        allowed_trunk_pairs.add((sid, did, s_fg))
+
+    trunk_origin_ids = fac_ids + [s for s in direct_sup_ids if s not in fac_set]
 
     # 客户 -> DC 默认归属（优先读取 sourcing_rules，否则取地理最近 DC）
     customer_dc_map: dict[str, str] = {}
@@ -288,7 +344,7 @@ def solve_interplant_fast(
         if sku in weekly_dem_by_sku:
             weekly_dem_by_sku[sku][wk_idx] += scaled_qty
 
-    lane_cost_map, lane_meta = _build_lane_unit_cost_map(bundle)
+    lane_cost_map, lane_meta = _build_lane_unit_cost_map(bundle, routing_service, routing_mode)
     inv_lookup: dict[tuple[str, str], dict[str, float]] = {}
     for _, ir in bundle.inventory_policies.iterrows():
         inv_lookup[(str(ir["facility_id"]), str(ir["sku_id"]))] = {
@@ -351,12 +407,20 @@ def solve_interplant_fast(
                 ss_gap_var[(did, sku, t)] = vg
                 obj.SetCoefficient(vg, 8.0)
 
-                for fid in fac_ids:
-                    if (fid, did, sku) in allowed_trunk_pairs:
-                        vx = solver.NumVar(0.0, inf, f"X_{fid}_{did}_{sku}_{t}")
-                        ship_var[(fid, did, sku, t)] = vx
-                        tx_c = lane_cost_map.get((fid, did), 5.0)
-                        obj.SetCoefficient(vx, tx_c)
+                for orig in trunk_origin_ids:
+                    if (orig, did, sku) in allowed_trunk_pairs:
+                        if orig in sup_set:
+                            avail_s = sup_avail.get(orig, [1.0] * horizon_weeks)[t]
+                            ub_s = 200000.0 * avail_s if avail_s > 0.05 else 0.0
+                            vx = solver.NumVar(0.0, ub_s, f"X_{orig}_{did}_{sku}_{t}")
+                            sup_c = direct_sup_fg_cost.get((orig, sku), sku_value.get(sku, 100.0))
+                            tx_c = lane_cost_map.get((orig, did), 5.0)
+                            obj.SetCoefficient(vx, sup_c + tx_c)
+                        else:
+                            vx = solver.NumVar(0.0, inf, f"X_{orig}_{did}_{sku}_{t}")
+                            tx_c = lane_cost_map.get((orig, did), 5.0)
+                            obj.SetCoefficient(vx, tx_c)
+                        ship_var[(orig, did, sku, t)] = vx
 
     # 约束 1：周级产线有效产能（吃进车间回流的 effective_cap_ratio）
     for t in range(horizon_weeks):
@@ -428,9 +492,9 @@ def solve_interplant_fast(
                 if t > 0:
                     ct.SetCoefficient(inv_dc_var[(did, sku, t - 1)], 1.0)
                 ct.SetCoefficient(inv_dc_var[(did, sku, t)], -1.0)
-                for fid in fac_ids:
-                    if (fid, did, sku, t) in ship_var:
-                        ct.SetCoefficient(ship_var[(fid, did, sku, t)], 1.0)
+                for orig in trunk_origin_ids:
+                    if (orig, did, sku, t) in ship_var:
+                        ct.SetCoefficient(ship_var[(orig, did, sku, t)], 1.0)
                 ct.SetCoefficient(short_var[(did, sku, t)], 1.0)
 
                 ss_target = inv_lookup.get((did, sku), {}).get("ss", 0.0)
@@ -449,7 +513,14 @@ def solve_interplant_fast(
 
     # 汇总分项成本、工厂分配权重与 DC 缺货标记
     cost_proc = sum(v.solution_value() * fac_sku_proc_cost[(f, s)] for (f, s, _), v in prod_var.items())
-    cost_rm = sum(v.solution_value() * sup_fac_rm_cost[(sup, f, rm)] for (sup, f, rm, _), v in buy_var.items())
+    cost_rm = sum(
+        v.solution_value() * sup_fac_rm_cost[(sup, f, rm)]
+        for (sup, f, rm, _), v in buy_var.items()
+    ) + sum(
+        v.solution_value() * direct_sup_fg_cost.get((orig, s), sku_value.get(s, 100.0))
+        for (orig, _, s, _), v in ship_var.items()
+        if orig in sup_set
+    )
     cost_tx = sum(v.solution_value() * lane_cost_map.get((f, d), 5.0) for (f, d, _, _), v in ship_var.items()) + sum(
         v.solution_value() * lane_cost_map.get((sup, f), 1.5) for (sup, f, _, _), v in buy_var.items()
     )
@@ -465,21 +536,24 @@ def solve_interplant_fast(
 
     alloc: dict[tuple[str, str, str], list[tuple[str, float]]] = {}
     stockout_keys: set[tuple[str, str, str]] = set()
+    fallback_origin = trunk_origin_ids[0] if trunk_origin_ids else (sup_ids[0] if sup_ids else "")
     for t in range(horizon_weeks):
         pid = f"W{t + 1:02d}"
         for did in dc_ids:
             for sku in fg_skus:
                 flows_f = [
-                    (fid, float(ship_var[(fid, did, sku, t)].solution_value()))
-                    for fid in fac_ids
-                    if (fid, did, sku, t) in ship_var
+                    (orig, float(ship_var[(orig, did, sku, t)].solution_value()))
+                    for orig in trunk_origin_ids
+                    if (orig, did, sku, t) in ship_var
                 ]
                 tot_f = sum(q for _, q in flows_f)
                 if tot_f > 1e-6:
-                    alloc[(pid, did, sku)] = [(fid, q / tot_f) for fid, q in flows_f if q > 1e-6]
+                    alloc[(pid, did, sku)] = [(orig, q / tot_f) for orig, q in flows_f if q > 1e-6]
                 else:
-                    compat_f = [fid for fid in fac_ids if (fid, sku) in fac_sku_hours_per_unit] or fac_ids
-                    alloc[(pid, did, sku)] = [(compat_f[0], 1.0)]
+                    compat_o = [
+                        orig for orig in trunk_origin_ids if (orig, did, sku) in allowed_trunk_pairs
+                    ] or ([fallback_origin] if fallback_origin else [])
+                    alloc[(pid, did, sku)] = [(compat_o[0], 1.0)] if compat_o else []
 
                 if (
                     short_var[(did, sku, t)].solution_value() > 1e-3
@@ -505,12 +579,12 @@ def solve_interplant_fast(
         wk_idx = min(horizon_weeks - 1, max(0, int((created_dt - horizon_start).days // 7)))
         pid = f"W{wk_idx + 1:02d}"
         dc_id = customer_dc_map[cid]
-        shares = alloc.get((pid, dc_id, sku), [(fac_ids[0], 1.0)])
-        chosen_fac = max(shares, key=lambda x: x[1])[0]
+        shares = alloc.get((pid, dc_id, sku), [(fallback_origin, 1.0)] if fallback_origin else [])
+        chosen_orig = max(shares, key=lambda x: x[1])[0]
 
         est_start = max(created_dt, horizon_start)
         fb_h = float(lt_feedback.get(dc_id, 0.0))
-        tr_h = lane_meta.get((chosen_fac, dc_id), {}).get("transit_hours", 8.0)
+        tr_h = lane_meta.get((chosen_orig, dc_id), {}).get("transit_hours", 8.0)
         # 下游末端时间窗及月台等待反推至车间内部交期
         sf_due = due_dt - timedelta(hours=min(max(1.0, tr_h + 2.0 + fb_h), 36.0))
         if sf_due < est_start + timedelta(hours=1):
@@ -529,20 +603,21 @@ def solve_interplant_fast(
                 "scenario_id": bundle.scenario_id,
             }
         )
-        ppo_rows.append(
-            {
-                "run_id": run_id,
-                "wo_id": f"WO_{iteration_round}_{idx:04d}",
-                "trace_id": tid,
-                "factory_id": chosen_fac,
-                "sku_id": sku,
-                "planned_qty": qty,
-                "earliest_start_at": est_start.isoformat(),
-                "shopfloor_due_at": sf_due.isoformat(),
-                "priority": prio,
-                "iteration_round": iteration_round,
-            }
-        )
+        if chosen_orig in fac_set:
+            ppo_rows.append(
+                {
+                    "run_id": run_id,
+                    "wo_id": f"WO_{iteration_round}_{idx:04d}",
+                    "trace_id": tid,
+                    "factory_id": chosen_orig,
+                    "sku_id": sku,
+                    "planned_qty": qty,
+                    "earliest_start_at": est_start.isoformat(),
+                    "shopfloor_due_at": sf_due.isoformat(),
+                    "priority": prio,
+                    "iteration_round": iteration_round,
+                }
+            )
 
     orders_trace_df = pd.DataFrame(
         trace_rows,
@@ -592,28 +667,38 @@ def materialize_interplant_flows(
     orders_trace_df: pd.DataFrame,
     wo_feedback_df: pd.DataFrame,
     fast_result: InterplantFastResult,
+    routing_service: Any | None = None,
+    routing_mode: str = "auto",
 ) -> pd.DataFrame:
     """结合车间工单完工实绩与厂际调拨线路，生成契约表 3 ``interplant_and_dc_flows``。"""
     tz = resolve_tz(bundle.manifest.timezone)
     horizon_start = to_aware_dt(bundle.manifest.horizon_start, tz)
     horizon_weeks = int(bundle.manifest.horizon_weeks)
 
-    _, lane_meta = _build_lane_unit_cost_map(bundle)
+    _, lane_meta = _build_lane_unit_cost_map(bundle, routing_service, routing_mode)
     site_coords = {
         str(r["site_id"]): (float(r["latitude"]), float(r["longitude"]))
         for _, r in bundle.sites.iterrows()
     }
 
-    ppo_fac_map = dict(
-        zip(
-            fast_result.plant_orders_df["trace_id"].astype(str),
-            fast_result.plant_orders_df["factory_id"].astype(str),
+    sup_ids = [
+        str(x) for x in bundle.sites.loc[bundle.sites["site_type"] == "SUPPLIER", "site_id"].tolist()
+    ]
+    ppo_fac_map = (
+        dict(
+            zip(
+                fast_result.plant_orders_df["trace_id"].astype(str),
+                fast_result.plant_orders_df["factory_id"].astype(str),
+            )
         )
+        if not fast_result.plant_orders_df.empty
+        else {}
     )
-    wo_by_trace = {
-        str(r["trace_id"]): r
-        for r in wo_feedback_df.to_dict("records")
-    }
+    wo_by_trace = (
+        {str(r["trace_id"]): r for r in wo_feedback_df.to_dict("records")}
+        if not wo_feedback_df.empty
+        else {}
+    )
 
     rows: list[dict[str, Any]] = []
     for idx, tr in enumerate(orders_trace_df.to_dict("records"), 1):
@@ -621,16 +706,36 @@ def materialize_interplant_flows(
         cid = str(tr["customer_id"])
         sku = str(tr["sku_id"])
         qty = float(tr["order_qty"])
-        wo = wo_by_trace[tid]
-
-        fac_id = ppo_fac_map[tid]
+        created_dt = to_aware_dt(tr["order_created_at"], tz)
         dc_id = fast_result.customer_dc_map[cid]
-        wo_finish = to_aware_dt(wo["actual_finish_at"], tz)
 
-        meta = lane_meta.get((fac_id, dc_id))
+        wo = wo_by_trace.get(tid)
+        if wo is not None and tid in ppo_fac_map:
+            origin_id = ppo_fac_map[tid]
+            depart_base_dt = to_aware_dt(wo["actual_finish_at"], tz)
+            shipped_qty = (
+                round(float(wo["completed_qty"]), 4)
+                if abs(float(wo["completed_qty"]) - qty) < 1e-6
+                else qty
+            )
+        else:
+            wk_idx = min(horizon_weeks, max(1, int((created_dt - horizon_start).days // 7) + 1))
+            pid = f"W{wk_idx:02d}"
+            shares = fast_result.factory_allocations.get((pid, dc_id, sku), [])
+            origin_id = max(shares, key=lambda x: x[1])[0] if shares else (sup_ids[0] if sup_ids else dc_id)
+            depart_base_dt = max(created_dt, horizon_start)
+            shipped_qty = round(qty, 4)
+
+        meta = lane_meta.get((origin_id, dc_id))
         if meta is None:
-            dist = _approx_geo_km(*site_coords[fac_id], *site_coords[dc_id])
-            transit_h = max(2.0, round(dist / 60.0, 2))
+            if routing_service is not None:
+                route = routing_service.get_route(
+                    site_coords[origin_id], site_coords[dc_id], profile="truck", mode=routing_mode, include_geometry=False
+                )
+                transit_h = float(route.duration_hours)
+            else:
+                dist = _approx_geo_km(*site_coords[origin_id], *site_coords[dc_id])
+                transit_h = max(2.0, round(dist / 60.0, 2))
             tmode = "FTL"
         else:
             transit_h = float(meta["transit_hours"])
@@ -638,10 +743,10 @@ def materialize_interplant_flows(
             if tmode not in {"FTL", "LTL", "PARCEL", "RAIL"}:
                 tmode = "LTL"
 
-        depart_at = wo_finish + timedelta(minutes=30)
+        depart_at = depart_base_dt + timedelta(minutes=30)
         arrive_at = depart_at + timedelta(hours=transit_h)
 
-        wk_idx = min(horizon_weeks, max(1, int((to_aware_dt(tr["order_created_at"], tz) - horizon_start).days // 7) + 1))
+        wk_idx = min(horizon_weeks, max(1, int((created_dt - horizon_start).days // 7) + 1))
         pid = f"W{wk_idx:02d}"
         is_stockout = (dc_id, sku, pid) in fast_result.stockout_keys
         dwell_h = 6.0 if is_stockout else 1.5
@@ -652,10 +757,10 @@ def materialize_interplant_flows(
                 "run_id": run_id,
                 "flow_id": f"FL_{idx:04d}",
                 "trace_id": tid,
-                "origin_site_id": fac_id,
+                "origin_site_id": origin_id,
                 "dest_site_id": dc_id,
                 "sku_id": sku,
-                "shipped_qty": round(float(wo["completed_qty"]), 4) if abs(float(wo["completed_qty"]) - qty) < 1e-6 else qty,
+                "shipped_qty": shipped_qty,
                 "transport_mode": tmode,
                 "depart_at": depart_at.isoformat(),
                 "arrive_at": arrive_at.isoformat(),

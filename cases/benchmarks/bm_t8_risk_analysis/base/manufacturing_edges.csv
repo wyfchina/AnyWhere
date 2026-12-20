@@ -1,0 +1,2 @@
+﻿edge_id,factory_id,line_id,sku_id,bom_id,role,priority_rank,rate_units_per_hour,processing_cost_cny_per_unit,yield_rate
+ME_1,PLT_01,L1,FG_A,BOM_FG_A,PRIMARY,1,5.0,20.0,1.0

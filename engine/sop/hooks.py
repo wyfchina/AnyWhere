@@ -10,18 +10,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from ortools.linear_solver import pywraplp
-
 from engine.scenario_loader import CaseBundle
 from engine.sop.contracts import SopDataPackage, SopPeriodBucket
+from engine.sop.solver_backend import ConstraintMeta
 
 
 @dataclass
 class SopSolverContext:
     """暴露给外挂约束钩子的求解器上下文（含全部决策变量字典与拓扑元数据）。"""
 
-    solver: pywraplp.Solver
-    objective: pywraplp.Objective
+    solver: Any
+    objective: Any
     bundle: CaseBundle
     sop_package: SopDataPackage
     buckets: list[SopPeriodBucket]
@@ -86,6 +85,33 @@ class SupplierMoqHook:
                 ct_hi.SetCoefficient(bv, 1.0)
                 ct_hi.SetCoefficient(zv, -big_m)
                 added_cts += 2
+                if hasattr(ctx.solver, "register_constraint_meta"):
+                    ctx.solver.register_constraint_meta(
+                        ConstraintMeta(
+                            name=f"MOQLO_{sup_id}_{fid}_{rm}_{t_idx}",
+                            category="SUPPLIER_MOQ",
+                            period_id=b.period_id,
+                            entity_id=f"{sup_id}->{fid}",
+                            sku_id=rm,
+                            description_zh=(
+                                f"{b.period_id} 期供应商 {sup_id} 向工厂 {fid} 供应 {rm} 启用最小起订量 MOQ ≥ {moq_val:,.0f} 件（否则采购为 0）"
+                            ),
+                            suggested_action_zh="核查 MOQ 是否高于当期原料需求或供应商供料上限，必要时合并采购周期或下调 MOQ。",
+                        )
+                    )
+                    ctx.solver.register_constraint_meta(
+                        ConstraintMeta(
+                            name=f"MOQHI_{sup_id}_{fid}_{rm}_{t_idx}",
+                            category="SUPPLIER_MOQ",
+                            period_id=b.period_id,
+                            entity_id=f"{sup_id}->{fid}",
+                            sku_id=rm,
+                            description_zh=(
+                                f"{b.period_id} 期供应商 {sup_id} 向工厂 {fid} 供应 {rm} 触发 MOQ 开关上限（上限 {big_m:,.0f} 件）"
+                            ),
+                            suggested_action_zh="核查供应边最大月供应能力或调整起订量挂钩开关。",
+                        )
+                    )
 
         return {"binary_vars": added_vars, "constraints": added_cts}
 
@@ -122,6 +148,18 @@ class SingleSourceCustomerHook:
                 continue
             ct_one = ctx.solver.Constraint(0.0, 1.0, f"SSRC_SUM_{did}_{sku}_{t_idx}")
             added_cts += 1
+            if hasattr(ctx.solver, "register_constraint_meta"):
+                ctx.solver.register_constraint_meta(
+                    ConstraintMeta(
+                        name=f"SSRC_SUM_{did}_{sku}_{t_idx}",
+                        category="SINGLE_SOURCE_LOCK",
+                        period_id=ctx.buckets[t_idx].period_id if t_idx < len(ctx.buckets) else f"T{t_idx}",
+                        entity_id=did,
+                        sku_id=sku,
+                        description_zh=f"目的地 {did} 的成品 {sku} 在时段 T{t_idx} 至多启用 1 家上游工厂（单源锁定）",
+                        suggested_action_zh="若单厂产能或运力无法兜底全部需求，请放开单源锁定钩子改用双源分摊。",
+                    )
+                )
             for fid, sv in src_list:
                 zv = ctx.solver.IntVar(0, 1, f"SSRC_{fid}_{did}_{sku}_{t_idx}")
                 added_vars += 1
@@ -131,5 +169,17 @@ class SingleSourceCustomerHook:
                 ct_link.SetCoefficient(sv, 1.0)
                 ct_link.SetCoefficient(zv, -self.big_m)
                 added_cts += 1
+                if hasattr(ctx.solver, "register_constraint_meta"):
+                    ctx.solver.register_constraint_meta(
+                        ConstraintMeta(
+                            name=f"SSRC_M_{fid}_{did}_{sku}_{t_idx}",
+                            category="SINGLE_SOURCE_LOCK",
+                            period_id=ctx.buckets[t_idx].period_id if t_idx < len(ctx.buckets) else f"T{t_idx}",
+                            entity_id=f"{fid}->{did}",
+                            sku_id=sku,
+                            description_zh=f"通道 {fid}->{did}（{sku}）受单源大M联动开关约束",
+                            suggested_action_zh="核查该单源开关是否与多厂最小分流份额或单厂产能上限冲突。",
+                        )
+                    )
 
         return {"binary_vars": added_vars, "constraints": added_cts}

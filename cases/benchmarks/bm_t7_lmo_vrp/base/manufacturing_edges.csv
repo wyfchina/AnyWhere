@@ -1,0 +1,2 @@
+﻿edge_id,factory_id,line_id,sku_id,bom_id,rate_units_per_hour,processing_cost_cny_per_unit,role,priority_rank
+ME_LMO,PLT_01,L_LMO,FG_LMO,BOM_LMO,100.0,20.0,PRIMARY,1

@@ -1,0 +1,4 @@
+﻿edge_id,origin_site_id,dest_site_id,sku_id,role,priority_rank,sourcing_policy,lane_id
+DE_1,PLT_01,DC_01,FG_A,PRIMARY,1,SINGLE,LANE_PLT_DC
+DE_2,PLT_01,DC_01,FG_B,PRIMARY,1,SINGLE,LANE_PLT_DC
+DE_3,DC_01,CUST_01,*,EXCLUSIVE,1,SINGLE,LANE_DC_CUST

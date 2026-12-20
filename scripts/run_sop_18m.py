@@ -251,7 +251,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_plan = sub.add_parser("plan", help="运行模式 B (OR-Tools) 18 个月优化或 4 策略对比")
-    p_plan.add_argument("--case", default="cases/sandbox_24w")
+    p_plan.add_argument("--case", default="cases/examples/sandbox_24w")
     p_plan.add_argument("--scenario", default="baseline")
     p_plan.add_argument("--months", type=int, default=18)
     p_plan.add_argument("--granularity", choices=["monthly_18", "hybrid_12w_15m"], default="monthly_18")
@@ -264,14 +264,14 @@ def main() -> None:
     p_plan.add_argument("--out-dir", default="output/sop/plan_run")
 
     p_no = sub.add_parser("export-no", help="导出模式 A (ALX 3.4.3 60 表 NO 工作簿)")
-    p_no.add_argument("--case", default="cases/sandbox_24w")
+    p_no.add_argument("--case", default="cases/examples/sandbox_24w")
     p_no.add_argument("--scenario", default="baseline")
     p_no.add_argument("--months", type=int, default=18)
     p_no.add_argument("--demand-version", default="CONSENSUS")
     p_no.add_argument("--out", default="output/alx/sandbox_24w/inputs/no/sandbox_18m_sop_NO.xlsx")
 
     p_gfa = sub.add_parser("export-gfa", help="导出模式 A (ALX 3.4.3 33 表 GFA 选址工作簿)")
-    p_gfa.add_argument("--case", default="cases/sandbox_24w")
+    p_gfa.add_argument("--case", default="cases/examples/sandbox_24w")
     p_gfa.add_argument("--scenario", default="baseline")
     p_gfa.add_argument("--months", type=int, default=18)
     p_gfa.add_argument("--demand-version", default="CONSENSUS")
@@ -279,7 +279,7 @@ def main() -> None:
     p_gfa.add_argument("--out", default="output/alx/sandbox_24w/inputs/gfa/sandbox_18m_sop_GFA.xlsx")
 
     p_rec = sub.add_parser("reconcile-no", help="解析 ALX NO 实跑结果并与模式 B OR-Tools 对账")
-    p_rec.add_argument("--case", default="cases/sandbox_24w")
+    p_rec.add_argument("--case", default="cases/examples/sandbox_24w")
     p_rec.add_argument("--scenario", default="baseline")
     p_rec.add_argument("--no-path", default="output/alx/sandbox_24w/outputs/no/consensus_18m")
     p_rec.add_argument("--iteration", type=int, default=1)
@@ -293,14 +293,14 @@ def main() -> None:
     p_rec.add_argument("--out", default=None)
 
     p_cal = sub.add_parser("calibrate", help="执行代表周车间/末端物理标定并输出 18 月传导影响")
-    p_cal.add_argument("--case", default="cases/sandbox_24w")
+    p_cal.add_argument("--case", default="cases/examples/sandbox_24w")
     p_cal.add_argument("--scenario", default="baseline")
     p_cal.add_argument("--months", type=int, default=18)
     p_cal.add_argument("--demand-version", default="CONSENSUS")
     p_cal.add_argument("--month", default=None)
 
     p_erp = sub.add_parser("erp-sync", help="从 ERP SQL/文件目录只读抽数、执行脏数据熔断并可选滚算 S&OP")
-    p_erp.add_argument("--case", default="cases/sandbox_24w")
+    p_erp.add_argument("--case", default="cases/examples/sandbox_24w")
     p_erp.add_argument("--scenario", default="baseline")
     p_erp.add_argument("--erp-sqlite", default=None)
     p_erp.add_argument("--erp-dir", default=None)
@@ -314,7 +314,7 @@ def main() -> None:
     p_erp.add_argument("--run-plan", action="store_true")
 
     p_exp = sub.add_parser("export-erp", help="导出 S&OP 生产/调拨/运力复核 CSV 与 Excel 包")
-    p_exp.add_argument("--case", default="cases/sandbox_24w")
+    p_exp.add_argument("--case", default="cases/examples/sandbox_24w")
     p_exp.add_argument("--scenario", default="baseline")
     p_exp.add_argument("--months", type=int, default=18)
     p_exp.add_argument("--demand-version", default="CONSENSUS")
@@ -322,7 +322,7 @@ def main() -> None:
     p_exp.add_argument("--out-dir", default="output/sop/erp_review")
 
     p_pva = sub.add_parser("plan-vs-actual", help="执行月度 Plan vs Actual 实绩偏差归因与校准建议")
-    p_pva.add_argument("--case", default="cases/sandbox_24w")
+    p_pva.add_argument("--case", default="cases/examples/sandbox_24w")
     p_pva.add_argument("--scenario", default="baseline")
     p_pva.add_argument("--months", type=int, default=18)
     p_pva.add_argument("--demand-version", default="CONSENSUS")

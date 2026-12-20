@@ -1,0 +1,12 @@
+scenario_id: LOK_223_Baseline
+description: 多厂多级 BOM 制造网络（LOK_223） - 基线方案
+period_demand_multipliers: {}
+inventory_multipliers: []
+changeover_time_multiplier: 1.0
+facility_expenses_mode: append
+facility_expenses: []
+events: []
+path_co2_per_unit:
+  TRUCK_10T_FTL: 0.00018
+  TRUCK_5T_LTL: 0.00024
+  VAN_CITY: 0.00032

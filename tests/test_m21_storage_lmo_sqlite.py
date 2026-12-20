@@ -27,7 +27,7 @@ from engine.storage import (
 from engine.storage.models import RunKpiRow, RunTimeseriesRow, SimulationRunRow
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-CASE_DIR = ROOT_DIR / "cases" / "sandbox_24w"
+CASE_DIR = ROOT_DIR / "cases" / "examples" / "sandbox_24w"
 RUNS_DIR = ROOT_DIR / "output" / "alx" / "sandbox_24w" / "outputs" / "sim"
 SQLITE_TEMPLATE = ROOT_DIR / "data" / "alx_export_template" / "sim" / "shock_disruption.db"
 

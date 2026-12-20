@@ -1,0 +1,3 @@
+﻿line_id,factory_id,line_name,supported_families,daily_shift_hours,rate_units_per_hour,processing_cost_cny_per_unit
+LINE_PLT_EAST_1,PLT_EAST,华东制造厂混流线,FAM_MAIN,16.0,30.0,24.0
+LINE_PLT_NORTH_1,PLT_NORTH,华北制造厂混流线,FAM_MAIN,16.0,30.0,26.0

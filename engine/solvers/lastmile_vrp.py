@@ -6,7 +6,7 @@ import heapq
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
@@ -24,6 +24,16 @@ class LastmileVrpResult:
     routes_df: pd.DataFrame
     dc_lead_time_feedback_hours: dict[str, float]
     summary: dict[str, Any]
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """精确球面直线距离（km，对齐 ALX Straight=True）。"""
+    r_km = 6371.0088
+    phi1, lam1, phi2, lam2 = map(math.radians, (lat1, lon1, lat2, lon2))
+    dphi = phi2 - phi1
+    dlam = lam2 - lam1
+    a = math.sin(dphi / 2.0) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlam / 2.0) ** 2
+    return 2.0 * r_km * math.asin(min(1.0, math.sqrt(a)))
 
 
 def _road_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -50,13 +60,19 @@ def _solve_wave_cvrptw(
     num_vehicles: int,
     speed_kmh: float,
     max_solve_seconds: int = 2,
-) -> list[list[int]]:
-    """对单个 (DC, 波次) 调用 OR-Tools Routing 求解 CVRPTW，返回每辆车的订单索引列表。"""
-    n_orders = len(stop_coords)
-    if n_orders == 0:
-        return []
+    routing_service: Any | None = None,
+    routing_mode: str = "auto",
+    distance_mode: Literal["road_detour", "straight_geodesic"] = "road_detour",
+    stop_service_minutes: float = 10.0,
+    first_solution_strategy: str = "PATH_CHEAPEST_ARC",
+    enforce_time_windows: bool = False,
+) -> tuple[list[list[int]], dict[tuple[tuple[float, float], tuple[float, float]], tuple[float, float]]]:
+    """对单个 (DC, 波次) 调用 OR-Tools Routing 求解 CVRPTW，返回每辆车的订单索引列表及路网段缓存。"""
+    if not stop_coords:
+        return [], {}
 
     coords = [dc_coord, *stop_coords]
+    n_orders = len(stop_coords)
     n_nodes = len(coords)
     demands = [0, *[max(1, d) for d in stop_demands_pcs]]
     cap = max(vehicle_cap_pcs, max(demands) + 1)
@@ -64,15 +80,38 @@ def _solve_wave_cvrptw(
 
     dist_m: list[list[int]] = [[0] * n_nodes for _ in range(n_nodes)]
     time_m: list[list[int]] = [[0] * n_nodes for _ in range(n_nodes)]
-    for i in range(n_nodes):
-        for j in range(n_nodes):
-            if i == j:
-                continue
-            dkm = _road_distance_km(*coords[i], *coords[j])
-            dist_m[i][j] = max(1, int(round(dkm * 100.0)))  # 0.01 km 精度
-            travel_min = max(5, int(round((dkm / max(15.0, speed_kmh)) * 60.0)))
-            service_min = 10 if i > 0 else 0
-            time_m[i][j] = travel_min + service_min
+    od_lookup: dict[tuple[tuple[float, float], tuple[float, float]], tuple[float, float]] = {}
+
+    if routing_service is not None and distance_mode != "straight_geodesic":
+        uniq_coords = list(dict.fromkeys(coords))
+        mat = routing_service.get_matrix(uniq_coords, uniq_coords, profile="van", mode=routing_mode)
+        u_idx = {pt: idx for idx, pt in enumerate(uniq_coords)}
+        for i in range(n_nodes):
+            ui = u_idx[coords[i]]
+            for j in range(n_nodes):
+                if i == j:
+                    continue
+                uj = u_idx[coords[j]]
+                dkm = float(mat.distances_km[ui][uj])
+                dmin = max(5.0, float(mat.durations_hours[ui][uj]) * 60.0)
+                od_lookup[(coords[i], coords[j])] = (dkm, dmin)
+                dist_m[i][j] = max(1, int(round(dkm * 100.0)))
+                service_min = int(round(stop_service_minutes)) if i > 0 else 0
+                time_m[i][j] = int(round(dmin)) + service_min
+    else:
+        dist_fn = _haversine_km if distance_mode == "straight_geodesic" else _road_distance_km
+        for i in range(n_nodes):
+            for j in range(n_nodes):
+                if i == j:
+                    continue
+                dkm = dist_fn(*coords[i], *coords[j])
+                dist_m[i][j] = max(1, int(round(dkm * 100.0)))  # 0.01 km 精度
+                travel_min_f = (dkm / max(15.0, speed_kmh)) * 60.0
+                if distance_mode != "straight_geodesic":
+                    travel_min_f = max(5.0, travel_min_f)
+                od_lookup[(coords[i], coords[j])] = (dkm, travel_min_f)
+                service_min = int(round(stop_service_minutes)) if i > 0 else 0
+                time_m[i][j] = max(1, int(round(travel_min_f))) + service_min
 
     manager = pywrapcp.RoutingIndexManager(n_nodes, n_veh, 0)
     routing = pywrapcp.RoutingModel(manager)
@@ -110,10 +149,18 @@ def _solve_wave_cvrptw(
     for node_idx in range(1, n_nodes):
         r_idx = manager.NodeToIndex(node_idx)
         due_min = max(30, min(4200, int(stop_due_offsets_min[node_idx - 1])))
-        time_dim.SetCumulVarSoftUpperBound(r_idx, due_min, 50)
+        if enforce_time_windows:
+            time_dim.CumulVar(r_idx).SetRange(0, due_min)
+        else:
+            time_dim.SetCumulVarSoftUpperBound(r_idx, due_min, 50)
 
     params = pywrapcp.DefaultRoutingSearchParameters()
-    params.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
+    fs_enum = getattr(
+        routing_enums_pb2.FirstSolutionStrategy,
+        first_solution_strategy,
+        routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC,
+    )
+    params.first_solution_strategy = fs_enum
     if n_orders >= 4:
         params.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
         params.time_limit.FromMilliseconds(min(max(100, int(max_solve_seconds * 150)), 1000))
@@ -153,7 +200,7 @@ def _solve_wave_cvrptw(
         if cur:
             routes.append(cur)
 
-    return routes
+    return routes, od_lookup
 
 
 def solve_lastmile_vrp_and_gates(
@@ -162,6 +209,12 @@ def solve_lastmile_vrp_and_gates(
     orders_trace_df: pd.DataFrame,
     interplant_flows_df: pd.DataFrame,
     max_solve_seconds_per_wave: int = 2,
+    routing_service: Any | None = None,
+    routing_mode: str = "auto",
+    distance_mode: Literal["road_detour", "straight_geodesic"] = "road_detour",
+    stop_service_minutes: float = 10.0,
+    first_solution_strategy: str = "PATH_CHEAPEST_ARC",
+    enforce_time_windows: bool = False,
 ) -> LastmileVrpResult:
     """结合干线到货时间与月台队列，使用 OR-Tools CVRPTW 求解末端配发与多点拼车计划。"""
     tz = resolve_tz(bundle.manifest.timezone)
@@ -259,11 +312,13 @@ def solve_lastmile_vrp_and_gates(
     # 2. 按 (dc_id, wave_date) 求解 OR-Tools CVRPTW + 月台多服务台排队
     sched_rows: list[dict[str, Any]] = []
     route_rows: list[dict[str, Any]] = []
+    routes_detail: list[dict[str, Any]] = []
     dc_dwell_samples: dict[str, list[float]] = {}
     multi_stop_routes = 0
     total_routes = 0
     total_dist_km = 0.0
     total_co2_kg = 0.0
+    total_delivered_qty = 0.0
     route_counter = 0
 
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -281,7 +336,7 @@ def solve_lastmile_vrp_and_gates(
         stop_demands = [max(1, int(round(o["qty"]))) for o in wave_orders]
         stop_due_offsets = [int(round((o["due_dt"] - wave_base_dt).total_seconds() / 60.0)) for o in wave_orders]
 
-        vrp_routes = _solve_wave_cvrptw(
+        vrp_routes, od_lookup = _solve_wave_cvrptw(
             dc_coord=site_coords[dc_id],
             stop_coords=stop_coords,
             stop_demands_pcs=stop_demands,
@@ -290,6 +345,12 @@ def solve_lastmile_vrp_and_gates(
             num_vehicles=n_veh,
             speed_kmh=speed_kmh,
             max_solve_seconds=max_solve_seconds_per_wave,
+            routing_service=routing_service,
+            routing_mode=routing_mode,
+            distance_mode=distance_mode,
+            stop_service_minutes=stop_service_minutes,
+            first_solution_strategy=first_solution_strategy,
+            enforce_time_windows=enforce_time_windows,
         )
 
         gate_heap = dc_gates_heap.setdefault(dc_id, [wave_base_dt] * 2)
@@ -315,14 +376,25 @@ def solve_lastmile_vrp_and_gates(
             # 沿 OR-Tools 路径顺序推进各停靠点交付时刻
             cur_t = planned_depart_dt
             prev_coord = site_coords[dc_id]
+            route_dist_km = 0.0
+            route_stops_ids: list[str] = []
             for seq_idx, order_idx in enumerate(stops, 1):
                 o = wave_orders[order_idx]
                 cid = o["customer_id"]
+                route_stops_ids.append(cid)
                 c_coord = site_coords[cid]
-                leg_km = _road_distance_km(*prev_coord, *c_coord)
-                leg_travel_min = max(5.0, (leg_km / max(15.0, speed_kmh)) * 60.0)
+                if (prev_coord, c_coord) in od_lookup:
+                    leg_km, leg_travel_min = od_lookup[(prev_coord, c_coord)]
+                else:
+                    dist_fn = _haversine_km if distance_mode == "straight_geodesic" else _road_distance_km
+                    leg_km = dist_fn(*prev_coord, *c_coord)
+                    leg_travel_min = (leg_km / max(15.0, speed_kmh)) * 60.0
+                    if distance_mode != "straight_geodesic":
+                        leg_travel_min = max(5.0, leg_travel_min)
                 cur_t = cur_t + timedelta(minutes=leg_travel_min)
                 actual_delivery_dt = cur_t
+                route_dist_km += leg_km
+                total_delivered_qty += o["qty"]
 
                 c_s_m, c_e_m = cust_tw_spans.get(cid, (480, 1020))
                 tw_start_dt = actual_delivery_dt.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(minutes=c_s_m)
@@ -370,13 +442,29 @@ def solve_lastmile_vrp_and_gates(
                         "co2_kg": leg_co2,
                     }
                 )
-                # 客户卸货耗时 10 分钟后前往下一站
-                cur_t = cur_t + timedelta(minutes=10.0)
+                # 客户卸货耗时后前往下一站
+                cur_t = cur_t + timedelta(minutes=stop_service_minutes)
                 prev_coord = c_coord
 
             # 返程里程计入总行驶距离
-            back_km = _road_distance_km(*prev_coord, *site_coords[dc_id])
+            if (prev_coord, site_coords[dc_id]) in od_lookup:
+                back_km = od_lookup[(prev_coord, site_coords[dc_id])][0]
+            else:
+                dist_fn = _haversine_km if distance_mode == "straight_geodesic" else _road_distance_km
+                back_km = dist_fn(*prev_coord, *site_coords[dc_id])
+            route_dist_km += back_km
             total_dist_km += back_km
+            routes_detail.append(
+                {
+                    "route_id": route_id,
+                    "dc_id": dc_id,
+                    "stops": route_stops_ids,
+                    "stop_count": len(route_stops_ids),
+                    "qty_pcs": round(route_qty, 2),
+                    "load_factor": load_factor,
+                    "distance_km": round(route_dist_km, 2),
+                }
+            )
 
     sched_cols = [
         "run_id",
@@ -416,5 +504,7 @@ def solve_lastmile_vrp_and_gates(
             "avg_gate_wait_minutes": avg_gate_wait,
             "missed_cutoff_count": missed_cnt,
             "late_delivery_count": late_cnt,
+            "total_delivered_qty": round(total_delivered_qty, 2),
+            "routes_detail": routes_detail,
         },
     )

@@ -5,14 +5,17 @@ from __future__ import annotations
 import json
 import math
 import uuid
+from dataclasses import replace as dc_replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
-from sqlalchemy import Engine, create_engine, delete, select
+from sqlalchemy import Engine, Float, Integer, create_engine, delete, select
 from sqlalchemy.orm import Session
 
+from engine import schema_registry as registry
+from engine.contracts import validate_graph_edges
 from engine.scenario_loader import (
     DISTRIBUTION_EDGE_COLS,
     MANUFACTURING_EDGE_COLS,
@@ -22,7 +25,15 @@ from engine.scenario_loader import (
     convert_legacy_to_graph_edges,
     load_case_scenario,
 )
+from engine.validation_service import (
+    ROW_LEVEL_CODES,
+    InputValidationReport,
+    coerce_rows,
+    rebase_table_issues,
+    validate_bundle,
+)
 from engine.storage.models import (
+    AsyncJobRow,
     Base,
     BomRow,
     ChangeoverRow,
@@ -31,6 +42,8 @@ from engine.storage.models import (
     EventRow,
     FacilityExpenseRow,
     FleetRow,
+    GovernanceReviewRow,
+    GovernanceSignOffRow,
     InterplantDcFlowRow,
     InventoryPolicyRow,
     LastmileScheduleRow,
@@ -43,6 +56,7 @@ from engine.storage.models import (
     RunKpiRow,
     RunTimeseriesRow,
     ScenarioRow,
+    ScenarioTableEditRow,
     ShopfloorCapacityFeedbackRow,
     ShopfloorWoFeedbackRow,
     SimulationRunRow,
@@ -54,6 +68,7 @@ from engine.storage.models import (
 )
 
 if TYPE_CHECKING:
+    from engine.des.contracts import DesExperimentResult
     from engine.orchestrator import FastLoopResult
     from engine.parsers.alx_results import AlxScenarioMetrics
 
@@ -186,6 +201,33 @@ _SCENARIO_TABLE_BINDINGS: list[tuple[str, type[Base], list[str]]] = [
     ("distribution_edges", DistributionEdgeRow, DISTRIBUTION_EDGE_COLS),
 ]
 
+_BINDING_MAP: dict[str, tuple[type[Base], list[str]]] = {
+    attr_name: (row_cls, cols) for attr_name, row_cls, cols in _SCENARIO_TABLE_BINDINGS
+}
+
+VALID_SCENARIO_TABLES: tuple[str, ...] = tuple(attr for attr, _, _ in _SCENARIO_TABLE_BINDINGS)
+
+SCENARIO_TABLE_CSV_FILES: dict[str, str] = {
+    "sites": "sites.csv",
+    "products": "products.csv",
+    "bom": "bom.csv",
+    "supplier_catalog": "supplier_catalog.csv",
+    "production_lines": "production_lines.csv",
+    "changeover_matrix": "changeover_matrix.csv",
+    "transport_lanes": "transport_lanes_and_rates.csv",
+    "fleets": "fleets.csv",
+    "inventory_policies": "inventory_policies.csv",
+    "sourcing_rules": "sourcing_rules.csv",
+    "demand_orders": "customer_demand_orders.csv",
+    "facility_expenses": "facility_expenses.csv",
+    "events": "events.csv",
+    "supply_edges": "supply_edges.csv",
+    "manufacturing_edges": "manufacturing_edges.csv",
+    "distribution_edges": "distribution_edges.csv",
+}
+
+_PROTECTED_PREFIXES = ("data/raw", "data/alx_export_template")
+
 
 def _to_sqlalchemy_url(db_url_or_path: str | Path) -> tuple[str, Path | None]:
     if isinstance(db_url_or_path, Path):
@@ -222,7 +264,37 @@ def init_project_db(db_url_or_path: str | Path) -> Engine:
     return engine
 
 
-def _upsert_bundle_in_session(session: Session, bundle: CaseBundle, scenario_name: str) -> int:
+def _build_table_orm_objects(
+    attr_name: str,
+    row_cls: type[Base],
+    cols: list[str],
+    spk: int,
+    df: pd.DataFrame,
+) -> list[Any]:
+    if df.empty:
+        return []
+    objs = []
+    for rec in df.to_dict("records"):
+        kwargs = {col: _sanitize_scalar(rec.get(col)) for col in cols}
+        if attr_name == "production_lines" and kwargs.get("supported_families") is None:
+            kwargs["supported_families"] = ""
+        if attr_name == "facility_expenses" and kwargs.get("time_period") is None:
+            kwargs["time_period"] = "(All periods)"
+        if attr_name == "events":
+            if kwargs.get("occurrence_type") is None:
+                kwargs["occurrence_type"] = "Date"
+            if kwargs.get("probability") is None:
+                kwargs["probability"] = 1.0
+        objs.append(row_cls(scenario_pk=spk, **kwargs))
+    return objs
+
+
+def _upsert_bundle_in_session(
+    session: Session,
+    bundle: CaseBundle,
+    scenario_name: str,
+    preserve_local_edits: bool = True,
+) -> int:
     m = bundle.manifest
     proj = session.get(ProjectRow, m.case_id)
     manifest_json = m.model_dump_json()
@@ -279,26 +351,22 @@ def _upsert_bundle_in_session(session: Session, bundle: CaseBundle, scenario_nam
         scen.path_co2_per_unit_json = json.dumps(bundle.path_co2_per_unit, ensure_ascii=False)
 
     spk = scen.id
+    edited_tables: set[str] = set()
+    if preserve_local_edits:
+        edited_tables = set(
+            session.scalars(
+                select(ScenarioTableEditRow.table_name).where(ScenarioTableEditRow.scenario_pk == spk)
+            ).all()
+        )
+
     for attr_name, row_cls, cols in _SCENARIO_TABLE_BINDINGS:
+        if attr_name in edited_tables:
+            continue
         session.execute(delete(row_cls).where(row_cls.scenario_pk == spk))  # type: ignore[attr-defined]
         df: pd.DataFrame = getattr(bundle, attr_name)
-        if df.empty:
-            continue
-        objs = []
-        for rec in df.to_dict("records"):
-            kwargs = {col: _sanitize_scalar(rec.get(col)) for col in cols}
-            # 某些可选文本字段确保不为 None（例如 supported_families / time_period）
-            if attr_name == "production_lines" and kwargs.get("supported_families") is None:
-                kwargs["supported_families"] = ""
-            if attr_name == "facility_expenses" and kwargs.get("time_period") is None:
-                kwargs["time_period"] = "(All periods)"
-            if attr_name == "events":
-                if kwargs.get("occurrence_type") is None:
-                    kwargs["occurrence_type"] = "Date"
-                if kwargs.get("probability") is None:
-                    kwargs["probability"] = 1.0
-            objs.append(row_cls(scenario_pk=spk, **kwargs))
-        session.add_all(objs)
+        objs = _build_table_orm_objects(attr_name, row_cls, cols, spk, df)
+        if objs:
+            session.add_all(objs)
     return spk
 
 
@@ -306,6 +374,7 @@ def sync_case_to_db(
     case_dir: Path,
     db_url_or_path: str | Path,
     scenario_names: list[str] | None = None,
+    preserve_local_edits: bool = True,
 ) -> dict[str, Any]:
     """将声明式案例目录（含指定或全部场景补丁）幂等写入规范工程库。"""
     if scenario_names is None:
@@ -324,13 +393,388 @@ def sync_case_to_db(
             for name in names:
                 bundle = load_case_scenario(case_dir, name)
                 project_id = bundle.manifest.case_id
-                _upsert_bundle_in_session(session, bundle, name)
+                _upsert_bundle_in_session(
+                    session,
+                    bundle,
+                    name,
+                    preserve_local_edits=preserve_local_edits,
+                )
                 synced.append(bundle.scenario_id)
             session.commit()
     finally:
         engine.dispose()
 
     return {"project_id": project_id, "scenarios": synced}
+
+
+def get_scenario_table_schema(table_name: str) -> list[dict[str, Any]]:
+    """返回指定主数据表的列定义。
+
+    已纳入规范字段模型（``engine/schema_registry.py``）的表以 registry 元数据为准，
+    额外提供显示名、单位、枚举、必填、主键/外键、可编辑性与约束；未纳入首期的表回退到
+    ORM 列推导（仅名称/类型/是否可空），并标记 ``in_registry=False``。
+    """
+    if table_name not in _BINDING_MAP:
+        raise ValueError(f"未知表名: {table_name}")
+    if registry.has_table(table_name):
+        return registry.describe_table(table_name)
+    row_cls, cols = _BINDING_MAP[table_name]
+    table_cols = row_cls.__table__.columns  # type: ignore[attr-defined]
+    schema: list[dict[str, Any]] = []
+    for col in cols:
+        sa_col = table_cols[col]
+        col_type = sa_col.type
+        if isinstance(col_type, Integer):
+            kind = "int"
+        elif isinstance(col_type, Float):
+            kind = "float"
+        else:
+            kind = "string"
+        schema.append(
+            {
+                "name": col,
+                "type": kind,
+                "nullable": bool(sa_col.nullable),
+                "in_registry": False,
+            }
+        )
+    return schema
+
+
+def get_locally_edited_tables(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> list[str]:
+    """查询某场景在工程库中存在未回写 CSV 的本地在线编辑表名列表。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = session.scalar(
+                select(ScenarioRow).where(
+                    ScenarioRow.project_id == project_id,
+                    (ScenarioRow.scenario_id == scenario_id) | (ScenarioRow.scenario_name == scenario_id),
+                )
+            )
+            if scen is None:
+                return []
+            return list(
+                session.scalars(
+                    select(ScenarioTableEditRow.table_name).where(
+                        ScenarioTableEditRow.scenario_pk == scen.id
+                    )
+                ).all()
+            )
+    finally:
+        engine.dispose()
+
+
+def _audit_deferred_tables(bundle: CaseBundle) -> list[tuple[str, str]]:
+    """未纳入首期规范字段模型的实体：保留遗留校验口径（规则迁移列第二批）。
+
+    返回 ``(表名, 消息)`` 列表；消息文本保持不变以兼容既有接口与前端展示。
+    已批准实体（站点/产品/运输车道/库存策略/客户订单）的规则一律由规范字段模型执行，
+    不得在本函数中重复定义。
+    """
+    errs: list[tuple[str, str]] = []
+    site_ids = (
+        {str(x).strip() for x in bundle.sites["site_id"].tolist() if str(x).strip()}
+        if not bundle.sites.empty
+        else set()
+    )
+    sku_ids = (
+        {str(x).strip() for x in bundle.products["sku_id"].tolist() if str(x).strip()}
+        if not bundle.products.empty
+        else set()
+    )
+
+    if not bundle.bom.empty:
+        bad_fin = set(bundle.bom["finished_sku_id"].astype(str)) - sku_ids
+        bad_comp = set(bundle.bom["component_sku_id"].astype(str)) - sku_ids
+        if bad_fin:
+            errs.append(("bom", f"bom 成品外键不存在于 products: {', '.join(sorted(bad_fin)[:5])}"))
+        if bad_comp:
+            errs.append(("bom", f"bom 子件外键不存在于 products: {', '.join(sorted(bad_comp)[:5])}"))
+        qty = pd.to_numeric(bundle.bom["component_qty"], errors="coerce")
+        if (qty.isna() | (qty <= 0.0)).any():
+            errs.append(("bom", "bom 存在非正 component_qty"))
+
+    if not bundle.production_lines.empty:
+        bad_fac = set(bundle.production_lines["factory_id"].astype(str)) - site_ids
+        if bad_fac:
+            errs.append(("production_lines", f"production_lines 工厂外键不存在于 sites: {', '.join(sorted(bad_fac)[:5])}"))
+        sh_h = pd.to_numeric(bundle.production_lines["daily_shift_hours"], errors="coerce")
+        rate_u = pd.to_numeric(bundle.production_lines["rate_units_per_hour"], errors="coerce")
+        if (sh_h.isna() | (sh_h <= 0.0)).any():
+            errs.append(("production_lines", "production_lines 存在非正 daily_shift_hours"))
+        if (rate_u.isna() | (rate_u <= 0.0)).any():
+            errs.append(("production_lines", "production_lines 存在非正 rate_units_per_hour"))
+
+    if (
+        not bundle.supply_edges.empty
+        or not bundle.manufacturing_edges.empty
+        or not bundle.distribution_edges.empty
+    ):
+        for msg in validate_graph_edges(
+            bundle.sites,
+            bundle.products,
+            bundle.production_lines,
+            bundle.bom,
+            bundle.supply_edges,
+            bundle.manufacturing_edges,
+            bundle.distribution_edges,
+        ):
+            errs.append(("graph_edges", msg))
+    return errs
+
+
+def audit_case_bundle_report(bundle: CaseBundle) -> InputValidationReport:
+    """对规范 CaseBundle 执行统一校验，返回结构化报告。
+
+    - 已批准实体：由 ``engine/schema_registry`` 规则执行（含外键、主键、跨字段与条件规则）。
+    - 未纳入首期的实体：沿用遗留校验器，问题以 ``E_LEGACY_RULE`` 归集（规则迁移列第二批）。
+    """
+    frames: dict[str, pd.DataFrame] = {}
+    for name in registry.APPROVED_TABLE_NAMES:
+        df = getattr(bundle, name, None)
+        if isinstance(df, pd.DataFrame):
+            frames[name] = df
+    report = validate_bundle(frames)
+    for table_name, msg in _audit_deferred_tables(bundle):
+        report.add(
+            table=table_name,
+            severity=registry.ERROR,
+            code="E_LEGACY_RULE",
+            message=msg,
+        )
+    return report
+
+
+def audit_case_bundle(bundle: CaseBundle) -> list[str]:
+    """对规范 CaseBundle 执行全量体检（兼容接口：仅返回 ``ERROR`` 字符串列表）。"""
+    return audit_case_bundle_report(bundle).error_messages()
+
+
+def _coerce_table_rows_legacy(
+    table_name: str,
+    rows: list[dict[str, Any]],
+) -> tuple[pd.DataFrame, list[str]]:
+    """未纳入首期规范字段模型的表：沿用 ORM 列推导的遗留行级校验（规则迁移列第二批）。"""
+    schema = get_scenario_table_schema(table_name)
+    cols = [c["name"] for c in schema]
+    cleaned_rows: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    for r_idx, raw in enumerate(rows, start=1):
+        rec: dict[str, Any] = {}
+        row_ok = True
+        for spec in schema:
+            cname = spec["name"]
+            ctype = spec["type"]
+            nullable = bool(spec["nullable"])
+            val = raw.get(cname)
+            if isinstance(val, str):
+                val = val.strip()
+            is_empty = val is None or val == ""
+            if is_empty:
+                if cname == "supported_families" and table_name == "production_lines":
+                    rec[cname] = ""
+                    continue
+                if nullable:
+                    rec[cname] = None
+                    continue
+                errors.append(f"第 {r_idx} 行字段 {cname} 不能为空")
+                row_ok = False
+                continue
+
+            if ctype == "int":
+                try:
+                    num = float(val)
+                    if math.isnan(num) or math.isinf(num) or not num.is_integer():
+                        raise ValueError("not integer")
+                    rec[cname] = int(num)
+                except (TypeError, ValueError):
+                    errors.append(f"第 {r_idx} 行字段 {cname} 必须为整数")
+                    row_ok = False
+            elif ctype == "float":
+                try:
+                    fval = float(val)
+                    if math.isnan(fval) or math.isinf(fval):
+                        raise ValueError("nan/inf")
+                    rec[cname] = fval
+                except (TypeError, ValueError):
+                    errors.append(f"第 {r_idx} 行字段 {cname} 必须为有效数字")
+                    row_ok = False
+            else:
+                rec[cname] = str(val)
+        if row_ok:
+            cleaned_rows.append(rec)
+
+    df = pd.DataFrame(cleaned_rows, columns=cols)
+    return df, errors
+
+
+def _coerce_table_rows_with_report(
+    table_name: str,
+    rows: list[dict[str, Any]],
+) -> tuple[pd.DataFrame, InputValidationReport]:
+    """按规范字段模型（已批准表）或遗留校验器（未纳入首期的表）校验并规范化提交行。"""
+    if registry.has_table(table_name):
+        return coerce_rows(table_name, rows)
+    df, errors = _coerce_table_rows_legacy(table_name, rows)
+    report = InputValidationReport()
+    for msg in errors:
+        report.add(
+            table=table_name,
+            severity=registry.ERROR,
+            code="E_LEGACY_RULE",
+            message=msg,
+        )
+    return df, report
+
+
+def _coerce_table_rows(
+    table_name: str,
+    rows: list[dict[str, Any]],
+) -> tuple[pd.DataFrame, list[str]]:
+    """兼容接口：返回（规范化数据框, ``ERROR`` 字符串列表）。"""
+    df, report = _coerce_table_rows_with_report(table_name, rows)
+    return df, report.error_messages()
+
+
+def _resolve_safe_base_csv_path(case_dir_str: str, table_name: str) -> Path:
+    if not case_dir_str:
+        raise ValueError("当前工程未关联本地 cases 目录，无法回写 CSV")
+    csv_name = SCENARIO_TABLE_CSV_FILES.get(table_name)
+    if not csv_name:
+        raise ValueError(f"表 {table_name} 未配置 CSV 映射")
+    case_dir = Path(case_dir_str).resolve()
+    norm_posix = case_dir.as_posix().lower()
+    for protected in _PROTECTED_PREFIXES:
+        if f"/{protected}" in norm_posix or norm_posix.endswith(protected):
+            raise ValueError(f"禁止写入受保护目录: {case_dir}")
+    base_dir = (case_dir / "base").resolve()
+    if not base_dir.is_dir():
+        raise ValueError(f"案例基础数据目录不存在: {base_dir}")
+    target = (base_dir / csv_name).resolve()
+    if target.parent != base_dir:
+        raise ValueError(f"非法回写路径: {target}")
+    return target
+
+
+def update_scenario_table_in_db(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+    rows: list[dict[str, Any]],
+    dry_run: bool = False,
+    write_back_csv: bool = False,
+) -> dict[str, Any]:
+    """强校验并原子更新工程库中指定场景的主数据表，可选同步回写案例 ``base/*.csv``。"""
+    if table_name not in _BINDING_MAP:
+        raise ValueError(f"未知表名: {table_name}")
+
+    coerced_df, report = _coerce_table_rows_with_report(table_name, rows)
+    base_bundle = load_bundle_from_db(db_url_or_path, project_id, scenario_id)
+    if not report.blocking:
+        candidate = dc_replace(base_bundle, **{table_name: coerced_df})
+        bundle_report = audit_case_bundle_report(candidate)
+        if registry.has_table(table_name):
+            # 行级规则（字段/跨字段/条件/唯一键/未知列）已由行级报告覆盖，跨表体检只保留
+            # 外键与遗留口径问题，避免同一问题重复计数；跨表问题行号映射回提交顺序
+            bundle_report = rebase_table_issues(
+                bundle_report,
+                table_name=table_name,
+                row_index_map=report.row_index_map,
+                drop_codes=ROW_LEVEL_CODES,
+            )
+        report.extend(bundle_report)
+    report.log_warnings()
+    errors = report.error_messages()
+
+    if report.blocking:
+        return {
+            "valid": False,
+            "saved": False,
+            "dry_run": dry_run,
+            "errors": errors,
+            "warnings": report.warning_messages(),
+            "report": report.to_dict(),
+            "row_count": len(rows),
+            "locally_edited": table_name in get_locally_edited_tables(db_url_or_path, project_id, scenario_id),
+            "written_csv_path": None,
+        }
+
+    if dry_run:
+        return {
+            "valid": True,
+            "saved": False,
+            "dry_run": True,
+            "errors": [],
+            "warnings": report.warning_messages(),
+            "report": report.to_dict(),
+            "row_count": int(len(coerced_df)),
+            "locally_edited": table_name in get_locally_edited_tables(db_url_or_path, project_id, scenario_id),
+            "written_csv_path": None,
+        }
+
+    row_cls, cols = _BINDING_MAP[table_name]
+    engine = init_project_db(db_url_or_path)
+    written_csv_path: str | None = None
+    try:
+        with Session(engine) as session:
+            proj = session.get(ProjectRow, project_id)
+            scen = session.scalar(
+                select(ScenarioRow).where(
+                    ScenarioRow.project_id == project_id,
+                    (ScenarioRow.scenario_id == scenario_id) | (ScenarioRow.scenario_name == scenario_id),
+                )
+            )
+            if proj is None or scen is None:
+                raise KeyError(f"未找到工程或场景: {project_id}/{scenario_id}")
+
+            target_csv: Path | None = None
+            if write_back_csv:
+                target_csv = _resolve_safe_base_csv_path(proj.case_dir, table_name)
+
+            session.execute(delete(row_cls).where(row_cls.scenario_pk == scen.id))  # type: ignore[attr-defined]
+            objs = _build_table_orm_objects(table_name, row_cls, cols, scen.id, coerced_df)
+            if objs:
+                session.add_all(objs)
+
+            edit_row = session.scalar(
+                select(ScenarioTableEditRow).where(
+                    ScenarioTableEditRow.scenario_pk == scen.id,
+                    ScenarioTableEditRow.table_name == table_name,
+                )
+            )
+            if write_back_csv and target_csv is not None:
+                coerced_df.to_csv(target_csv, index=False, encoding="utf-8")
+                written_csv_path = str(target_csv)
+                if edit_row is not None:
+                    session.delete(edit_row)
+            else:
+                if edit_row is None:
+                    session.add(ScenarioTableEditRow(scenario_pk=scen.id, table_name=table_name))
+                else:
+                    edit_row.updated_at = datetime.now()
+
+            session.commit()
+    finally:
+        engine.dispose()
+
+    return {
+        "valid": True,
+        "saved": True,
+        "dry_run": False,
+        "errors": [],
+        "warnings": report.warning_messages(),
+        "report": report.to_dict(),
+        "row_count": int(len(coerced_df)),
+        "locally_edited": not write_back_csv,
+        "written_csv_path": written_csv_path,
+    }
 
 
 def load_bundle_from_db(
@@ -734,13 +1178,13 @@ def save_fast_loop_run_to_db(
             trace_objs: list[OrderTraceRow] = []
             for tr in fast_result.orders_trace_df.to_dict("records"):
                 tid = str(tr["trace_id"])
-                ppo = ppo_by_trace[tid]
-                wo = wo_by_trace[tid]
+                ppo = ppo_by_trace.get(tid)
+                wo = wo_by_trace.get(tid)
                 fl = fl_by_trace[tid]
                 lm = lm_by_trace[tid]
                 on_time = float(lm["late_minutes"]) <= 0.0
                 if not on_time:
-                    if str(wo["delay_reason_code"]) != "NONE":
+                    if wo is not None and str(wo["delay_reason_code"]) != "NONE":
                         rc = f"SHOPFLOOR_{wo['delay_reason_code']}"
                     elif bool(fl["stockout_flag"]):
                         rc = "DC_STOCKOUT"
@@ -751,6 +1195,8 @@ def save_fast_loop_run_to_db(
                 else:
                     rc = "ON_TIME"
 
+                assigned_fac = str(ppo["factory_id"]) if ppo is not None else str(fl["origin_site_id"])
+                linked_wo = str(ppo["wo_id"]) if ppo is not None else ""
                 trace_objs.append(
                     OrderTraceRow(
                         run_id=rid,
@@ -761,8 +1207,8 @@ def save_fast_loop_run_to_db(
                         order_created_at=str(tr["order_created_at"]),
                         customer_due_at=str(tr["customer_due_at"]),
                         assigned_dc_id=str(fl["dest_site_id"]),
-                        assigned_factory_id=str(ppo["factory_id"]),
-                        linked_wo_id=str(ppo["wo_id"]),
+                        assigned_factory_id=assigned_fac,
+                        linked_wo_id=linked_wo,
                         linked_flow_id=str(fl["flow_id"]),
                         linked_route_id=str(lm["shipment_id"]),
                         delivered_at=str(lm["actual_delivery_at"]),
@@ -957,3 +1403,400 @@ def save_shopfloor_run_to_db(
     finally:
         engine.dispose()
     return run_id
+
+
+def save_des_run_to_db(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    des_result: DesExperimentResult,
+    backend: str = "DES_NATIVE",
+) -> str:
+    """将自主表驱动 DES 实验结果、置信带、KPI 与订单追溯写入规范工程库。"""
+    rid = des_result.run_id
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            for tbl in (InterplantDcFlowRow, OrderTraceRow):
+                session.execute(delete(tbl).where(tbl.run_id == rid))  # type: ignore[attr-defined]
+
+            existing = session.get(SimulationRunRow, rid)
+            if existing is not None:
+                session.delete(existing)
+                session.flush()
+
+            caps = [
+                "pnl",
+                "service_level",
+                "inventory",
+                "lead_time",
+                "fulfillment",
+                "shipments",
+                "orders",
+                "bullwhip",
+                "shopfloor_lines",
+                "shopfloor_changeovers",
+                "carbon",
+                "trace_attribution",
+            ]
+            if des_result.events_triggered_count > 0:
+                caps.append("events_recovery")
+
+            audit_dict = {
+                "passed": des_result.conservation_audit.passed,
+                "max_abs_error": des_result.conservation_audit.max_abs_error,
+                "min_on_hand": des_result.conservation_audit.min_on_hand,
+                "checked_pairs": des_result.conservation_audit.checked_pairs,
+                "violations": des_result.conservation_audit.violations,
+            }
+
+            summary_payload = {
+                "run_id": rid,
+                "scenario_id": scenario_id,
+                "scope": "coupled",
+                "native_currency": "CNY",
+                "pnl": des_result.pnl,
+                "total_cost": des_result.total_cost,
+                "pnl_balanced": des_result.pnl_balanced,
+                "production_orders_total": des_result.production_orders_total,
+                "production_orders_completed": des_result.production_orders_completed,
+                "production_orders_pending": des_result.production_orders_pending,
+                "total_produced_qty": des_result.total_produced_qty,
+                "total_processing_hours": des_result.total_processing_hours,
+                "backlog_orders_count": des_result.backlog_orders_count,
+                "max_backlog_hours": des_result.max_backlog_hours,
+                "changeover_total_hours": des_result.changeover_total_hours,
+                "changeover_total_cost": des_result.changeover_total_cost,
+                "line_stats": des_result.line_stats,
+                "changeover_matrix_stats": des_result.changeover_matrix_stats,
+                "service_level_summary": des_result.service_level_summary,
+                "inventory_summary": des_result.inventory_summary,
+                "safety_stock_summary": des_result.safety_stock_summary,
+                "lead_time_summary": des_result.lead_time_summary,
+                "fulfillment_summary": des_result.fulfillment_summary,
+                "shipments_summary": des_result.shipments_summary,
+                "orders_summary": des_result.orders_summary,
+                "bullwhip_summary": des_result.bullwhip_summary,
+                "events_triggered_count": des_result.events_triggered_count,
+                "recovery_summary": des_result.recovery_summary,
+                "co2_total": des_result.co2_total,
+                "replication_bands": des_result.replication_bands,
+                "des_config": des_result.config.model_dump(),
+                "conservation_audit": audit_dict,
+                "elapsed_seconds": des_result.elapsed_seconds,
+                "orders_per_second": des_result.orders_per_second,
+                "capabilities": sorted(caps),
+                "parsed_files": [f"DES_NATIVE({des_result.n_replications} reps)"],
+            }
+
+            session.add(
+                SimulationRunRow(
+                    run_id=rid,
+                    project_id=project_id,
+                    scenario_id=scenario_id,
+                    backend=backend,
+                    seed=int(des_result.config.base_seed),
+                    iter_no=des_result.n_replications,
+                    status="COMPLETED" if des_result.conservation_audit.passed else "CONSERVATION_FAILED",
+                    converged=bool(des_result.conservation_audit.passed),
+                    source_dir="",
+                    summary_json=json.dumps(summary_payload, ensure_ascii=False),
+                )
+            )
+
+            kpi_rows: list[RunKpiRow] = [
+                RunKpiRow(run_id=rid, metric_group="pnl", metric_key=k, metric_value=float(v), unit="CNY")
+                for k, v in des_result.pnl.items()
+            ]
+            kpi_rows.extend(
+                [
+                    RunKpiRow(run_id=rid, metric_group="summary", metric_key="total_cost", metric_value=float(des_result.total_cost), unit="CNY"),
+                    RunKpiRow(run_id=rid, metric_group="summary", metric_key="otif", metric_value=float(des_result.service_level_summary["orders_end_mean"]), unit="ratio"),
+                    RunKpiRow(run_id=rid, metric_group="summary", metric_key="available_inventory_mean", metric_value=float(des_result.inventory_summary["mean"]), unit="pcs"),
+                    RunKpiRow(run_id=rid, metric_group="summary", metric_key="co2_total", metric_value=float(des_result.co2_total), unit="kg"),
+                ]
+            )
+            session.add_all(kpi_rows)
+
+            if des_result.daily_timeseries:
+                session.add_all(
+                    [
+                        RunTimeseriesRow(
+                            run_id=rid,
+                            metric_name=str(pt["metric_name"]),
+                            object_id=str(pt["object_id"]),
+                            day_no=float(pt["day_no"]),
+                            value=float(pt["value"]),
+                        )
+                        for pt in des_result.daily_timeseries
+                    ]
+                )
+
+            if des_result.representative_flows:
+                session.add_all(
+                    [
+                        InterplantDcFlowRow(
+                            run_id=rid,
+                            flow_id=str(fl["flow_id"]),
+                            trace_id=str(fl["trace_id"]),
+                            origin_site_id=str(fl["origin_site_id"]),
+                            dest_site_id=str(fl["dest_site_id"]),
+                            sku_id=str(fl["sku_id"]),
+                            ship_qty=float(fl["ship_qty"]),
+                            dispatch_at=str(fl["dispatch_at"]),
+                            arrival_at=str(fl["arrival_at"]),
+                            transport_mode=str(fl["transport_mode"]),
+                            vehicle_type=str(fl["vehicle_type"]),
+                            load_factor=float(fl["load_factor"]),
+                            stockout_flag=bool(fl["stockout_flag"]),
+                            freight_cost_cny=float(fl["freight_cost_cny"]),
+                        )
+                        for fl in des_result.representative_flows
+                    ]
+                )
+
+            if des_result.representative_traces:
+                session.add_all(
+                    [
+                        OrderTraceRow(
+                            run_id=rid,
+                            trace_id=str(tr["trace_id"]),
+                            customer_id=str(tr["customer_id"]),
+                            sku_id=str(tr["sku_id"]),
+                            order_qty=float(tr["order_qty"]),
+                            order_created_at=str(tr["order_created_at"]),
+                            customer_due_at=str(tr["customer_due_at"]),
+                            assigned_dc_id=str(tr["assigned_dc_id"]),
+                            assigned_factory_id=str(tr["assigned_factory_id"]),
+                            linked_wo_id=str(tr["linked_wo_id"]),
+                            linked_flow_id=str(tr["linked_flow_id"]),
+                            linked_route_id=str(tr["linked_route_id"]),
+                            delivered_at=tr["delivered_at"],
+                            on_time_flag=bool(tr["on_time_flag"]),
+                            root_cause_tag=str(tr["root_cause_tag"]),
+                        )
+                        for tr in des_result.representative_traces
+                    ]
+                )
+
+            session.commit()
+    finally:
+        engine.dispose()
+    return rid
+
+
+def save_governance_review_to_db(
+    db_url_or_path: str | Path,
+    packet: dict[str, Any],
+) -> str:
+    """持久化分权治理审查完整报告包。"""
+    review_id = str(packet["review_id"])
+    gate = packet.get("gate_summary") or {}
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            existing = session.get(GovernanceReviewRow, review_id)
+            payload_str = json.dumps(packet, ensure_ascii=False, default=str)
+            if existing is not None:
+                existing.gate_status = str(gate.get("gate_status", "CLEAR"))
+                existing.mandatory_challenges_count = int(gate.get("mandatory_count", 0))
+                existing.packet_json = payload_str
+            else:
+                session.add(
+                    GovernanceReviewRow(
+                        review_id=review_id,
+                        project_id=str(packet["project_id"]),
+                        scenario_id=str(packet["scenario_id"]),
+                        run_id=str(packet["run_id"]),
+                        benchmark_run_id=packet.get("benchmark_run_id"),
+                        gate_status=str(gate.get("gate_status", "CLEAR")),
+                        mandatory_challenges_count=int(gate.get("mandatory_count", 0)),
+                        packet_json=payload_str,
+                    )
+                )
+            session.commit()
+    finally:
+        engine.dispose()
+    return review_id
+
+
+def list_governance_reviews_from_db(
+    db_url_or_path: str | Path,
+    project_id: str | None = None,
+    run_id: str | None = None,
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    """按工程或运行批次查询历史治理审查摘要列表。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            stmt = select(GovernanceReviewRow).order_by(GovernanceReviewRow.created_at.desc())
+            if project_id:
+                stmt = stmt.where(GovernanceReviewRow.project_id == project_id)
+            if run_id:
+                stmt = stmt.where(GovernanceReviewRow.run_id == run_id)
+            rows = session.scalars(stmt.limit(max(1, int(limit)))).all()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                pkt = json.loads(r.packet_json or "{}")
+                gate = pkt.get("gate_summary") or {}
+                out.append(
+                    {
+                        "review_id": r.review_id,
+                        "project_id": r.project_id,
+                        "scenario_id": r.scenario_id,
+                        "run_id": r.run_id,
+                        "benchmark_run_id": r.benchmark_run_id,
+                        "gate_status": r.gate_status,
+                        "gate_label": gate.get("gate_label", r.gate_status),
+                        "mandatory_challenges_count": r.mandatory_challenges_count,
+                        "anomaly_count": len(pkt.get("anomalies", [])),
+                        "signoffs_count": len(pkt.get("signoffs", [])),
+                        "created_at": r.created_at.isoformat() if r.created_at else None,
+                    }
+                )
+            return out
+    finally:
+        engine.dispose()
+
+
+def get_governance_review_from_db(
+    db_url_or_path: str | Path,
+    review_id: str,
+) -> dict[str, Any]:
+    """读取单次治理审查完整报告及已签署的责任放行记录。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.get(GovernanceReviewRow, review_id)
+            if row is None:
+                raise KeyError(f"治理审查记录不存在: {review_id}")
+            pkt = json.loads(row.packet_json or "{}")
+            signoffs = session.scalars(
+                select(GovernanceSignOffRow)
+                .where(GovernanceSignOffRow.review_id == review_id)
+                .order_by(GovernanceSignOffRow.created_at.desc())
+            ).all()
+            pkt["signoffs"] = [
+                {
+                    "signoff_id": s.signoff_id,
+                    "review_id": s.review_id,
+                    "decision": s.decision,
+                    "decider_name": s.decider_name,
+                    "decider_role": s.decider_role,
+                    "rationale": s.rationale,
+                    "accepted_risk_statement": s.accepted_risk_statement,
+                    "responses": json.loads(s.responses_json or "[]"),
+                    "created_at": s.created_at.isoformat() if s.created_at else None,
+                }
+                for s in signoffs
+            ]
+            if isinstance(pkt.get("gate_summary"), dict):
+                pkt["gate_summary"]["gate_status"] = row.gate_status
+            return pkt
+    finally:
+        engine.dispose()
+
+
+def save_governance_signoff_to_db(
+    db_url_or_path: str | Path,
+    review_id: str,
+    signoff_record: dict[str, Any],
+    new_gate_status: str,
+    new_gate_label: str,
+) -> dict[str, Any]:
+    """写入人工质询回应与责任签批记录，并同步更新审查门控状态。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.get(GovernanceReviewRow, review_id)
+            if row is None:
+                raise KeyError(f"治理审查记录不存在: {review_id}")
+            session.add(
+                GovernanceSignOffRow(
+                    signoff_id=str(signoff_record["signoff_id"]),
+                    review_id=review_id,
+                    decision=str(signoff_record["decision"]),
+                    decider_name=str(signoff_record["decider_name"]),
+                    decider_role=str(signoff_record["decider_role"]),
+                    rationale=str(signoff_record.get("rationale", "")),
+                    accepted_risk_statement=str(signoff_record.get("accepted_risk_statement", "")),
+                    responses_json=json.dumps(
+                        signoff_record.get("responses", []), ensure_ascii=False, default=str
+                    ),
+                )
+            )
+            pkt = json.loads(row.packet_json or "{}")
+            gate = pkt.setdefault("gate_summary", {})
+            gate["gate_status"] = new_gate_status
+            gate["gate_label"] = new_gate_label
+            gate["released_by"] = str(signoff_record["decider_name"])
+            gate["released_at"] = str(signoff_record.get("created_at", ""))
+            existing_signoffs = list(pkt.get("signoffs", []))
+            existing_signoffs.insert(0, signoff_record)
+            pkt["signoffs"] = existing_signoffs
+
+            row.gate_status = new_gate_status
+            row.packet_json = json.dumps(pkt, ensure_ascii=False, default=str)
+            session.commit()
+            return pkt
+    finally:
+        engine.dispose()
+
+
+def delete_project_from_db(db_url_or_path: str | Path, project_id: str) -> dict[str, Any]:
+    """从规范工程库彻底移出指定工程及其全部场景、运行、任务与治理记录（不删源文件）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            proj = session.get(ProjectRow, project_id)
+            if proj is None:
+                raise KeyError(f"规范工程库中未找到工程: {project_id}")
+
+            scen_pks = list(
+                session.scalars(select(ScenarioRow.id).where(ScenarioRow.project_id == project_id)).all()
+            )
+            run_ids = list(
+                session.scalars(select(SimulationRunRow.run_id).where(SimulationRunRow.project_id == project_id)).all()
+            )
+            review_ids = list(
+                session.scalars(
+                    select(GovernanceReviewRow.review_id).where(GovernanceReviewRow.project_id == project_id)
+                ).all()
+            )
+
+            if review_ids:
+                session.execute(delete(GovernanceSignOffRow).where(GovernanceSignOffRow.review_id.in_(review_ids)))
+            session.execute(delete(GovernanceReviewRow).where(GovernanceReviewRow.project_id == project_id))
+            session.execute(delete(AsyncJobRow).where(AsyncJobRow.project_id == project_id))
+
+            if run_ids:
+                for run_child_cls in (
+                    RunKpiRow,
+                    RunTimeseriesRow,
+                    PlantProductionOrderRow,
+                    ShopfloorWoFeedbackRow,
+                    ShopfloorCapacityFeedbackRow,
+                    InterplantDcFlowRow,
+                    LastmileScheduleRow,
+                    OrderTraceRow,
+                ):
+                    session.execute(delete(run_child_cls).where(run_child_cls.run_id.in_(run_ids)))
+                session.execute(delete(SimulationRunRow).where(SimulationRunRow.run_id.in_(run_ids)))
+
+            if scen_pks:
+                for _, row_cls, _ in _SCENARIO_TABLE_BINDINGS:
+                    session.execute(delete(row_cls).where(row_cls.scenario_pk.in_(scen_pks)))  # type: ignore[attr-defined]
+                session.execute(delete(ScenarioTableEditRow).where(ScenarioTableEditRow.scenario_pk.in_(scen_pks)))
+                session.execute(delete(ScenarioRow).where(ScenarioRow.id.in_(scen_pks)))
+
+            session.delete(proj)
+            session.commit()
+            return {
+                "project_id": project_id,
+                "deleted_scenarios": len(scen_pks),
+                "deleted_runs": len(run_ids),
+                "deleted_reviews": len(review_ids),
+            }
+    finally:
+        engine.dispose()

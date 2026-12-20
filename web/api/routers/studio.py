@@ -21,8 +21,7 @@ from engine.calibration import (
     render_calibration_signoff_markdown,
 )
 from engine.etl import CustomerClusterConfig, ProductClusterConfig, cluster_case_bundle
-from engine.scenario_loader import CaseBundle
-from engine.storage.repository import load_bundle_from_db, sync_case_to_db
+from engine.storage.repository import audit_case_bundle, load_bundle_from_db, sync_case_to_db
 from web.api.config import AppConfig
 from web.api.deps import get_app_config, get_job_manager
 from web.api.jobs import JobManager
@@ -53,38 +52,6 @@ class CalibrateRequest(BaseModel):
     apply_yaml: bool = False
 
 
-def _audit_case_bundle(bundle: CaseBundle) -> list[str]:
-    """对规范 CaseBundle 执行外键、坐标、库存边界与交期单调性体检。"""
-    errs: list[str] = []
-    site_ids = set(bundle.sites["site_id"].astype(str).tolist()) if not bundle.sites.empty else set()
-    sku_ids = set(bundle.products["sku_id"].astype(str).tolist()) if not bundle.products.empty else set()
-
-    if not bundle.sites.empty:
-        bad_lat = bundle.sites[(bundle.sites["latitude"] < -90.0) | (bundle.sites["latitude"] > 90.0)]
-        bad_lon = bundle.sites[(bundle.sites["longitude"] < -180.0) | (bundle.sites["longitude"] > 180.0)]
-        if not bad_lat.empty or not bad_lon.empty:
-            errs.append(f"站点经纬度越界: lat={len(bad_lat)}, lon={len(bad_lon)}")
-
-    if not bundle.inventory_policies.empty:
-        bad_ss = bundle.inventory_policies[
-            bundle.inventory_policies["target_max_S"] < bundle.inventory_policies["safety_stock_s"]
-        ]
-        if not bad_ss.empty:
-            errs.append(f"库存策略 target_max_S < safety_stock_s: {len(bad_ss)} 条")
-
-    if not bundle.demand_orders.empty:
-        orphan_c = set(bundle.demand_orders["customer_id"].astype(str)) - site_ids
-        orphan_s = set(bundle.demand_orders["sku_id"].astype(str)) - sku_ids
-        if orphan_c:
-            errs.append(f"订单孤儿客户外键: {len(orphan_c)} 个")
-        if orphan_s:
-            errs.append(f"订单孤儿 SKU 外键: {len(orphan_s)} 个")
-        non_pos = bundle.demand_orders[pd.to_numeric(bundle.demand_orders["order_qty"], errors="coerce").fillna(0.0) <= 0]
-        if not non_pos.empty:
-            errs.append(f"非正需求订单行: {len(non_pos)} 条")
-    return errs
-
-
 @router.post("/etl-check")
 def run_canonical_health_check(
     req: EtlCheckRequest,
@@ -95,18 +62,23 @@ def run_canonical_health_check(
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    errors = _audit_case_bundle(bundle)
+    errors = audit_case_bundle(bundle)
     table_counts = {
         "sites": int(len(bundle.sites)),
         "products": int(len(bundle.products)),
         "bom": int(len(bundle.bom)),
+        "supply_edges": int(len(bundle.supply_edges)),
+        "manufacturing_edges": int(len(bundle.manufacturing_edges)),
+        "distribution_edges": int(len(bundle.distribution_edges)),
         "supplier_catalog": int(len(bundle.supplier_catalog)),
         "production_lines": int(len(bundle.production_lines)),
         "changeover_matrix": int(len(bundle.changeover_matrix)),
         "transport_lanes": int(len(bundle.transport_lanes)),
+        "fleets": int(len(bundle.fleets)),
         "inventory_policies": int(len(bundle.inventory_policies)),
         "sourcing_rules": int(len(bundle.sourcing_rules)),
         "demand_orders": int(len(bundle.demand_orders)),
+        "facility_expenses": int(len(bundle.facility_expenses)),
         "events": int(len(bundle.events)),
     }
     return {

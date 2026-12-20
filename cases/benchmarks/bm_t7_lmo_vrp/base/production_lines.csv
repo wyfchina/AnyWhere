@@ -1,0 +1,2 @@
+﻿line_id,factory_id,line_name,daily_shift_hours,rate_units_per_hour,processing_cost_cny_per_unit,supported_families
+L_LMO,PLT_01,LMO装配线,24.0,100.0,20.0,FAM_LMO

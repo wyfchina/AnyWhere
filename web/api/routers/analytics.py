@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Literal
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -11,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from engine.etl.clustering import haversine_km
+from engine.routing import CachedRoutingService, GraphHopperProvider, OsrmProvider
 from engine.storage.models import (
     InterplantDcFlowRow,
     LastmileScheduleRow,
@@ -37,6 +39,8 @@ def get_gis_network(
     service_area_hours: str = Query(default="4,8,12,16"),
     speed_kmh: float = Query(default=55.0, gt=5.0, le=120.0),
     circuity_factor: float = Query(default=1.25, ge=1.0, le=2.5),
+    routing_mode: Literal["auto", "graphhopper", "osrm", "haversine"] = Query(default="haversine"),
+    include_polylines: bool = Query(default=False),
     cfg: AppConfig = Depends(get_app_config),
     session: Session = Depends(get_db_session),
 ) -> dict[str, Any]:
@@ -93,8 +97,56 @@ def get_gis_network(
             if fl.stockout_flag:
                 stockout_pairs.add(key)
 
+    routing_svc: CachedRoutingService | None = None
+    used_routing_backend = "haversine"
+    if routing_mode != "haversine" or include_polylines:
+        cache_db = cfg.routing_cache_db or (cfg.root_dir / "output" / "routing_cache.sqlite")
+        routing_svc = CachedRoutingService(
+            cache_db_path=cache_db,
+            graphhopper=GraphHopperProvider(cfg.graphhopper_url, timeout=60.0, health_timeout=5.0),
+            osrm=OsrmProvider(cfg.osrm_url),
+            require_real_road=include_polylines,
+            cache_namespace=cfg.routing_cache_namespace,
+        )
+        used_routing_backend = routing_svc.resolve_provider(routing_mode).name
+
     arcs: list[dict[str, Any]] = []
     seen_pairs: set[tuple[str, str]] = set()
+    road_routes: dict[tuple[str, str], tuple[float | None, float | None, list[list[float]] | None, str | None]] = {}
+    if routing_svc is not None and include_polylines and not bundle.transport_lanes.empty:
+        route_pairs = list(
+            dict.fromkeys(
+                (str(lr["origin_site_id"]), str(lr["dest_site_id"]))
+                for _, lr in bundle.transport_lanes.iterrows()
+                if str(lr["origin_site_id"]) in site_coords and str(lr["dest_site_id"]) in site_coords
+            )
+        )
+
+        def _fetch_route(pair: tuple[str, str]) -> tuple[str, str, float | None, float | None, list[list[float]] | None, str | None]:
+            org, dst = pair
+            try:
+                rr = routing_svc.get_route(
+                    site_coords[org],
+                    site_coords[dst],
+                    profile="truck",
+                    mode=routing_mode,
+                    include_geometry=True,
+                )
+                poly = (
+                    [[round(pt[0], 5), round(pt[1], 5)] for pt in rr.geometry]
+                    if rr.geometry and len(rr.geometry) >= 2
+                    else None
+                )
+                return org, dst, round(rr.distance_km, 2), round(rr.duration_hours, 2), poly, None
+            except Exception as exc:  # noqa: BLE001
+                return org, dst, None, None, None, str(exc)[:240]
+
+        # Bound parallel calls so opening the layer does not serialize every lane
+        # or overload the self-hosted routing service.
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            for org, dst, road_dist, road_hrs, poly, route_error in executor.map(_fetch_route, route_pairs):
+                road_routes[(org, dst)] = (road_dist, road_hrs, poly, route_error)
+
     if not bundle.transport_lanes.empty:
         for _, lr in bundle.transport_lanes.iterrows():
             org = str(lr["origin_site_id"])
@@ -102,6 +154,29 @@ def get_gis_network(
             if (org, dst) in seen_pairs or org not in site_coords or dst not in site_coords:
                 continue
             seen_pairs.add((org, dst))
+            road_dist: float | None = None
+            road_hrs: float | None = None
+            poly: list[list[float]] | None = None
+            route_error: str | None = None
+            if include_polylines:
+                road_dist, road_hrs, poly, route_error = road_routes.get((org, dst), (None, None, None, "路线未返回"))
+            elif routing_svc is not None:
+                try:
+                    rr = routing_svc.get_route(
+                        site_coords[org],
+                        site_coords[dst],
+                        profile="truck",
+                        mode=routing_mode,
+                        include_geometry=include_polylines,
+                    )
+                    road_dist = round(rr.distance_km, 2)
+                    road_hrs = round(rr.duration_hours, 2)
+                    if rr.geometry and len(rr.geometry) >= 2:
+                        poly = [[round(pt[0], 5), round(pt[1], 5)] for pt in rr.geometry]
+                except Exception as exc:  # noqa: BLE001
+                    if not include_polylines:
+                        raise
+                    route_error = str(exc)[:240]
             arcs.append(
                 {
                     "origin_site_id": org,
@@ -111,6 +186,11 @@ def get_gis_network(
                     "transport_mode": str(lr["transport_mode"]),
                     "distance_km": round(float(lr["distance_km"]), 2),
                     "transit_hours": round(float(lr["transit_hours"]), 2),
+                    "road_distance_km": road_dist,
+                    "road_transit_hours": road_hrs,
+                    "route_coords": poly,
+                    "route_status": "available" if poly else "unavailable" if include_polylines else "not_requested",
+                    "route_error": route_error,
                     "shipped_qty": round(flow_by_pair.get((org, dst), 0.0), 2),
                     "has_stockout": (org, dst) in stockout_pairs,
                     "disrupted": org in disrupted_targets or dst in disrupted_targets,
@@ -130,14 +210,28 @@ def get_gis_network(
     total_dem = sum(dem_by_cust.values())
 
     cust_nearest_hours: dict[str, float] = {}
-    for c in customers:
-        best_h = float("inf")
-        for h in hubs:
-            dkm = haversine_km(h["latitude"], h["longitude"], c["latitude"], c["longitude"]) * circuity_factor
-            th = dkm / speed_kmh
-            if th < best_h:
-                best_h = th
-        cust_nearest_hours[c["site_id"]] = best_h
+    service_area_routing = "approximate"
+    if routing_svc is not None and routing_mode != "haversine" and hubs and customers:
+        h_coords = [(h["latitude"], h["longitude"]) for h in hubs]
+        c_coords = [(c["latitude"], c["longitude"]) for c in customers]
+        try:
+            mat = routing_svc.get_matrix(h_coords, c_coords, profile="truck", mode=routing_mode)
+            used_routing_backend = mat.provider
+            service_area_routing = "road"
+            for ci, c in enumerate(customers):
+                best_h = min(float(mat.durations_hours[hi][ci]) for hi in range(len(hubs)))
+                cust_nearest_hours[c["site_id"]] = best_h
+        except Exception:  # noqa: BLE001
+            service_area_routing = "approximate_fallback"
+    if service_area_routing != "road":
+        for c in customers:
+            best_h = float("inf")
+            for h in hubs:
+                dkm = haversine_km(h["latitude"], h["longitude"], c["latitude"], c["longitude"]) * circuity_factor
+                th = dkm / speed_kmh
+                if th < best_h:
+                    best_h = th
+            cust_nearest_hours[c["site_id"]] = best_h
 
     coverage_bands: list[dict[str, Any]] = []
     for hr in sorted(thresholds):
@@ -185,6 +279,12 @@ def get_gis_network(
             for h in hubs
         ],
         "service_areas": coverage_bands,
+        "routing_backend": used_routing_backend,
+        "service_area_routing": service_area_routing,
+        "route_geometry_summary": {
+            "available": sum(1 for arc in arcs if arc["route_status"] == "available"),
+            "unavailable": sum(1 for arc in arcs if arc["route_status"] == "unavailable"),
+        },
         "params": {"speed_kmh": speed_kmh, "circuity_factor": circuity_factor},
     }
 
@@ -534,8 +634,95 @@ def reconcile_engines(
     ccy = proj.alx_export_currency or "USD"
     fs = json.loads(fast_row.summary_json or "{}")
     asj = json.loads(alx_row.summary_json or "{}")
-    cb = fs.get("cost_breakdown_cny") or {}
     pnl = asj.get("pnl") or {}
+
+    def _pct_delta(a: float | None, b: float | None) -> float | None:
+        if a is None or b is None or abs(b) < 1e-9:
+            return None
+        return round((a - b) / abs(b) * 100.0, 2)
+
+    is_des = str(fast_row.backend).startswith("DES") or (bool(fs.get("pnl")) and not fs.get("cost_breakdown_cny"))
+    if is_des:
+        fpnl = fs.get("pnl") or {}
+        scale = (1.0 / rate) if str(fs.get("native_currency", "CNY")).upper() == "CNY" and ccy.upper() == "USD" else 1.0
+
+        def _row_money(label: str, f_key: str, a_key: str) -> dict[str, Any]:
+            fv = round(float(fpnl.get(f_key, 0.0)) * scale, 2)
+            av = round(float(pnl.get(a_key, 0.0)), 2)
+            return {
+                "metric": f"{label} ({ccy})",
+                "fast_loop": fv,
+                "alx_slow": av,
+                "delta": round(fv - av, 2),
+                "delta_pct": _pct_delta(fv, av),
+            }
+
+        des_tot = round(float(fs.get("total_cost", 0.0)) * scale, 2)
+        alx_tot = round(float(asj.get("total_cost", 0.0)), 2)
+        des_co = round(float(fs.get("changeover_total_hours", 0.0)), 2)
+        alx_co = round(float(asj.get("changeover_total_hours", 0.0)), 2)
+        des_otif = (fs.get("service_level_summary") or {}).get("orders_end_mean")
+        alx_otif = (asj.get("service_level_summary") or {}).get("orders_end_mean")
+        des_sl = (fs.get("service_level_summary") or {}).get("mean")
+        alx_sl = (asj.get("service_level_summary") or {}).get("mean")
+        des_inv = (fs.get("inventory_summary") or {}).get("mean")
+        alx_inv = (asj.get("inventory_summary") or {}).get("mean")
+        des_tot_inv = (fs.get("inventory_summary") or {}).get("total_network_mean")
+        alx_tot_inv = (asj.get("inventory_summary") or {}).get("total_network_mean")
+        des_prod_q = fs.get("total_produced_qty")
+        alx_prod_q = asj.get("total_produced_qty")
+
+        def _row_plain(label: str, fv: float | None, av: float | None, dec: int = 2) -> dict[str, Any]:
+            fv_r = round(float(fv), dec) if fv is not None else None
+            av_r = round(float(av), dec) if av is not None else None
+            d = round(fv_r - av_r, dec) if (fv_r is not None and av_r is not None) else None
+            return {
+                "metric": label,
+                "fast_loop": fv_r,
+                "alx_slow": av_r,
+                "delta": d,
+                "delta_pct": _pct_delta(fv_r, av_r),
+            }
+
+        items = [
+            _row_money("销售收入", "Revenue", "Revenue"),
+            _row_money("采购/原料支出", "Inventory Spend", "Inventory Spend"),
+            _row_money("加工生产成本", "Production Cost", "Production Cost"),
+            _row_money("产线换型成本", "Changeover Cost", "Changeover Cost"),
+            _row_money("干线/物流运输成本", "Transportation Cost", "Transportation Cost"),
+            _row_money("库存持有成本", "Inventory Carrying Cost", "Inventory Carrying Cost"),
+            _row_money("场地与仓储固定费", "Facility Cost", "Facility Cost"),
+            _row_money("运营其他费用", "Other Cost", "Other Cost"),
+            {
+                "metric": f"总成本 ({ccy})",
+                "fast_loop": des_tot,
+                "alx_slow": alx_tot,
+                "delta": round(des_tot - alx_tot, 2),
+                "delta_pct": _pct_delta(des_tot, alx_tot),
+            },
+            _row_money("净利润", "Profit", "Profit"),
+            _row_plain("订单准时履约率 (OTIF)", des_otif, alx_otif, 4),
+            _row_plain("产品服务水平", des_sl, alx_sl, 4),
+            _row_plain("产线换型累计耗时 (h)", des_co, alx_co, 2),
+            _row_plain("全网总时均库存 (pcs)", des_tot_inv, alx_tot_inv, 2),
+            _row_plain("单库位平均可用库存 (pcs)", des_inv, alx_inv, 2),
+            _row_plain("工厂累计完工产量 (pcs)", des_prod_q, alx_prod_q, 1),
+        ]
+        return {
+            "project_id": project_id,
+            "fast_run_id": fast_run_id,
+            "fast_backend": fast_row.backend,
+            "alx_run_id": alx_run_id,
+            "currency": ccy,
+            "cny_per_usd": rate,
+            "items": items,
+            "attributions": [
+                "物理机制与统计对齐：已对齐通配符(*)寻源展开、就近路由(closest)、无限欠单(AllowedTotal)、工厂待发成品持有计费、按件场地费高水位线(running_peak)与阶梯时间加权库存均值。",
+                "计费与策略粒度差异：自主 DES 忠实执行 transport_lanes_and_rates 中的阶梯运费与主表 (s, S) 上下限；ALX 导出模板将运价简化为 VolumeDistance 且对 Min/Max 策略额外叠加 0.35×s 安全库存。",
+            ],
+        }
+
+    cb = fs.get("cost_breakdown_cny") or {}
 
     fast_prod = round(float(cb.get("production_cost_cny", 0.0)) / rate, 2)
     fast_tx = round(float(cb.get("transport_cost_cny", 0.0)) / rate, 2)
@@ -554,21 +741,23 @@ def reconcile_engines(
     alx_sl = (asj.get("service_level_summary") or {}).get("mean")
 
     items = [
-        {"metric": f"生产加工成本 ({ccy})", "fast_loop": fast_prod, "alx_slow": alx_prod, "delta": round(fast_prod - alx_prod, 2)},
-        {"metric": f"干线/物流运输成本 ({ccy})", "fast_loop": fast_tx, "alx_slow": alx_tx, "delta": round(fast_tx - alx_tx, 2)},
-        {"metric": f"采购/原料支出 ({ccy})", "fast_loop": fast_rm, "alx_slow": alx_spend, "delta": round(fast_rm - alx_spend, 2)},
-        {"metric": f"代理/实跑总成本 ({ccy})", "fast_loop": fast_total_nopen, "alx_slow": alx_total, "delta": round(fast_total_nopen - alx_total, 2)},
-        {"metric": "产线换型累计耗时 (h)", "fast_loop": fast_co, "alx_slow": alx_co, "delta": round(fast_co - alx_co, 2)},
+        {"metric": f"生产加工成本 ({ccy})", "fast_loop": fast_prod, "alx_slow": alx_prod, "delta": round(fast_prod - alx_prod, 2), "delta_pct": _pct_delta(fast_prod, alx_prod)},
+        {"metric": f"干线/物流运输成本 ({ccy})", "fast_loop": fast_tx, "alx_slow": alx_tx, "delta": round(fast_tx - alx_tx, 2), "delta_pct": _pct_delta(fast_tx, alx_tx)},
+        {"metric": f"采购/原料支出 ({ccy})", "fast_loop": fast_rm, "alx_slow": alx_spend, "delta": round(fast_rm - alx_spend, 2), "delta_pct": _pct_delta(fast_rm, alx_spend)},
+        {"metric": f"代理/实跑总成本 ({ccy})", "fast_loop": fast_total_nopen, "alx_slow": alx_total, "delta": round(fast_total_nopen - alx_total, 2), "delta_pct": _pct_delta(fast_total_nopen, alx_total)},
+        {"metric": "产线换型累计耗时 (h)", "fast_loop": fast_co, "alx_slow": alx_co, "delta": round(fast_co - alx_co, 2), "delta_pct": _pct_delta(fast_co, alx_co)},
         {
             "metric": "服务水平对比",
             "fast_loop": fast_sl,
             "alx_slow": alx_sl,
             "delta": round(float(fast_sl) - float(alx_sl), 4) if (fast_sl is not None and alx_sl is not None) else None,
+            "delta_pct": _pct_delta(float(fast_sl), float(alx_sl)) if (fast_sl is not None and alx_sl is not None) else None,
         },
     ]
     return {
         "project_id": project_id,
         "fast_run_id": fast_run_id,
+        "fast_backend": fast_row.backend,
         "alx_run_id": alx_run_id,
         "currency": ccy,
         "cny_per_usd": rate,

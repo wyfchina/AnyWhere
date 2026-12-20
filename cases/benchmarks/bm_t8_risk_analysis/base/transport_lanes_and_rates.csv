@@ -1,0 +1,4 @@
+﻿lane_id,origin_site_id,dest_site_id,transport_mode,vehicle_type,rate_type,distance_km,capacity_weight_kg,capacity_volume_m3,capacity_pallets,min_charge_cny,fixed_trip_cost_cny,rate_per_km_cny,rate_per_kg_cny,transit_hours,cutoff_time_hhmm
+LANE_SUP_PLT,SUP_01,PLT_01,LTL,TRUCK_5T_LTL,PER_KG_WITH_MIN,35.05,10000.0,40.0,20.0,0.0,0.0,0.0,0.12618,0.701,23:59
+LANE_PLT_DC,PLT_01,DC_01,LTL,TRUCK_5T_LTL,PER_KG_WITH_MIN,83.06,10000.0,40.0,20.0,0.0,0.0,0.0,0.299016,1.6612,23:59
+LANE_DC_CUST,DC_01,CUST_01,LTL,TRUCK_5T_LTL,PER_KG_WITH_MIN,10.0,10000.0,40.0,20.0,0.0,0.0,0.0,0.036,0.2,23:59

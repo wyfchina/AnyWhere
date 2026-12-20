@@ -1,0 +1,4 @@
+scenario_id: BM_T3_Baseline
+description: T3 单线瓶颈与序列换型基准（验证排队、换型耗时/费用与交期传导）
+path_co2_per_unit:
+  TRUCK_5T_LTL: 0.00024

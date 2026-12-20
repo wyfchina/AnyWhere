@@ -14,6 +14,7 @@ import {
   Layers,
   Lock,
   RefreshCw,
+  Search,
   ShieldCheck,
   Truck,
   Warehouse,
@@ -24,6 +25,7 @@ import type {
   ProjectItem,
   ScenarioNode,
   SopCalibrateResponse,
+  SopDiagnoseIisResponse,
   SopErpCheckResponse,
   SopGranularity,
   SopHeatmapRecord,
@@ -32,6 +34,7 @@ import type {
   SopPlanVsActualResponse,
   SopPreviousPlanBaseline,
   SopReconcileAlxNoResponse,
+  SopSolverPreference,
   SopStrategyBundle,
   SopStrategyPreset,
   SopStrategySummary,
@@ -144,6 +147,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
   const [applyCalibration, setApplyCalibration] = useState<boolean>(false)
   const [frozenMonths, setFrozenMonths] = useState<number>(1)
   const [churnPenalty, setChurnPenalty] = useState<number>(25)
+  const [solverPreference, setSolverPreference] = useState<SopSolverPreference>('AUTO')
   const [lockedBaseline, setLockedBaseline] = useState<SopPreviousPlanBaseline | null>(null)
   const [selectedCell, setSelectedCell] = useState<SopHeatmapRecord | null>(null)
 
@@ -204,6 +208,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
       effectiveDemandVersion,
       effectiveCalibratedRatios ? JSON.stringify(effectiveCalibratedRatios) : 'raw',
       lockedBaseline ? `${lockedBaseline.plan_id}_${frozenMonths}_${churnPenalty}` : 'unlocked',
+      solverPreference,
     ],
     enabled: Boolean(project && effectiveScenarioId),
     queryFn: () =>
@@ -216,6 +221,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
         strategy: 'mip_optimal',
         compare_all: true,
         calibrated_line_ratios: effectiveCalibratedRatios,
+        solver_preference: solverPreference,
         frozen_months: lockedBaseline ? frozenMonths : 0,
         slushy_months: lockedBaseline ? 2 : 0,
         churn_penalty_cny_per_unit: lockedBaseline ? churnPenalty : 0,
@@ -344,6 +350,34 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
       )
     },
     onError: (err) => pushToast('error', `Plan vs Actual 复盘失败：${err.message}`),
+  })
+
+  const diagnoseIisMutation = useMutation<SopDiagnoseIisResponse, Error>({
+    mutationFn: () =>
+      apiClient.diagnoseSopIis({
+        project_id: project!.project_id,
+        scenario_id: effectiveScenarioId,
+        horizon_months: horizonMonths,
+        granularity,
+        demand_version: effectiveDemandVersion,
+        strategy: activeStrategy,
+        solver_preference: solverPreference,
+        require_full_demand_fulfillment: true,
+        calibrated_line_ratios: effectiveCalibratedRatios,
+        frozen_months: lockedBaseline ? frozenMonths : 0,
+        previous_plan_baseline: lockedBaseline,
+      }),
+    onSuccess: (res) => {
+      if (res.feasible) {
+        pushToast('success', `严格硬约束校验通过（${res.solver_name} · 无硬冲突）`)
+      } else {
+        pushToast(
+          'error',
+          `定位到不可行硬冲突（${res.iis_report?.method_label_zh ?? res.solver_name} · ${res.iis_report?.member_count ?? 0} 条冲突核成员）`,
+        )
+      }
+    },
+    onError: (err) => pushToast('error', `IIS 冲突溯源失败：${err.message}`),
   })
 
   const planData = planQuery.data
@@ -642,7 +676,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
               )}
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
-              模式 B（OR-Tools MIP）秒级对比 4 种跨期匹配策略与需求版本；模式 A 导出 60 表 ALX NO / 33 表 GFA 并回读 CPLEX 实跑结果做逐月对账。
+              模式 B（Gurobi / OR-Tools MIP）秒级对比 4 种跨期匹配策略与需求版本；模式 A 导出 60 表 ALX NO / 33 表 GFA 并回读实跑结果做逐月对账。
             </p>
           </div>
 
@@ -760,11 +794,22 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
               <ClipboardCheck className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
               {planVsActualMutation.isPending ? '复盘中…' : 'Plan vs Actual 复盘'}
             </button>
+
+            <button
+              type="button"
+              onClick={() => diagnoseIisMutation.mutate()}
+              disabled={diagnoseIisMutation.isPending || !effectiveScenarioId}
+              title="按严格硬约束（不允许破线松弛与强制全额履约）检测不可行冲突核（Gurobi IIS / 开源 Farkas）"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-60 cursor-pointer"
+            >
+              <Search className="h-3.5 w-3.5" />
+              {diagnoseIisMutation.isPending ? 'IIS 溯源中…' : 'IIS 硬冲突溯源'}
+            </button>
           </div>
         </div>
 
         {/* 参数控制栅格 */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 pt-2 border-t border-[var(--border-subtle)]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-[var(--border-subtle)]">
           <label className="block space-y-1">
             <span className="text-[11px] font-medium text-[var(--text-muted)]">基准场景</span>
             <select
@@ -863,6 +908,23 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
               <option value={0}>关闭防抖 (¥0)</option>
               <option value={25}>标准防抖 (¥25/件)</option>
               <option value={60}>强防抖 (¥60/件)</option>
+            </select>
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-[11px] font-medium text-[var(--text-muted)]">求解器内核</span>
+            <select
+              value={solverPreference}
+              onChange={(e) => setSolverPreference(e.target.value as SopSolverPreference)}
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+            >
+              <option value="AUTO">自动优选（商业优先 · 否则 HiGHS）</option>
+              {(metaQuery.data?.available_solvers ?? []).map((sv) => (
+                <option key={sv.id} value={sv.id} disabled={!sv.available}>
+                  {sv.label_zh}
+                  {sv.available ? (sv.version ? ` [${sv.version}]` : '') : `（未就绪：${sv.reason}）`}
+                </option>
+              ))}
             </select>
           </label>
         </div>
@@ -979,7 +1041,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
                     : 'bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20'
                 }`}
               >
-                模式 A · ALX NO (CPLEX)
+                模式 A · ALX NO 实跑
               </button>
             )}
           </div>
@@ -1200,7 +1262,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
                       <td className="py-2.5 pr-2 text-[var(--text-primary)]">
                         <div>{row.strategy_label_zh}</div>
                         <div className="text-[10px] text-[var(--text-muted)] mono">
-                          {row.strategy} · {row.solver_status}
+                          {row.strategy} · {row.solver_name ?? 'MIP'} · {row.solver_status}
                         </div>
                       </td>
                       <td className="py-2.5 px-2 text-right num text-[var(--text-primary)]">
@@ -1386,13 +1448,13 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
         </section>
       )}
 
-      {/* Mode A (ALX NO CPLEX) vs Mode B (OR-Tools MIP) 跨引擎对账面板 */}
+      {/* Mode A (ALX NO 实跑) vs Mode B (MIP) 跨引擎对账面板 */}
       {reconcileMutation.data && (
         <section className="surface-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
               <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                Mode A (ALX NO CPLEX 实跑) vs Mode B (OR-Tools MIP) 跨引擎对账
+                Mode A (ALX NO 实跑) vs Mode B (自研 MIP) 跨引擎对账
               </h3>
               <p className="text-xs text-[var(--text-muted)]">
                 {reconcileMutation.data.reconciliation.headline_diffs.other_fixed_cost_note ??
@@ -1470,16 +1532,18 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
         </section>
       )}
 
-      {/* 阶段 S4：滚动冻结稳定性、冲突中文诊断与 ERP 门禁体检 */}
+      {/* 阶段 S4 + IIS：滚动冻结稳定性、不可行冲突核中文溯源与 ERP 门禁体检 */}
       {(lockedBaseline ||
         (activeBundle?.diagnostics && activeBundle.diagnostics.length > 0) ||
+        activeBundle?.iis_report?.has_iis ||
+        diagnoseIisMutation.data ||
         erpCheckMutation.data) && (
         <section className="surface-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-[var(--warning)]" />
               <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                战术滚动稳定性、不可行冲突诊断与 ERP 门禁结果
+                战术滚动稳定性、不可行冲突核 (IIS) 溯源与 ERP 门禁结果
               </h3>
             </div>
             {activeBundle?.stability_metrics?.has_previous_baseline && (
@@ -1537,6 +1601,95 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
               ))}
             </div>
           )}
+
+          {(() => {
+            const activeIis = activeBundle?.iis_report?.has_iis
+              ? activeBundle.iis_report
+              : diagnoseIisMutation.data?.iis_report
+            const iisProbe = diagnoseIisMutation.data
+            if (!activeIis?.has_iis && !iisProbe) return null
+            if (iisProbe?.feasible && !activeIis?.has_iis) {
+              return (
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-[var(--text-primary)]">
+                  <div className="font-semibold">
+                    IIS 严格硬约束核验通过 · 策略 {iisProbe.strategy}（{iisProbe.solver_name}）存在可行解
+                  </div>
+                  <div className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                    已开启「禁止产线/仓容破线松弛 + 强制 100% 需求履约」，所有硬约束均自洽（耗时{' '}
+                    {(iisProbe.elapsed_seconds * 1000).toFixed(0)} ms）。
+                  </div>
+                </div>
+              )
+            }
+            if (!activeIis?.has_iis) return null
+            return (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/8 p-4 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-rose-700 dark:text-rose-300">
+                    极小不可行冲突核 (IIS) 中文溯源报告
+                    {iisProbe ? ` · 策略 ${iisProbe.strategy}` : ''}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="rounded bg-rose-500/15 px-2 py-0.5 text-rose-700 dark:text-rose-300 font-medium">
+                      {activeIis.method_label_zh}
+                    </span>
+                    <span className="rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-2 py-0.5 mono">
+                      {activeIis.solver_name}
+                    </span>
+                    <span className="rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-2 py-0.5 num">
+                      {activeIis.member_count} 项冲突成员 · {(activeIis.elapsed_seconds * 1000).toFixed(0)} ms
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-[var(--text-primary)] leading-relaxed">{activeIis.summary_zh}</p>
+
+                {activeIis.members.length > 0 && (
+                  <div className="overflow-x-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] text-[var(--text-muted)]">
+                          <th className="py-2 px-2.5 text-left font-medium">冲突类别</th>
+                          <th className="py-2 px-2.5 text-left font-medium">期间</th>
+                          <th className="py-2 px-2.5 text-left font-medium">涉及对象</th>
+                          <th className="py-2 px-2.5 text-left font-medium">业务约束说明</th>
+                          <th className="py-2 px-2.5 text-left font-medium">调整建议</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activeIis.members.map((m, idx) => (
+                          <tr
+                            key={`${m.name}_${m.kind}_${idx}`}
+                            className="border-b border-[var(--border-subtle)] last:border-b-0"
+                          >
+                            <td className="py-2 px-2.5 whitespace-nowrap font-medium text-rose-700 dark:text-rose-300">
+                              {m.category_label_zh}
+                            </td>
+                            <td className="py-2 px-2.5 mono whitespace-nowrap">{m.period_id}</td>
+                            <td className="py-2 px-2.5 mono whitespace-nowrap">
+                              {m.entity_id || m.name}
+                              {m.sku_id ? ` · ${m.sku_id}` : ''}
+                            </td>
+                            <td className="py-2 px-2.5 text-[var(--text-primary)]">{m.description_zh}</td>
+                            <td className="py-2 px-2.5 text-[var(--text-secondary)]">
+                              {m.suggested_action_zh}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {activeIis.suggested_actions_zh.length > 0 && (
+                  <div className="rounded-md bg-[var(--bg-surface)]/80 border border-[var(--border-subtle)] p-2.5 text-[11px] text-[var(--text-secondary)]">
+                    <span className="font-semibold text-[var(--text-primary)]">优先解耦动作：</span>
+                    {activeIis.suggested_actions_zh.join(' ')}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
         </section>
       )}
 

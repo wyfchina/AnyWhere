@@ -1,25 +1,49 @@
 import type {
+  AlxOutputDirItem,
   AsyncJob,
   ClusterPreviewResponse,
   CompareMode,
   CompareResponse,
   CompareScope,
+  CreateProjectPayload,
   CurrencyUnit,
+  DesConfigPayload,
+  DesMetaResponse,
+  DesOptimizeResponse,
+  DesRiskAnalysisResponse,
+  DesRiskPresetsResponse,
+  DesRunResponse,
+  DesScenarioCompareResponse,
+  DesVariationResponse,
   EtlCheckResponse,
   EvaluateCountermeasuresResponse,
+  ExampleProjectItem,
+  ExcelImportResponse,
+  GfaResponse,
   GisNetworkResponse,
+  GovernanceChallengeResponseItem,
+  GovernanceReviewPacket,
+  GovernanceReviewSummaryItem,
+  GovernanceSignOffDecision,
+  GovernanceSignOffRecord,
+  OdMatrixResponse,
   OperationsResponse,
   OperationalSnapshot,
   ProjectItem,
+  ProjectTemplateItem,
   ReconcileEnginesResponse,
   RollingForecastResponse,
+  RoutingBackendName,
+  RoutingStatusResponse,
   RunDetail,
   RunSnapshotSummary,
+  ScanAlxDirResponse,
   ScenarioNode,
   ShopfloorComparisonResponse,
   SimioRunResultResponse,
   SimioRunsListResponse,
   SopCalibrateResponse,
+  SopDiagnoseIisResponse,
   SopErpCheckResponse,
   SopExportAlxResponse,
   SopExportErpReviewResponse,
@@ -29,26 +53,55 @@ import type {
   SopPlanVsActualResponse,
   SopPreviousPlanBaseline,
   SopReconcileAlxNoResponse,
+  SopSolverPreference,
   SopStrategyPreset,
   StageSimioRunResponse,
+  StochasticDisruptionSpec,
   TablePreviewResponse,
   TimeseriesResponse,
   TraceChainResponse,
   TraceListResponse,
   TwinAlert,
+  UpdateTableResponse,
 } from './types'
+
+/**
+ * 接口错误：保留 HTTP 状态码与后端结构化 detail（如 P3.1 校验报告），
+ * 便于前端做单元格级错误定位；`message` 仍为可直接展示的文本。
+ */
+export class ApiError extends Error {
+  readonly status: number
+  readonly detail: unknown
+
+  constructor(message: string, status: number, detail: unknown) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.detail = detail
+  }
+}
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(url, init)
   if (!resp.ok) {
     let detail = `${resp.status} ${resp.statusText}`
+    let rawDetail: unknown = null
     try {
-      const errBody = (await resp.json()) as { detail?: string }
-      if (errBody.detail) detail = errBody.detail
+      const errBody = (await resp.json()) as {
+        detail?: string | { message?: string; errors?: string[]; warnings?: string[]; report?: unknown }
+      }
+      rawDetail = errBody.detail ?? null
+      if (typeof errBody.detail === 'string') {
+        detail = errBody.detail
+      } else if (errBody.detail && typeof errBody.detail === 'object') {
+        const msg = errBody.detail.message || detail
+        const errs = Array.isArray(errBody.detail.errors) ? errBody.detail.errors.slice(0, 3) : []
+        detail = errs.length > 0 ? `${msg}: ${errs.join('；')}` : msg
+      }
     } catch {
       // ignore non-json error bodies
     }
-    throw new Error(detail)
+    throw new ApiError(detail, resp.status, rawDetail)
   }
   return (await resp.json()) as T
 }
@@ -59,6 +112,77 @@ export const apiClient = {
   syncWorkspace: () =>
     requestJson<{ synced_projects: unknown[]; runs_imported: number }>('/api/projects/sync', {
       method: 'POST',
+    }),
+
+  listExamples: () => requestJson<{ examples: ExampleProjectItem[] }>('/api/projects/examples'),
+
+  listProjectTemplates: () =>
+    requestJson<{ templates: ProjectTemplateItem[] }>('/api/projects/templates'),
+
+  getMasterExcelTemplateUrl: (
+    templateId: 'blank' | 'distribution_only' | 'single_factory_multi_dc' | 'multi_factory_bom' = 'distribution_only',
+    includeSampleRows = true,
+  ) =>
+    `/api/projects/excel-template?template_id=${encodeURIComponent(templateId)}&include_sample_rows=${
+      includeSampleRows ? 'true' : 'false'
+    }`,
+
+  getScenarioMasterExcelExportUrl: (projectId: string, scenarioId: string) =>
+    `/api/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/export-master-excel`,
+
+  importProjectExcel: async (
+    file: File,
+    opts: { projectId?: string; description?: string; dryRun: boolean },
+  ): Promise<ExcelImportResponse> => {
+    const form = new FormData()
+    form.append('file', file)
+    if (opts.projectId && opts.projectId.trim()) {
+      form.append('project_id', opts.projectId.trim())
+    }
+    if (opts.description && opts.description.trim()) {
+      form.append('description', opts.description.trim())
+    }
+    form.append('dry_run', opts.dryRun ? 'true' : 'false')
+    return requestJson<ExcelImportResponse>('/api/projects/import-excel', {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  createProject: (payload: CreateProjectPayload) =>
+    requestJson<{
+      project_id: string
+      template_id: string
+      case_dir: string
+      scenarios: string[]
+      runs_imported: number
+    }>('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  loadExample: (exampleId: string, includeDemoRuns = true) =>
+    requestJson<{
+      example_id: string
+      project_id: string
+      scenarios: string[]
+      runs_imported: number
+    }>(`/api/projects/examples/${encodeURIComponent(exampleId)}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ include_demo_runs: includeDemoRuns }),
+    }),
+
+  deleteProject: (projectId: string, deleteFiles = false) =>
+    requestJson<{
+      project_id: string
+      deleted_scenarios: number
+      deleted_runs: number
+      deleted_reviews: number
+      files_deleted?: boolean
+    }>(`/api/projects/${encodeURIComponent(projectId)}?delete_files=${deleteFiles ? 'true' : 'false'}`, {
+      method: 'DELETE',
     }),
 
   listScenarios: (projectId: string) =>
@@ -148,6 +272,25 @@ export const apiClient = {
     )
   },
 
+  listAlxOutputDirs: (projectId: string) =>
+    requestJson<{ project_id: string; default_root: string; directories: AlxOutputDirItem[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/alx-output-dirs`,
+    ),
+
+  scanAlxDir: (
+    projectId: string,
+    scenarioId: string,
+    payload: { dir_path?: string; scan_all_subdirs?: boolean },
+  ) =>
+    requestJson<ScanAlxDirResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/scan-alx-dir`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+
   reconcileEngines: (projectId: string, fastRunId: string, alxRunId: string) =>
     requestJson<ReconcileEnginesResponse>(
       `/api/analytics/reconcile-engines?project_id=${encodeURIComponent(projectId)}&fast_run_id=${encodeURIComponent(fastRunId)}&alx_run_id=${encodeURIComponent(alxRunId)}`,
@@ -164,6 +307,8 @@ export const apiClient = {
     runId?: string | null
     speedKmh?: number
     circuityFactor?: number
+    routingMode?: RoutingBackendName
+    includePolylines?: boolean
   }) => {
     const q = new URLSearchParams({
       project_id: params.projectId,
@@ -172,8 +317,61 @@ export const apiClient = {
       circuity_factor: String(params.circuityFactor ?? 1.25),
     })
     if (params.runId) q.set('run_id', params.runId)
+    if (params.routingMode) q.set('routing_mode', params.routingMode)
+    if (params.includePolylines) q.set('include_polylines', 'true')
     return requestJson<GisNetworkResponse>(`/api/analytics/gis?${q.toString()}`)
   },
+
+  getRoutingStatus: (params?: { graphhopperUrl?: string; osrmUrl?: string }) => {
+    const q = new URLSearchParams()
+    if (params?.graphhopperUrl) q.set('graphhopper_url', params.graphhopperUrl)
+    if (params?.osrmUrl) q.set('osrm_url', params.osrmUrl)
+    const qs = q.toString()
+    return requestJson<RoutingStatusResponse>(`/api/routing/status${qs ? `?${qs}` : ''}`)
+  },
+
+  computeOdMatrix: (payload: {
+    project_id: string
+    scenario_id: string
+    routing_mode?: RoutingBackendName
+    profile?: 'truck' | 'car' | 'van'
+    graphhopper_url?: string
+    osrm_url?: string
+    apply_to_scenario?: boolean
+    write_back_csv?: boolean
+  }) =>
+    requestJson<OdMatrixResponse>('/api/routing/od-matrix', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  runGfa: (payload: {
+    project_id: string
+    scenario_id: string
+    mode?: 'fixed_k' | 'service_radius'
+    k_facilities?: number
+    max_service_hours?: number
+    min_demand_coverage_pct?: number
+    include_existing_dcs?: boolean
+    new_facilities_count?: number | null
+    transport_rate_cny_per_ton_km?: number
+    fixed_facility_cost_cny_per_year?: number
+    profile?: 'truck' | 'car' | 'van'
+    routing_mode?: RoutingBackendName
+    solver_preference?: SopSolverPreference
+    run_k_sweep?: boolean
+    k_min?: number
+    k_max?: number
+    include_route_polylines?: boolean
+    graphhopper_url?: string
+    osrm_url?: string
+  }) =>
+    requestJson<GfaResponse>('/api/routing/gfa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
 
   getTimeseries: (runIds: string[], metricName?: string) => {
     const q = new URLSearchParams({ run_ids: runIds.join(',') })
@@ -222,6 +420,25 @@ export const apiClient = {
   ) =>
     requestJson<TablePreviewResponse>(
       `/api/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/tables/${encodeURIComponent(tableName)}?offset=${offset}&limit=${limit}`,
+    ),
+
+  updateTable: (
+    projectId: string,
+    scenarioId: string,
+    tableName: string,
+    payload: {
+      rows: Array<Record<string, unknown>>
+      dry_run?: boolean
+      write_back_csv?: boolean
+    },
+  ) =>
+    requestJson<UpdateTableResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/tables/${encodeURIComponent(tableName)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
     ),
 
   runEtlCheck: (projectId: string, scenarioId: string) =>
@@ -417,8 +634,31 @@ export const apiClient = {
     slushy_months?: number
     churn_penalty_cny_per_unit?: number
     previous_plan_baseline?: SopPreviousPlanBaseline | null
+    solver_preference?: SopSolverPreference
+    mip_gap?: number
+    strict_hard_constraints?: boolean
+    require_full_demand_fulfillment?: boolean
   }) =>
     requestJson<SopPlanResponse>('/api/sop/plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  diagnoseSopIis: (payload: {
+    project_id: string
+    scenario_id: string
+    horizon_months?: number
+    granularity?: SopGranularity
+    demand_version?: string
+    strategy?: SopStrategyPreset
+    solver_preference?: SopSolverPreference
+    require_full_demand_fulfillment?: boolean
+    calibrated_line_ratios?: Record<string, number>
+    frozen_months?: number
+    previous_plan_baseline?: SopPreviousPlanBaseline | null
+  }) =>
+    requestJson<SopDiagnoseIisResponse>('/api/sop/diagnose-iis', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -518,4 +758,135 @@ export const apiClient = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+
+  getDesMeta: () => requestJson<DesMetaResponse>('/api/des/meta'),
+
+  runDes: (payload: {
+    project_id: string
+    scenario_id: string
+    config: DesConfigPayload
+    persist_to_db?: boolean
+  }) =>
+    requestJson<DesRunResponse>('/api/des/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  optimizeDes: (payload: {
+    project_id: string
+    scenario_id: string
+    opt_config: {
+      target_otif: number
+      scope: 'global_dc' | 'per_dc'
+      max_evals: number
+      replications_per_eval: number
+      confirm_replications: number
+      min_multiplier: number
+      max_multiplier: number
+      sla_penalty_weight?: number
+      base_des_config: DesConfigPayload
+    }
+    persist_best_run?: boolean
+    apply_to_scenario?: boolean
+    write_back_csv?: boolean
+  }) =>
+    requestJson<DesOptimizeResponse>('/api/des/optimize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  runDesVariation: (payload: {
+    project_id: string
+    scenario_id: string
+    axes: Array<{ param_name: string; values: Array<string | number> }>
+    replications_per_point: number
+    base_config: DesConfigPayload
+  }) =>
+    requestJson<DesVariationResponse>('/api/des/variation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  getDesRiskPresets: (projectId: string, scenarioId: string) =>
+    requestJson<DesRiskPresetsResponse>(
+      `/api/des/risk-presets?project_id=${encodeURIComponent(projectId)}&scenario_id=${encodeURIComponent(scenarioId)}`,
+    ),
+
+  runDesRiskAnalysis: (payload: {
+    project_id: string
+    scenario_id: string
+    n_replications: number
+    disruptions: StochasticDisruptionSpec[]
+    include_scenario_events?: boolean
+    base_config: DesConfigPayload
+    persist_to_db?: boolean
+  }) =>
+    requestJson<DesRiskAnalysisResponse>('/api/des/risk-analysis', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  compareDesScenarios: (payload: {
+    project_id: string
+    scenario_ids: string[]
+    config: DesConfigPayload
+    persist_to_db?: boolean
+  }) =>
+    requestJson<DesScenarioCompareResponse>('/api/des/compare-scenarios', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  runGovernanceReview: (payload: {
+    project_id: string
+    scenario_id: string
+    run_id: string
+    benchmark_run_id?: string | null
+    thresholds?: {
+      min_otif?: number
+      max_single_source_cost_share?: number
+    }
+  }) =>
+    requestJson<GovernanceReviewPacket>('/api/governance/review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  listGovernanceReviews: (projectId?: string, runId?: string) => {
+    const qs = new URLSearchParams()
+    if (projectId) qs.set('project_id', projectId)
+    if (runId) qs.set('run_id', runId)
+    return requestJson<{ reviews: GovernanceReviewSummaryItem[] }>(
+      `/api/governance/reviews?${qs.toString()}`,
+    )
+  },
+
+  getGovernanceReview: (reviewId: string) =>
+    requestJson<GovernanceReviewPacket>(`/api/governance/reviews/${encodeURIComponent(reviewId)}`),
+
+  submitGovernanceSignOff: (
+    reviewId: string,
+    payload: {
+      decision: GovernanceSignOffDecision
+      decider_name: string
+      decider_role: string
+      rationale: string
+      accepted_risk_statement: string
+      responses: GovernanceChallengeResponseItem[]
+    },
+  ) =>
+    requestJson<{ signoff: GovernanceSignOffRecord; review: GovernanceReviewPacket }>(
+      `/api/governance/reviews/${encodeURIComponent(reviewId)}/signoff`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
 }

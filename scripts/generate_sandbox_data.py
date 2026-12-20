@@ -2,7 +2,7 @@
 
 规模：20 个供应商 × 2 座工厂 × 3 座区域 DC × 5 家客户 × 6 个成品 SKU（+ 10 种原材料）× 24 周
 （2027-01-04 至 2027-06-20，共 168 天，360 笔订单）。
-本脚本仅负责构建示例数据与声明式案例包 ``cases/sandbox_24w/``，
+本脚本仅负责构建示例数据与声明式案例包 ``cases/examples/sandbox_24w/``，
 所有 Excel 导出与场景派生均委托给案例无关的 ``engine.scenario_loader`` 与 ``engine.exporters.alx_excel``。
 """
 
@@ -630,7 +630,7 @@ def _write_case_package(
     sim: dict[str, pd.DataFrame],
     raw_tables: dict[str, pd.DataFrame],
 ) -> None:
-    """将示例数据写入标准声明式案例包 ``cases/sandbox_24w/``。"""
+    """将示例数据写入标准声明式案例包 ``cases/examples/sandbox_24w/``。"""
     base_dir = case_dir / "base"
     scen_dir = case_dir / "scenarios"
     base_dir.mkdir(parents=True, exist_ok=True)
@@ -758,9 +758,9 @@ def _write_case_package(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="生成 Anylo 示例沙盘数据集与 cases/sandbox_24w 案例包")
+    parser = argparse.ArgumentParser(description="生成 Anylo 示例沙盘数据集与 cases/examples/sandbox_24w 案例包")
     parser.add_argument("--data-dir", type=Path, default=Path("data"), help="数据根目录（默认 data）")
-    parser.add_argument("--case-dir", type=Path, default=Path("cases/sandbox_24w"), help="声明式案例包目录")
+    parser.add_argument("--case-dir", type=Path, default=Path("cases/examples/sandbox_24w"), help="声明式案例包目录")
     parser.add_argument("--overwrite-raw", action="store_true", help="显式允许覆盖已存在的 data/raw 文件")
     args = parser.parse_args()
 

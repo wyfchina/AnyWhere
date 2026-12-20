@@ -1,5 +1,6 @@
 import type { EChartsOption } from 'echarts'
 import {
+  Activity,
   ArrowUpDown,
   Download,
   GitBranch,
@@ -58,6 +59,7 @@ export function OverviewPage({
     benchmarkRunId,
     setBenchmarkRunId,
     selectedRunIds,
+    setSelectedRunIds,
     toggleRunInBasket,
     compareMode,
     setCompareMode,
@@ -129,6 +131,8 @@ export function OverviewPage({
     return { roots, childrenByParent }
   }, [scenarios])
 
+  const [desBusyScenario, setDesBusyScenario] = useState<string | null>(null)
+
   const handleRunFastLoop = async (scenarioId: string) => {
     if (!project) return
     try {
@@ -143,6 +147,52 @@ export function OverviewPage({
       onRefreshAll()
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : '快循环触发失败')
+    }
+  }
+
+  const handleRunNativeDes = async (scenarioId: string) => {
+    if (!project || desBusyScenario) return
+    setDesBusyScenario(scenarioId)
+    try {
+      const res = await apiClient.runDes({
+        project_id: project.project_id,
+        scenario_id: scenarioId,
+        config: {
+          replenishment_policy: 'ss',
+          review_period_days: 0,
+          dos_target_days: 14,
+          dos_rop_days: 7,
+          sourcing_policy: 'priority',
+          production_policy: 'min_changeover',
+          production_batch_size: 1,
+          consolidation_policy: 'ftl_lanes_only',
+          min_load_factor: 0.7,
+          max_consolidation_wait_hours: 24,
+          allow_split_orders: true,
+          backorder_mode: 'backorder_with_timeout',
+          backorder_grace_hours: 72,
+          n_replications: 5,
+          base_seed: 42,
+          demand_cv: 0.1,
+          lead_time_cv: 0.08,
+          enable_disruptions: true,
+          parallel_mode: 'auto',
+          max_workers: 4,
+        },
+        persist_to_db: true,
+      })
+      if (!selectedRunIds.includes(res.run_id)) {
+        setSelectedRunIds([...selectedRunIds, res.run_id])
+      }
+      onRefreshAll()
+      pushToast(
+        'success',
+        `自主 DES 完成 (${res.scenario_id})：总成本 ¥${res.total_cost.toLocaleString()}，耗时 ${res.elapsed_seconds.toFixed(2)}s`,
+      )
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : '自主 DES 运行失败')
+    } finally {
+      setDesBusyScenario(null)
     }
   }
 
@@ -356,6 +406,15 @@ export function OverviewPage({
         >
           <Play className="h-3 w-3" />
           快循环
+        </button>
+        <button
+          type="button"
+          onClick={() => handleRunNativeDes(sc.scenario_id)}
+          disabled={desBusyScenario === sc.scenario_id}
+          className="inline-flex items-center gap-1 rounded bg-[var(--bg-surface)] px-2 py-1 font-medium text-[var(--text-secondary)] hover:text-[var(--accent-primary)] disabled:opacity-50"
+        >
+          <Activity className="h-3 w-3" />
+          {desBusyScenario === sc.scenario_id ? 'DES中...' : '自主DES'}
         </button>
         {project && (
           <>

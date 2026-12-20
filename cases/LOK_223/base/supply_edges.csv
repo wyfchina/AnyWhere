@@ -1,0 +1,7 @@
+﻿edge_id,supplier_id,factory_id,raw_sku_id,role,priority_rank,unit_cost_cny,lead_time_hours,reliability_pct,max_monthly_capacity_qty,min_share_pct,max_share_pct,min_order_qty
+SE_SUP_MAT_A_PLT_EAST_RM_BASE,SUP_MAT_A,PLT_EAST,RM_BASE,PRIMARY,1,55.0,12.0,99.0,,,,
+SE_SUP_MAT_A_PLT_EAST_RM_KEY,SUP_MAT_A,PLT_EAST,RM_KEY,SOLE,1,30.0,12.0,99.0,,,,
+SE_SUP_MAT_B_PLT_EAST_RM_BASE,SUP_MAT_B,PLT_EAST,RM_BASE,BACKUP,2,58.0,24.0,96.0,,,,
+SE_SUP_MAT_A_PLT_NORTH_RM_BASE,SUP_MAT_A,PLT_NORTH,RM_BASE,PRIMARY,1,55.0,12.0,99.0,,,,
+SE_SUP_MAT_A_PLT_NORTH_RM_KEY,SUP_MAT_A,PLT_NORTH,RM_KEY,SOLE,1,30.0,12.0,99.0,,,,
+SE_SUP_MAT_B_PLT_NORTH_RM_BASE,SUP_MAT_B,PLT_NORTH,RM_BASE,BACKUP,2,58.0,24.0,96.0,,,,

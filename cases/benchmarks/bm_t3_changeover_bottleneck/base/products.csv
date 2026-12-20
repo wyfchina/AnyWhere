@@ -1,0 +1,5 @@
+﻿sku_id,sku_name,product_family,base_unit,unit_weight_kg,unit_volume_m3,units_per_pallet,unit_value
+FG_A,高频品A,FAM_BOTTLENECK,pcs,10.0,0.05,20.0,180.0
+FG_B,中频品B,FAM_BOTTLENECK,pcs,10.0,0.05,20.0,210.0
+FG_C,重换型品C,FAM_BOTTLENECK,pcs,10.0,0.05,20.0,240.0
+RM_01,通用基材,RAW_MAT,pcs,10.0,0.05,20.0,45.0

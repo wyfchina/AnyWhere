@@ -1,0 +1,10 @@
+﻿from_sku_id,to_sku_id,changeover_minutes,changeover_cost_cny
+FG_A,FG_A,0.0,0.0
+FG_A,FG_B,180.0,540.0
+FG_A,FG_C,240.0,720.0
+FG_B,FG_A,150.0,450.0
+FG_B,FG_B,0.0,0.0
+FG_B,FG_C,240.0,720.0
+FG_C,FG_A,360.0,1080.0
+FG_C,FG_B,300.0,900.0
+FG_C,FG_C,0.0,0.0

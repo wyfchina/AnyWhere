@@ -5,12 +5,14 @@ export type CurrencyUnit = 'USD' | 'CNY'
 export type NavSection =
   | 'overview'
   | 'sop'
+  | 'des'
   | 'financials'
   | 'network'
   | 'operations'
   | 'shopfloor'
   | 'simio'
   | 'twin'
+  | 'governance'
   | 'studio'
 
 export interface ProjectItem {
@@ -26,6 +28,93 @@ export interface ProjectItem {
   scenario_count: number
   run_count: number
   site_count: number
+}
+
+export interface ExampleProjectItem {
+  example_id: string
+  project_id: string
+  description: string
+  horizon_weeks: number
+  currency: string
+  scenario_count: number
+  site_count: number
+  sku_count: number
+  has_demo_runs: boolean
+  demo_runs_count: number
+  already_loaded: boolean
+}
+
+export type ProjectTemplateId =
+  | 'blank'
+  | 'distribution_only'
+  | 'single_factory_multi_dc'
+  | 'multi_factory_bom'
+
+export interface ProjectTemplateItem {
+  template_id: ProjectTemplateId
+  name: string
+  badge: string
+  description: string
+  has_manufacturing: boolean
+  recommended_for: string
+  preview_counts: {
+    sites: number
+    factories: number
+    dcs: number
+    customers: number
+    skus: number
+  }
+}
+
+export interface CreateProjectPayload {
+  project_id: string
+  template_id: ProjectTemplateId
+  description: string
+  horizon_start?: string
+  horizon_weeks: number
+  currency: 'CNY' | 'USD'
+  alx_export_currency: 'USD' | 'CNY'
+  cny_per_usd: number
+  default_country?: string
+}
+
+export interface ExcelSheetReport {
+  table_name: string
+  label_zh: string
+  required: boolean
+  present: boolean
+  row_count: number
+  status: 'OK' | 'EMPTY' | 'ERROR'
+  errors: string[]
+}
+
+export interface ExcelImportResponse {
+  valid: boolean
+  saved: boolean
+  dry_run: boolean
+  total_errors: number
+  project_id: string
+  scenarios: string[]
+  case_dir?: string
+  summary: {
+    project_id: string
+    description: string
+    horizon_start: string
+    horizon_weeks: number
+    currency: string
+    alx_export_currency: string
+    cny_per_usd: number
+    default_country: string
+    baseline_scenario_id: string
+    sites_count: number
+    factories_count: number
+    dcs_count: number
+    customers_count: number
+    products_count: number
+    orders_count: number
+  }
+  sheet_reports: ExcelSheetReport[]
+  cross_table_errors: string[]
 }
 
 export interface ScenarioRunRef {
@@ -152,6 +241,7 @@ export interface CompareResponse {
 export interface ReconcileEnginesResponse {
   project_id: string
   fast_run_id: string
+  fast_backend?: string
   alx_run_id: string
   currency: string
   cny_per_usd: number
@@ -160,6 +250,7 @@ export interface ReconcileEnginesResponse {
     fast_loop: number | null
     alx_slow: number | null
     delta: number | null
+    delta_pct?: number | null
   }>
   attributions: string[]
 }
@@ -198,6 +289,11 @@ export interface GisArc {
   transport_mode: string
   distance_km: number
   transit_hours: number
+  road_distance_km?: number | null
+  road_transit_hours?: number | null
+  route_coords?: [number, number][] | null
+  route_status?: 'available' | 'unavailable' | 'not_requested'
+  route_error?: string | null
   shipped_qty: number
   has_stockout: boolean
   disrupted: boolean
@@ -232,10 +328,141 @@ export interface GisNetworkResponse {
     longitude: number
   }>
   service_areas: GisServiceArea[]
+  routing_backend?: string
+  service_area_routing?: 'road' | 'approximate' | 'approximate_fallback'
+  route_geometry_summary?: { available: number; unavailable: number }
   params: {
     speed_kmh: number
     circuity_factor: number
   }
+}
+
+export type RoutingBackendName = 'auto' | 'graphhopper' | 'osrm' | 'haversine'
+
+export interface RoutingProviderStatus {
+  id: string
+  label_zh: string
+  available: boolean
+  base_url: string | null
+  profiles: string[]
+  reason: string
+}
+
+export interface RoutingStatusResponse {
+  active_provider: string
+  providers: RoutingProviderStatus[]
+  cache_entries: number
+  cache_db_path: string | null
+}
+
+export interface OdLaneComparisonRow {
+  lane_id: string
+  origin_site_id: string
+  dest_site_id: string
+  transport_mode: string
+  old_distance_km: number
+  new_distance_km: number
+  delta_km: number
+  delta_pct: number
+  old_transit_hours: number
+  new_transit_hours: number
+}
+
+export interface OdMatrixResponse {
+  project_id: string
+  scenario_id: string
+  routing_provider: string
+  profile: string
+  cache_hits: number
+  cache_misses: number
+  lanes_evaluated: number
+  applied: boolean
+  write_back_csv: boolean
+  rows: OdLaneComparisonRow[]
+}
+
+export interface GfaFacility {
+  facility_id: string
+  label_zh: string
+  source_type: string
+  is_existing: boolean
+  latitude: number
+  longitude: number
+  nearest_hub_zh: string
+  nearest_hub_km: number
+  customers_served: number
+  demand_qty: number
+  demand_share_pct: number
+  annual_tons: number
+  avg_distance_km: number
+  annual_transport_cost_cny: number
+}
+
+export interface GfaAssignment {
+  facility_id: string
+  facility_label: string
+  facility_coord: [number, number]
+  customer_id: string
+  customer_name: string
+  customer_coord: [number, number]
+  annual_qty: number
+  annual_tons: number
+  distance_km: number
+  transit_hours: number
+  annual_transport_cost_cny: number
+  route_coords?: [number, number][] | null
+}
+
+export interface GfaSummary {
+  mode: string
+  facilities_count: number
+  new_facilities_count: number
+  existing_facilities_kept: number
+  total_annual_demand_qty: number
+  total_annual_tons: number
+  weighted_avg_distance_km: number
+  weighted_avg_transit_hours: number
+  annual_transport_cost_cny: number
+  annual_facility_cost_cny: number
+  total_annual_cost_cny: number
+  coverage_8h_pct: number
+  candidate_pool_size: number
+  solver_name: string
+  routing_provider: string
+}
+
+export interface GfaSweepPoint {
+  k: number
+  annual_transport_cost_cny: number
+  annual_facility_cost_cny: number
+  total_annual_cost_cny: number
+  weighted_avg_distance_km: number
+  coverage_8h_pct: number
+  recommended: boolean
+}
+
+export interface GfaResponse {
+  project_id: string
+  scenario_id: string
+  result: {
+    mode: string
+    solver_name: string
+    solver_status: string
+    routing_provider: string
+    elapsed_seconds: number
+    facilities: GfaFacility[]
+    assignments: GfaAssignment[]
+    service_coverage: Array<{
+      hours: number
+      customers_covered: number
+      customers_total: number
+      customer_coverage_pct: number
+      demand_coverage_pct: number
+    }>
+    summary: GfaSummary
+    notes: string[]
+  }
+  k_sweep: GfaSweepPoint[]
 }
 
 export interface TimeseriesPoint {
@@ -363,15 +590,122 @@ export interface TraceChainResponse {
   chain: TraceChainStage[]
 }
 
+export type ValidationSeverity = 'ERROR' | 'WARNING' | 'INFO'
+
+/** P3.1 统一校验报告的单条问题（与 engine/validation_service.ValidationIssue 对应）。 */
+export interface ValidationIssue {
+  table: string
+  row_id: string | null
+  field: string | null
+  severity: ValidationSeverity
+  code: string
+  message: string
+  hint: string
+  /** 提交顺序的 0 基行号；表级问题为 null */
+  row_index: number | null
+}
+
+/** P3.1 统一校验报告（与 engine/validation_service.InputValidationReport.to_dict 对应）。 */
+export interface InputValidationReport {
+  issues: ValidationIssue[]
+  counts: Record<string, number>
+  blocking: boolean
+}
+
+export interface TableColumnConstraints {
+  ge: number | null
+  gt: number | null
+  le: number | null
+  lt: number | null
+  pattern: string | null
+  pattern_hint: string
+  item_table: string | null
+}
+
+export interface TableColumnSchema {
+  name: string
+  type: 'int' | 'float' | 'string'
+  nullable: boolean
+  // ---- P3.1 规范字段模型元数据（未纳入首期的表缺省，in_registry=false）----
+  display_name?: string
+  dtype?: string
+  required?: boolean
+  unit?: string | null
+  enum?: string[] | null
+  key?: boolean
+  references?: string | null
+  editable?: boolean
+  description?: string
+  severity?: ValidationSeverity
+  default?: unknown
+  has_default?: boolean
+  constraints?: TableColumnConstraints
+  in_registry?: boolean
+}
+
+export interface TableRuleMeta {
+  code: string
+  message: string
+  hint: string
+  severity: ValidationSeverity
+}
+
+export interface TableCrossFieldRule extends TableRuleMeta {
+  left: string
+  right: string
+}
+
+export interface TableConditionalRule extends TableRuleMeta {
+  when_field: string
+  when_equals: unknown
+  then_field: string
+  then_gt: number | null
+  then_ge: number | null
+}
+
+/** 表级元数据（键、跨字段规则、条件规则、来源）。 */
+export interface TableMeta {
+  name: string
+  display_name: string
+  entity: string
+  kind: string
+  key_fields: string[]
+  description: string
+  source: string
+  cross_field_rules: TableCrossFieldRule[]
+  conditional_rules: TableConditionalRule[]
+}
+
 export interface TablePreviewResponse {
   project_id: string
   scenario_id: string
   table_name: string
   columns: string[]
+  column_schema?: TableColumnSchema[]
+  /** 首期已批准表返回规范字段模型表级元数据；未纳入首期的表为 null */
+  table_meta?: TableMeta | null
+  /** 外键候选值（字段名 -> 候选编码列表） */
+  reference_options?: Record<string, string[]>
+  locally_edited?: boolean
+  csv_file?: string
   total_rows: number
   offset: number
   limit: number
   rows: Array<Record<string, unknown>>
+}
+
+export interface UpdateTableResponse {
+  valid: boolean
+  saved: boolean
+  dry_run: boolean
+  errors: string[]
+  /** WARNING 文本列表（不阻断，但必须展示留痕） */
+  warnings?: string[]
+  /** 结构化统一校验报告（单元格级定位） */
+  report?: InputValidationReport | null
+  row_count: number
+  locally_edited?: boolean
+  written_csv_path?: string | null
 }
 
 export interface EtlCheckResponse {
@@ -693,6 +1027,52 @@ export type SopGranularity = 'monthly_18' | 'hybrid_12w_15m'
 
 export type SopLoadStatus = 'OK' | 'WARN' | 'CRITICAL' | 'OVERFLOW'
 
+export type SopSolverPreference =
+  | 'AUTO'
+  | 'GUROBI'
+  | 'HIGHS'
+  | 'CBC'
+  | 'SCIP'
+  | 'GLOP'
+
+export interface SopSolverOption {
+  id: Exclude<SopSolverPreference, 'AUTO'>
+  label_zh: string
+  tier: 'commercial' | 'open_source'
+  available: boolean
+  supports_mip: boolean
+  supports_native_iis: boolean
+  version: string | null
+  reason: string
+}
+
+export interface SopIisMember {
+  name: string
+  kind: 'CONSTRAINT' | 'VAR_LB' | 'VAR_UB'
+  side: string
+  category: string
+  category_label_zh: string
+  period_id: string
+  entity_id: string
+  sku_id: string
+  description_zh: string
+  suggested_action_zh: string
+}
+
+export interface SopIisReport {
+  has_iis: boolean
+  method: string
+  method_label_zh: string
+  solver_name: string
+  elapsed_seconds: number
+  member_count: number
+  summary_zh: string
+  root_cause_categories: string[]
+  members: SopIisMember[]
+  suggested_actions_zh: string[]
+  notes: string[]
+}
+
 export interface SopAlxNoSource {
   label: string
   path: string
@@ -712,6 +1092,8 @@ export interface SopMetaResponse {
     monthly_demand_plan: number
   }
   available_alx_no_sources: SopAlxNoSource[]
+  available_solvers?: SopSolverOption[]
+  default_solver?: SopSolverPreference
 }
 
 export interface SopHeatmapRecord {
@@ -733,6 +1115,7 @@ export interface SopStrategySummary {
   horizon_months: number
   solver_name?: string
   solver_status: string
+  solver_mip_gap?: number | null
   elapsed_seconds: number
   total_demand_qty: number
   total_delivered_qty: number
@@ -748,6 +1131,8 @@ export interface SopStrategySummary {
   transport_overflow_months: number
   derived_tables?: string[]
   has_hard_conflicts?: boolean
+  has_iis?: boolean
+  iis_member_count?: number
   diagnostics_count?: number
   prod_churn_pct?: number
 }
@@ -806,7 +1191,21 @@ export interface SopStrategyBundle {
   heatmap: SopHeatmapRecord[]
   stability_metrics?: SopStabilityMetrics
   diagnostics?: SopDiagnosticItem[]
+  iis_report?: SopIisReport | null
   plan_baseline?: SopPreviousPlanBaseline
+}
+
+export interface SopDiagnoseIisResponse {
+  project_id: string
+  scenario_id: string
+  strategy: SopStrategyPreset | string
+  feasible: boolean
+  solver_name: string
+  solver_status: string
+  elapsed_seconds: number
+  iis_report: SopIisReport | null
+  diagnostics: SopDiagnosticItem[]
+  summary: SopStrategySummary
 }
 
 export interface SopPlanResponse {
@@ -989,4 +1388,529 @@ export interface SopPlanVsActualResponse {
       recommended_demand_adjustment_factor?: number
     }
   }
+}
+
+export interface DesPolicyOption {
+  id: string
+  label: string
+  desc: string
+}
+
+export interface DesConfigPayload {
+  replenishment_policy: 'ss' | 'rq' | 'dos'
+  review_period_days: number
+  dos_target_days: number
+  dos_rop_days: number
+  sourcing_policy: 'priority' | 'cheapest' | 'closest' | 'split_ratio'
+  facility_cost_basis?: 'running_peak' | 'daily_on_hand'
+  production_policy: 'fifo' | 'edd' | 'min_changeover'
+  production_batch_size: number
+  consolidation_policy: 'immediate' | 'ftl_lanes_only' | 'ftl_min_load'
+  min_load_factor: number
+  max_consolidation_wait_hours: number
+  allow_split_orders: boolean
+  backorder_mode: 'backorder_with_timeout' | 'lost_sales' | 'unlimited_backorder'
+  backorder_grace_hours: number
+  n_replications: number
+  base_seed: number
+  demand_cv: number
+  lead_time_cv: number
+  enable_disruptions: boolean
+  parallel_mode: 'auto' | 'serial' | 'process'
+  max_workers: number
+}
+
+export interface DesVariationParamMeta {
+  param_name: string
+  label: string
+  unit: string
+  kind: 'float' | 'int' | 'enum'
+  default_min?: number
+  default_max?: number
+  default_steps?: number
+  options?: Array<{ value: string; label: string }>
+}
+
+export interface DesMetaResponse {
+  replenishment_policies: DesPolicyOption[]
+  sourcing_policies: DesPolicyOption[]
+  production_policies: DesPolicyOption[]
+  consolidation_policies: DesPolicyOption[]
+  backorder_modes: DesPolicyOption[]
+  variation_params?: DesVariationParamMeta[]
+  default_config: DesConfigPayload
+}
+
+export interface DesConservationAudit {
+  passed: boolean
+  max_abs_error: number
+  min_on_hand: number
+  checked_pairs: number
+  violations: string[]
+}
+
+export interface DesBandPoint {
+  day_no: number
+  best: number
+  mean: number
+  worst: number
+  p10: number
+  p50: number
+  p90: number
+}
+
+export interface DesRunResponse {
+  run_id: string
+  persisted: boolean
+  project_id: string
+  scenario_id: string
+  backend: string
+  n_replications: number
+  elapsed_seconds: number
+  orders_per_second: number
+  pnl: Record<string, number>
+  total_cost: number
+  pnl_balanced: boolean
+  service_level_summary: Record<string, number>
+  inventory_summary: Record<string, number>
+  safety_stock_summary: Record<string, number>
+  lead_time_summary: Record<string, number>
+  fulfillment_summary: Record<string, number>
+  shipments_summary: Record<string, unknown>
+  orders_summary: Record<string, unknown>
+  bullwhip_summary: Record<string, number>
+  recovery_summary: Record<string, number>
+  line_stats: Record<string, Record<string, number | string>>
+  changeover_total_hours?: number
+  co2_total: number
+  events_triggered_count: number
+  replication_bands: Record<string, DesBandPoint[]>
+  conservation_audit: DesConservationAudit
+  replications_summary: Array<Record<string, number>>
+}
+
+export interface DesOptimizeHistoryItem {
+  eval_no: number
+  params: Record<string, number>
+  total_cost_cny: number
+  otif: number
+  carrying_cost_cny: number
+  stockout_penalty_cny: number
+  avg_inventory: number
+  feasible: boolean
+  objective: number
+  is_best: boolean
+}
+
+export interface DesRecommendedPolicyRow {
+  facility_id: string
+  sku_id: string
+  initial_on_hand: number
+  old_s: number
+  new_s: number
+  old_S: number
+  new_S: number
+  delta_s_pct: number
+  annual_holding_rate: number
+  stockout_penalty_cny_per_unit: number
+}
+
+export interface DesOptimizeResponse {
+  project_id: string
+  scenario_id: string
+  best_run_id: string
+  persisted: boolean
+  applied_to_scenario: boolean
+  applied_rows: number
+  elapsed_seconds: number
+  dimension_names: string[]
+  best_params: Record<string, number>
+  baseline_summary: DesOptimizeHistoryItem
+  best_summary: {
+    total_cost_cny: number
+    profit_cny: number
+    otif: number
+    product_service_level: number
+    carrying_cost_cny: number
+    stockout_penalty_cny: number
+    avg_inventory: number
+    feasible: boolean
+    cost_delta_pct: number
+  }
+  best_pnl: Record<string, number>
+  best_replication_bands: Record<string, DesBandPoint[]>
+  conservation_audit: DesConservationAudit
+  history: DesOptimizeHistoryItem[]
+  recommended_policies: DesRecommendedPolicyRow[]
+}
+
+export interface AlxOutputDirItem {
+  path: string
+  rel_path: string
+  folder_name: string
+  xlsx_count: number
+  latest_mtime: string
+  suggested_scenario_id: string
+}
+
+export interface ScanAlxDirResponse {
+  project_id: string
+  scenario_id: string
+  run_id: string
+  parsed_files: string[]
+  capabilities: string[]
+  total_cost: number
+  imported_count: number
+  imported_runs: Array<{
+    run_id: string
+    scenario_id: string
+    folder_name: string
+    parsed_files: string[]
+    capabilities: string[]
+    total_cost: number
+  }>
+}
+
+export interface DesVariationPoint {
+  point_no: number
+  label: string
+  params: Record<string, string | number>
+  revenue_cny: number
+  total_cost_cny: number
+  profit_cny: number
+  carrying_cost_cny: number
+  transport_cost_cny: number
+  otif: number
+  otif_p10: number
+  otif_p90: number
+  product_service_level: number
+  avg_inventory: number
+  total_network_inv: number
+  dropped_qty: number
+  changeover_hours: number
+  mean_lead_time_days: number
+  conserved: boolean
+}
+
+export interface DesVariationResponse {
+  project_id: string
+  scenario_id: string
+  axes: Array<{
+    param_name: string
+    label: string
+    unit: string
+    kind: string
+    values: Array<string | number>
+  }>
+  n_points: number
+  replications_per_point: number
+  elapsed_seconds: number
+  points: DesVariationPoint[]
+  best_profit_point: DesVariationPoint
+  best_otif_point: DesVariationPoint
+  lowest_cost_point: DesVariationPoint
+  all_conserved: boolean
+}
+
+export interface StochasticDisruptionSpec {
+  spec_id: string
+  name: string
+  event_type: 'FacilityStateChange' | 'PathStateChange' | 'DemandCoefficient'
+  target_id: string
+  trigger_probability: number
+  onset_min_day: number
+  onset_max_day: number
+  duration_min_days: number
+  duration_mode_days: number
+  duration_max_days: number
+  demand_multiplier: number
+}
+
+export interface DesRiskPresetsResponse {
+  project_id: string
+  scenario_id: string
+  horizon_days: number
+  targets: {
+    factories: Array<{ id: string; name: string }>
+    dcs: Array<{ id: string; name: string }>
+    suppliers: Array<{ id: string; name: string }>
+    lanes: Array<{ id: string; name: string }>
+  }
+  default_disruptions: StochasticDisruptionSpec[]
+}
+
+export interface DesRiskAnalysisResponse {
+  project_id: string
+  scenario_id: string
+  run_id: string
+  persisted: boolean
+  n_replications: number
+  elapsed_seconds: number
+  baseline_summary: {
+    revenue_cny: number
+    total_cost_cny: number
+    profit_cny: number
+    otif: number
+    avg_inventory: number
+  }
+  shock_summary: {
+    revenue_cny: number
+    total_cost_cny: number
+    profit_cny: number
+    otif: number
+    otif_p10: number
+    avg_inventory: number
+    dropped_qty: number
+  }
+  risk_kpis: {
+    trigger_count: number
+    trigger_rate: number
+    mean_profit_loss_cny: number
+    profit_at_risk_p90_cny: number
+    profit_at_risk_p95_cny: number
+    max_profit_loss_cny: number
+    mean_otif_drop: number
+    worst_otif: number
+    mean_ttr_days: number
+    p90_ttr_days: number
+    max_ttr_days: number
+    mean_tts_days: number
+    min_tts_days: number
+    resilience_score: number
+  }
+  ttr_histogram: Array<{ bucket: string; count: number; share_pct: number }>
+  profit_loss_histogram: Array<{ bucket: string; count: number; share_pct: number }>
+  target_vulnerability: Array<{
+    target: string
+    hit_count: number
+    hit_rate: number
+    mean_profit_loss_cny: number
+    max_profit_loss_cny: number
+    mean_ttr_days: number
+    mean_otif_drop: number
+  }>
+  shock_bands: Record<string, DesBandPoint[]>
+  baseline_otif_curve: Array<{ day_no: number; mean: number }>
+  baseline_profit_curve: Array<{ day_no: number; mean: number }>
+  replication_records: Array<{
+    replication: number
+    seed: number
+    triggered: boolean
+    events_count: number
+    targets: string[]
+    disruption_duration_days: number
+    ttr_days: number
+    tts_days: number
+    baseline_profit_cny: number
+    shock_profit_cny: number
+    profit_loss_cny: number
+    baseline_otif: number
+    shock_otif: number
+    otif_drop: number
+    dropped_qty: number
+  }>
+  conservation_audit: DesConservationAudit
+}
+
+export interface DesScenarioCompareRow {
+  scenario_id: string
+  label: string
+  is_baseline: boolean
+  revenue_cny: number
+  total_cost_cny: number
+  profit_cny: number
+  cost_delta_cny: number
+  cost_delta_pct: number
+  profit_delta_cny: number
+  otif: number
+  otif_p10: number
+  otif_delta: number
+  avg_inventory: number
+  inv_delta: number
+  total_network_inv: number
+  carrying_cost_cny: number
+  transport_cost_cny: number
+  facility_cost_cny: number
+  changeover_hours: number
+  dropped_qty: number
+  mean_lead_time_days: number
+  conserved: boolean
+  elapsed_seconds: number
+}
+
+export interface DesScenarioCompareResponse {
+  project_id: string
+  baseline_scenario_id: string
+  n_replications: number
+  elapsed_seconds: number
+  rows: DesScenarioCompareRow[]
+  bands_by_scenario: Record<string, Record<string, DesBandPoint[]>>
+  all_conserved: boolean
+  run_ids: Record<string, string>
+}
+
+export type GovernanceGateStatus =
+  | 'CLEAR'
+  | 'CHALLENGE_REQUIRED'
+  | 'RELEASED_WITH_SIGN_OFF'
+  | 'RETURNED_FOR_REVISION'
+
+export type GovernanceSignOffDecision =
+  | 'APPROVE_WITH_RISK'
+  | 'RETURN_FOR_REVISION'
+  | 'REQUEST_STRESS_TEST'
+
+export interface GovernanceRoleIsolationAudit {
+  role_id: string
+  role_title: string
+  objective: string
+  allowed_fields: string[]
+  blocked_fields: string[]
+  slice_sha256: string
+  slice_bytes: number
+  snapshot_preview: Record<string, unknown>
+}
+
+export interface GovernanceKnowledgeInsight {
+  insight_id: string
+  title: string
+  domain_tag: string
+  mechanism_explanation: string
+  candidate_levers: string[]
+  applicable_evidence: string
+}
+
+export interface GovernanceAnomalyFinding {
+  anomaly_id: string
+  title: string
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW'
+  impact_summary: string
+  verified_facts: string[]
+  hypotheses_to_verify: string[]
+  recommended_action: string
+  technical_detail?: string
+  evidence_refs?: Array<{
+    evidence_id: string
+    source_field: string
+    observed_value: unknown
+    interpretation: string
+  }>
+  signal_assessment?: 'DIRECT_RULE_MATCH' | 'NO_RULE_MATCH'
+  causal_status?: 'NOT_ESTABLISHED'
+  uncertainty_note?: string
+}
+
+export interface GovernanceEvidenceReference {
+  evidence_id: string
+  source_field: string
+  observed_value: unknown
+  interpretation: string
+}
+
+export interface GovernanceComplianceCheckItem {
+  rule_id: string
+  rule_name: string
+  status: 'PASS' | 'WARN' | 'CHALLENGE'
+  when_triggered: string
+  system_action: string
+  field_guidance: string
+  observed_value_text: string
+  threshold_text: string
+  mandatory_challenge: boolean
+  technical_detail?: string
+}
+
+export interface GovernancePremiseChallenge {
+  challenge_id: string
+  title: string
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM'
+  implicit_assumption: string
+  falsification_evidence: string
+  failure_consequence: string
+  suggested_experiment: string
+  suggested_nav_target: NavSection
+  question_for_owner: string
+  mandatory_challenge: boolean
+  technical_detail?: string
+}
+
+export interface GovernanceMandatoryChallengeItem {
+  challenge_id: string
+  source_role: 'compliance_auditor' | 'premise_falsifier'
+  source_label: string
+  severity: string
+  title: string
+  summary: string
+  question: string
+  suggested_action: string
+}
+
+export interface GovernanceChallengeResponseItem {
+  challenge_id: string
+  stance: 'ACCEPT_RISK' | 'MITIGATE_BEFORE_EXEC' | 'DISAGREE_WITH_EVIDENCE'
+  response_text: string
+}
+
+export interface GovernanceSignOffRecord {
+  signoff_id: string
+  review_id: string
+  decision: GovernanceSignOffDecision
+  decision_label: string
+  decider_name: string
+  decider_role: string
+  rationale: string
+  accepted_risk_statement: string
+  responses: GovernanceChallengeResponseItem[]
+  created_at: string
+}
+
+export interface GovernanceReviewPacket {
+  review_id: string
+  project_id: string
+  scenario_id: string
+  run_id: string
+  benchmark_run_id: string | null
+  backend: string
+  created_at: string
+  governance_engine_version?: string
+  explanation_mode?: 'READ_ONLY_RULE_EXPLANATION'
+  thresholds: {
+    min_otif: number
+    max_single_source_cost_share: number
+    max_line_utilization: number
+    min_ftl_load_factor: number
+    min_net_margin_ratio: number
+  }
+  gate_summary: {
+    gate_status: GovernanceGateStatus
+    gate_label: string
+    mandatory_count: number
+    warn_count: number
+    anomaly_count: number
+    blocking_reason: string
+    non_veto_statement: string
+    released_by?: string | null
+    released_at?: string | null
+  }
+  isolation_audits: GovernanceRoleIsolationAudit[]
+  anomalies: GovernanceAnomalyFinding[]
+  compliance_checks: GovernanceComplianceCheckItem[]
+  premise_challenges: GovernancePremiseChallenge[]
+  knowledge_insights: GovernanceKnowledgeInsight[]
+  mandatory_challenges: GovernanceMandatoryChallengeItem[]
+  signoffs: GovernanceSignOffRecord[]
+}
+
+export interface GovernanceReviewSummaryItem {
+  review_id: string
+  project_id: string
+  scenario_id: string
+  run_id: string
+  benchmark_run_id: string | null
+  gate_status: GovernanceGateStatus
+  gate_label: string
+  mandatory_challenges_count: number
+  anomaly_count: number
+  signoffs_count: number
+  created_at: string | null
 }

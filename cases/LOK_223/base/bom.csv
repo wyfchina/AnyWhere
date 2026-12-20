@@ -1,0 +1,4 @@
+﻿bom_id,finished_sku_id,component_sku_id,component_qty
+BOM_FG1,SKU_FG_1,RM_BASE,1.0
+BOM_FG2,SKU_FG_2,RM_BASE,1.0
+BOM_FG2,SKU_FG_2,RM_KEY,1.0

@@ -17,6 +17,7 @@ const BAND_LABELS: Record<string, string> = {
   profit: '净利润 (Replication 分布)',
   revenue: '营业收入 (Replication 分布)',
   total_cost: '总成本 (Replication 分布)',
+  available_inventory: '全网可用库存 (件)',
   mean_lead_time: '平均交期 (天)',
   max_lead_time: '最大交期 (天)',
   bullwhip: '牛鞭效应指数',
@@ -358,9 +359,24 @@ export function FinancialsPage({ project, comparison, onRefreshAll }: Financials
     }
   }, [activeBandKey, activeBandRun, currency, cnyRate, gridColor, isDark])
 
-  // 4. 双引擎交叉对账（L1_FAST vs ALX_SIM）
-  const fastRun = runDetails.find((r) => r.backend.startsWith('L1'))
-  const alxRun = runDetails.find((r) => r.backend.startsWith('ALX'))
+  // 4. 双引擎交叉对账（DES_NATIVE / DES_OPT / L1_FAST vs ALX_SIM）
+  const selfRuns = useMemo(
+    () => runDetails.filter((r) => r.backend.startsWith('DES') || r.backend.startsWith('L1')),
+    [runDetails],
+  )
+  const alxRuns = useMemo(
+    () => runDetails.filter((r) => r.backend.startsWith('ALX')),
+    [runDetails],
+  )
+  const [reconcileSelfId, setReconcileSelfId] = useState<string>('')
+  const [reconcileAlxId, setReconcileAlxId] = useState<string>('')
+
+  const fastRun =
+    selfRuns.find((r) => r.run_id === reconcileSelfId) ??
+    selfRuns.find((r) => r.backend.startsWith('DES')) ??
+    selfRuns[0] ??
+    null
+  const alxRun = alxRuns.find((r) => r.run_id === reconcileAlxId) ?? alxRuns[0] ?? null
 
   const reconcileQuery = useQuery({
     queryKey: ['reconcile-engines', project?.project_id, fastRun?.run_id, alxRun?.run_id],
@@ -486,22 +502,51 @@ export function FinancialsPage({ project, comparison, onRefreshAll }: Financials
         </section>
 
         <section className="surface-card p-4">
-          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
             <div className="flex items-center gap-2">
               <Scale className="h-4 w-4 text-[var(--accent-primary)]" />
               <div>
-                <h2 className="text-sm font-semibold">双引擎交叉对账（L1 快循环 vs ALX 慢校验）</h2>
+                <h2 className="text-sm font-semibold">双引擎交叉对账（自主 DES / L1 vs ALX 实跑）</h2>
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  直接消费后端 /api/analytics/reconcile-engines，定位机制口径差异
+                  支持 DES_NATIVE 与 ALX_SIM 逐项 P&L、履约及库位均值精度对照
                 </p>
               </div>
             </div>
+            {selfRuns.length > 0 && alxRuns.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <select
+                  value={fastRun?.run_id ?? ''}
+                  onChange={(e) => setReconcileSelfId(e.target.value)}
+                  aria-label="选择自研引擎运行"
+                  className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px]"
+                >
+                  {selfRuns.map((r) => (
+                    <option key={r.run_id} value={r.run_id}>
+                      {r.scenario_id} ({r.backend})
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[var(--text-muted)]">vs</span>
+                <select
+                  value={alxRun?.run_id ?? ''}
+                  onChange={(e) => setReconcileAlxId(e.target.value)}
+                  aria-label="选择ALX参考运行"
+                  className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[11px]"
+                >
+                  {alxRuns.map((r) => (
+                    <option key={r.run_id} value={r.run_id}>
+                      {r.scenario_id} ({r.backend})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {!fastRun || !alxRun ? (
             <div className="mt-4 flex flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-subtle)] p-8 text-center">
               <p className="text-xs text-[var(--text-secondary)]">
-                当前对比篮尚未同时包含 L1_FAST 与 ALX_SIM 运行记录
+                当前对比篮尚未同时包含自研引擎（DES_NATIVE / L1_FAST）与 ALX_SIM 运行记录
               </p>
               {alxRun && (
                 <button
@@ -520,23 +565,31 @@ export function FinancialsPage({ project, comparison, onRefreshAll }: Financials
                 <thead>
                   <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
                     <th className="py-2 text-left font-semibold">对账指标</th>
-                    <th className="py-2 text-right font-semibold">L1 快循环</th>
+                    <th className="py-2 text-right font-semibold">
+                      {fastRun.backend.startsWith('DES') ? '自主 DES' : 'L1 快循环'}
+                    </th>
                     <th className="py-2 text-right font-semibold">ALX 实跑</th>
-                    <th className="py-2 text-right font-semibold">机制差值</th>
+                    <th className="py-2 text-right font-semibold">差值</th>
+                    <th className="py-2 text-right font-semibold">偏差 %</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]">
                   {(reconcileQuery.data?.items ?? []).map((it) => (
                     <tr key={it.metric}>
-                      <td className="py-2 font-medium">{it.metric}</td>
-                      <td className="num py-2 text-right">
+                      <td className="py-1.5 font-medium">{it.metric}</td>
+                      <td className="num py-1.5 text-right">
                         {it.fast_loop !== null ? it.fast_loop.toLocaleString() : '-'}
                       </td>
-                      <td className="num py-2 text-right">
+                      <td className="num py-1.5 text-right">
                         {it.alx_slow !== null ? it.alx_slow.toLocaleString() : '-'}
                       </td>
-                      <td className="num py-2 text-right text-[var(--text-secondary)]">
+                      <td className="num py-1.5 text-right text-[var(--text-secondary)]">
                         {it.delta !== null ? (it.delta > 0 ? `+${it.delta}` : `${it.delta}`) : '-'}
+                      </td>
+                      <td className="num py-1.5 text-right text-[var(--text-muted)]">
+                        {it.delta_pct !== null && it.delta_pct !== undefined
+                          ? `${it.delta_pct > 0 ? '+' : ''}${it.delta_pct}%`
+                          : '-'}
                       </td>
                     </tr>
                   ))}

@@ -28,7 +28,7 @@ from engine.parsers.alx_results import parse_alx_results_dir
 from engine.scenario_loader import load_case_scenario
 
 ROOT = Path(__file__).resolve().parent.parent
-SANDBOX_CASE = ROOT / "cases" / "sandbox_24w"
+SANDBOX_CASE = ROOT / "cases" / "examples" / "sandbox_24w"
 ALX_BASE_RUN = ROOT / "output" / "alx" / "sandbox_24w" / "outputs" / "sim" / "base"
 
 

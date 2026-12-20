@@ -7,7 +7,6 @@ FTL/LTL 运输单位换算校验与全链路跨层守恒/时间单调校验。
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -17,6 +16,9 @@ from typing import Any, Literal
 import pandas as pd
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from engine import schema_registry as _registry
+from engine.validation_service import validate_value as _validate_value
+
 FORBIDDEN_SHOPFLOOR_TOOL_PREFIXES = (
     "plantsim_",
     "simio_",
@@ -24,6 +26,21 @@ FORBIDDEN_SHOPFLOOR_TOOL_PREFIXES = (
     "flexsim_",
     "arena_",
 )
+
+
+def _pf(table: str, field_name: str) -> dict[str, Any]:
+    """由规范字段模型派生 Pydantic 字段约束参数（映射派生，不新增规则）。"""
+    return _registry.pydantic_field_kwargs(table, field_name)
+
+
+def _enum(table: str, field_name: str) -> tuple[str, ...]:
+    """由规范字段模型派生枚举值（供 ``Literal`` 使用，避免第二份枚举定义）。"""
+    return _registry.enum_values(table, field_name)
+
+
+#: 枚举类型别名（值来源：规范字段模型，避免在契约层重复声明枚举）
+SiteTypeLiteral = Literal[_registry.enum_values("sites", "site_type")]
+BaseUnitLiteral = Literal[_registry.enum_values("products", "base_unit")]
 
 
 def _is_nan(value: Any) -> bool:
@@ -38,23 +55,29 @@ def _clean_optional_str(value: Any) -> str | None:
 
 
 class SiteRecord(BaseModel):
-    """节点主数据契约（``sites.csv``）。"""
+    """节点主数据契约（``sites.csv``）。
 
-    site_id: str = Field(min_length=1)
-    site_name: str = Field(min_length=1)
-    site_type: Literal["SUPPLIER", "FACTORY", "DC", "CROSS_DOCK", "CUSTOMER"]
-    latitude: float = Field(ge=-90.0, le=90.0)
-    longitude: float = Field(ge=-180.0, le=180.0)
-    timezone: str = Field(min_length=1)
-    open_hours_json: str | None = None
-    dock_gates_count: int | None = Field(default=None, ge=0)
+    字段约束（必填、枚举、范围）全部由规范字段模型 ``engine/schema_registry`` 派生，
+    本模型只承担 canonical CSV 的持久化/交换映射，不再另立业务规则。
+    """
+
+    site_id: str = Field(**_pf("sites", "site_id"))
+    site_name: str = Field(**_pf("sites", "site_name"))
+    site_type: SiteTypeLiteral  # type: ignore[valid-type]
+    latitude: float = Field(**_pf("sites", "latitude"))
+    longitude: float = Field(**_pf("sites", "longitude"))
+    timezone: str = Field(**_pf("sites", "timezone"))
+    open_hours_json: str | None = Field(**_pf("sites", "open_hours_json"))
+    dock_gates_count: int | None = Field(**_pf("sites", "dock_gates_count"))
 
     @field_validator("open_hours_json", mode="before")
     @classmethod
     def _validate_open_hours_json(cls, value: Any) -> str | None:
         cleaned = _clean_optional_str(value)
         if cleaned is not None:
-            json.loads(cleaned)
+            issues = _validate_value("sites", "open_hours_json", cleaned)
+            if issues:
+                raise ValueError(issues[0].message)
         return cleaned
 
     @field_validator("dock_gates_count", mode="before")
@@ -66,16 +89,16 @@ class SiteRecord(BaseModel):
 
 
 class ProductRecord(BaseModel):
-    """物料与单位换算主数据契约（``products.csv``）。"""
+    """物料与单位换算主数据契约（``products.csv``）。字段约束派生自规范字段模型。"""
 
-    sku_id: str = Field(min_length=1)
-    sku_name: str = Field(min_length=1)
-    product_family: str = Field(min_length=1)
-    base_unit: Literal["pcs", "kg", "m3", "pallet"]
-    unit_weight_kg: float = Field(gt=0.0)
-    unit_volume_m3: float = Field(gt=0.0)
-    units_per_pallet: float = Field(gt=0.0)
-    unit_value: float | None = Field(default=None, ge=0.0)
+    sku_id: str = Field(**_pf("products", "sku_id"))
+    sku_name: str = Field(**_pf("products", "sku_name"))
+    product_family: str = Field(**_pf("products", "product_family"))
+    base_unit: BaseUnitLiteral  # type: ignore[valid-type]
+    unit_weight_kg: float = Field(**_pf("products", "unit_weight_kg"))
+    unit_volume_m3: float = Field(**_pf("products", "unit_volume_m3"))
+    units_per_pallet: float = Field(**_pf("products", "units_per_pallet"))
+    unit_value: float | None = Field(**_pf("products", "unit_value"))
 
     @field_validator("unit_value", mode="before")
     @classmethod
@@ -687,12 +710,20 @@ def _check_cross_layer_conservation_and_time(
     }
 
     all_trace_ids = set(orders.keys())
-    for name, mapping in (
-        ("plant_production_orders", ppos),
-        ("shopfloor_wo_feedback", wos),
+    has_factories = any(s.site_type == "FACTORY" for s in parsed["sites.csv"])
+    pure_distribution = (not has_factories) and (not ppos) and (not wos)
+
+    required_mappings: list[tuple[str, dict[str, Any]]] = [
         ("interplant_and_dc_flows", flows),
         ("lastmile_schedule_and_constraints", lm_rows),
-    ):
+    ]
+    if not pure_distribution:
+        required_mappings = [
+            ("plant_production_orders", ppos),
+            ("shopfloor_wo_feedback", wos),
+            *required_mappings,
+        ]
+    for name, mapping in required_mappings:
         diff = all_trace_ids.symmetric_difference(mapping.keys())
         if diff:
             errors.append(f"{name} 与 orders_trace 的 trace_id 未完全闭环（差异 {len(diff)} 条）")
@@ -706,34 +737,49 @@ def _check_cross_layer_conservation_and_time(
     seg_lm_mins: list[float] = []
 
     for tid, ord_rec in orders.items():
-        ppo = ppos[tid]
-        wo = wos[tid]
         fl = flows[tid]
         lm = lm_rows[tid]
 
-        # 总量守恒
-        if (
-            abs(ord_rec.order_qty - ppo.planned_qty) > 1e-6
-            or abs(ppo.planned_qty - wo.completed_qty) > 1e-6
-            or abs(wo.completed_qty - fl.shipped_qty) > 1e-6
-        ):
-            errors.append(
-                f"trace_id={tid} 跨层数量不守恒: order={ord_rec.order_qty}, "
-                f"planned={ppo.planned_qty}, completed={wo.completed_qty}, shipped={fl.shipped_qty}"
-            )
+        if pure_distribution:
+            if abs(ord_rec.order_qty - fl.shipped_qty) > 1e-6:
+                errors.append(
+                    f"trace_id={tid} 跨层数量不守恒: order={ord_rec.order_qty}, shipped={fl.shipped_qty}"
+                )
+            chain = [
+                ("order_created_at", ord_rec.order_created_at),
+                ("depart_at", fl.depart_at),
+                ("arrive_at", fl.arrive_at),
+                ("dc_ready_at", fl.dc_ready_at),
+                ("planned_depart_at", lm.planned_depart_at),
+                ("actual_delivery_at", lm.actual_delivery_at),
+            ]
+        else:
+            ppo = ppos[tid]
+            wo = wos[tid]
 
-        # 时间戳严格单调链
-        chain = [
-            ("order_created_at", ord_rec.order_created_at),
-            ("earliest_start_at", ppo.earliest_start_at),
-            ("actual_start_at", wo.actual_start_at),
-            ("actual_finish_at", wo.actual_finish_at),
-            ("depart_at", fl.depart_at),
-            ("arrive_at", fl.arrive_at),
-            ("dc_ready_at", fl.dc_ready_at),
-            ("planned_depart_at", lm.planned_depart_at),
-            ("actual_delivery_at", lm.actual_delivery_at),
-        ]
+            # 总量守恒
+            if (
+                abs(ord_rec.order_qty - ppo.planned_qty) > 1e-6
+                or abs(ppo.planned_qty - wo.completed_qty) > 1e-6
+                or abs(wo.completed_qty - fl.shipped_qty) > 1e-6
+            ):
+                errors.append(
+                    f"trace_id={tid} 跨层数量不守恒: order={ord_rec.order_qty}, "
+                    f"planned={ppo.planned_qty}, completed={wo.completed_qty}, shipped={fl.shipped_qty}"
+                )
+
+            # 时间戳严格单调链
+            chain = [
+                ("order_created_at", ord_rec.order_created_at),
+                ("earliest_start_at", ppo.earliest_start_at),
+                ("actual_start_at", wo.actual_start_at),
+                ("actual_finish_at", wo.actual_finish_at),
+                ("depart_at", fl.depart_at),
+                ("arrive_at", fl.arrive_at),
+                ("dc_ready_at", fl.dc_ready_at),
+                ("planned_depart_at", lm.planned_depart_at),
+                ("actual_delivery_at", lm.actual_delivery_at),
+            ]
         for (n1, t1), (n2, t2) in zip(chain, chain[1:]):
             if t2 < t1:
                 errors.append(f"trace_id={tid} 时间单调性破坏: {n2}({t2}) < {n1}({t1})")
@@ -755,8 +801,13 @@ def _check_cross_layer_conservation_and_time(
             )
 
         # 四段耗时归因闭合
-        s1 = (wo.actual_finish_at - ord_rec.order_created_at).total_seconds() / 60.0
-        s2 = (fl.arrive_at - wo.actual_finish_at).total_seconds() / 60.0
+        if pure_distribution:
+            s1 = 0.0
+            s2 = (fl.arrive_at - ord_rec.order_created_at).total_seconds() / 60.0
+        else:
+            wo = wos[tid]
+            s1 = (wo.actual_finish_at - ord_rec.order_created_at).total_seconds() / 60.0
+            s2 = (fl.arrive_at - wo.actual_finish_at).total_seconds() / 60.0
         s3 = (lm.planned_depart_at - fl.arrive_at).total_seconds() / 60.0
         s4 = (lm.actual_delivery_at - lm.planned_depart_at).total_seconds() / 60.0
         total = (lm.actual_delivery_at - ord_rec.order_created_at).total_seconds() / 60.0
@@ -794,8 +845,8 @@ def _check_cross_layer_conservation_and_time(
         "finished_goods_count": sum(1 for p in products_list if p.product_family != "RAW_MAT"),
         "raw_materials_count": sum(1 for p in products_list if p.product_family == "RAW_MAT"),
         "capacity_records": len(caps),
-        "effective_cap_ratio_min": round(min(c.effective_cap_ratio for c in caps), 4),
-        "effective_cap_ratio_max": round(max(c.effective_cap_ratio for c in caps), 4),
+        "effective_cap_ratio_min": round(min(c.effective_cap_ratio for c in caps), 4) if caps else 1.0,
+        "effective_cap_ratio_max": round(max(c.effective_cap_ratio for c in caps), 4) if caps else 1.0,
         "delay_reason_counts": reason_counts,
         "stockout_count": sum(1 for f in flows.values() if f.stockout_flag),
         "missed_cutoff_count": sum(1 for lm in lm_rows.values() if lm.missed_cutoff_flag),
@@ -818,12 +869,23 @@ def validate_canonical_dataset(canonical_dir: Path, raw_dir: Path | None = None)
     parsed: dict[str, list[Any]] = {}
     schema_errors: list[str] = []
 
+    _OPTIONAL_WHEN_NO_FACTORY = {
+        "plant_production_orders.csv",
+        "shopfloor_wo_feedback.csv",
+        "shopfloor_capacity_feedback.csv",
+    }
+
     for fname, (model_cls, pk_cols) in TABLE_SPECS.items():
         df, recs, errs = _load_and_validate_table(canonical_dir, fname, model_cls, pk_cols)
         if df is not None:
             dfs[fname] = df
         parsed[fname] = recs
         schema_errors.extend(errs)
+
+    has_factories = any(s.site_type == "FACTORY" for s in parsed.get("sites.csv", []))
+    if not has_factories and schema_errors:
+        empty_shopfloor_msgs = {f"契约文件为空: {t}" for t in _OPTIONAL_WHEN_NO_FACTORY}
+        schema_errors = [e for e in schema_errors if e not in empty_shopfloor_msgs]
 
     report.add_check(
         "1. 行级 Schema 与主键唯一性校验（8 张契约表）",

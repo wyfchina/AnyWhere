@@ -43,6 +43,31 @@ GATES_10_HEADERS = [
     "Time Unit",
 ]
 
+DEMAND_DETERMINISTIC_22_HEADERS = [
+    "ID",
+    "Customer",
+    "Product",
+    "Demand Type",
+    "Col 1",
+    "Col 2",
+    "Col 3",
+    "Col 4",
+    "Col 5",
+    "Col 6",
+    "Col 7",
+    "Col 8",
+    "Col 9",
+    "Col 10",
+    "Time Period",
+    "Revenue",
+    "Currency",
+    "Expected Lead Time",
+    "Time Unit",
+    "Minimum Split Ratio",
+    "Backorder Policy",
+    "Inclusion Type",
+]
+
 
 def naive_dt(value: Any) -> datetime | None:
     """将日期字符串或 Timestamp 转为无时区 Python datetime。"""

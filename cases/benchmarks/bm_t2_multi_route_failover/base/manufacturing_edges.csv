@@ -1,0 +1,5 @@
+﻿edge_id,factory_id,line_id,sku_id,bom_id,role,priority_rank,rate_units_per_hour,processing_cost_cny_per_unit,yield_rate
+ME_PLT_EAST_FG_A,PLT_EAST,LINE_E,FG_A,BOM_A,PRIMARY,1,40.0,18.0,1.0
+ME_PLT_EAST_FG_B,PLT_EAST,LINE_E,FG_B,BOM_B,PRIMARY,1,40.0,18.0,1.0
+ME_PLT_NORTH_FG_A,PLT_NORTH,LINE_N,FG_A,BOM_A,PRIMARY,1,40.0,18.0,1.0
+ME_PLT_NORTH_FG_B,PLT_NORTH,LINE_N,FG_B,BOM_B,PRIMARY,1,40.0,18.0,1.0

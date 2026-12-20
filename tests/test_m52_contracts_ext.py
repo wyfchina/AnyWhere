@@ -22,7 +22,7 @@ from engine.orchestrator import run_fast_loop
 from engine.scenario_loader import load_case_scenario
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-SANDBOX_CASE = ROOT_DIR / "cases" / "sandbox_24w"
+SANDBOX_CASE = ROOT_DIR / "cases" / "examples" / "sandbox_24w"
 
 
 def test_returnable_container_loop_delay_block_and_conservation() -> None:

@@ -1,0 +1,4 @@
+﻿sku_id,sku_name,product_family,base_unit,unit_weight_kg,unit_volume_m3,units_per_pallet,unit_value
+FG_A,双料装配成品A,FAM_A,pcs,10.0,0.05,20.0,240.0
+RM_FAST,本地通用件,RAW_MAT,pcs,10.0,0.05,20.0,30.0
+RM_SLOW,长交期关键件,RAW_MAT,pcs,10.0,0.05,20.0,60.0

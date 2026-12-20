@@ -1,0 +1,5 @@
+﻿site_id,site_name,site_type,latitude,longitude,timezone,open_hours_json,dock_gates_count,city,region,country
+SUP_01,供应商01,SUPPLIER,31.4,120.95,Asia/Shanghai,"{""shipping"": ""00:00-23:59""}",2,昆山,华东,China
+PLT_01,产能受限厂01,FACTORY,31.3,120.6,Asia/Shanghai,"{""shipping"": ""00:00-23:59""}",2,苏州,华东,China
+DC_01,丢单基准仓01,DC,31.23,121.47,Asia/Shanghai,"{""shipping"": ""00:00-23:59""}",2,上海,华东,China
+CUST_01,丢单基准客01,CUSTOMER,31.18,121.42,Asia/Shanghai,"{""shipping"": ""00:00-23:59""}",2,上海,华东,China

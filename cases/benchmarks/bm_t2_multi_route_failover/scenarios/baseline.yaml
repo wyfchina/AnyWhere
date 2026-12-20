@@ -1,0 +1,24 @@
+scenario_id: BM_T2_Baseline
+description: T2 多厂多仓就近路由与第5-6周华东厂14天停机切换基准
+path_co2_per_unit:
+  TRUCK_5T_LTL: 0.00024
+events:
+- event_id: EVT_T2_PLT_EAST_STOP
+  name: 华东厂第5周计划停机
+  event_type: FacilityStateChange
+  target_kind: Object
+  target_object: PLT_EAST
+  new_state: Temporarily closed
+  occurrence_type: Date
+  occurrence_at: '2027-02-01T00:00:00'
+  probability: 1.0
+- event_id: EVT_T2_PLT_EAST_OPEN
+  name: 华东厂停机14天后恢复
+  event_type: FacilityStateChange
+  target_kind: Object
+  target_object: PLT_EAST
+  new_state: Open
+  occurrence_type: Delay
+  delay_days: 14.0
+  trigger: 华东厂第5周计划停机
+  probability: 1.0

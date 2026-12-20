@@ -1,0 +1,2 @@
+﻿edge_id,supplier_id,factory_id,raw_sku_id,role,priority_rank,unit_cost_cny,lead_time_hours,reliability_pct
+SE_1,SUP_01,PLT_01,RM_01,PRIMARY,1,50.0,1.0,100.0

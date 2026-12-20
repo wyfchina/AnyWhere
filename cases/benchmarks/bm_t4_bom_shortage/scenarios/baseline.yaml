@@ -1,0 +1,5 @@
+scenario_id: BM_T4_Baseline
+description: T4 BOM 齐套与单料缺料阻塞基准
+path_co2_per_unit:
+  TRUCK_5T_LTL: 0.00024
+  TRUCK_SLOW: 0.0003

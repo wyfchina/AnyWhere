@@ -1,0 +1,12 @@
+case_id: bm_t8_risk_analysis
+description: T8 风险分析分布与双阈值恢复时间对标基准（30次复制，p=0.50×2 四态断供）
+scenario_version: 3.4.3
+scenario_type: SIM
+horizon_start: '2027-01-04T00:00:00'
+horizon_weeks: 12
+timezone: Asia/Shanghai
+currency: CNY
+alx_export_currency: USD
+cny_per_usd: 7.2
+default_country: China
+alx_template_path: data/alx_export_template/sim/带产线切换的太阳能板生产.xlsx

@@ -1,0 +1,5 @@
+scenario_id: BM_T5B_Baseline
+description: T5b 干线 FTL 凑整车合运基准
+path_co2_per_unit:
+  TRUCK_5T_LTL: 0.00024
+  TRUCK_FTL: 0.00018

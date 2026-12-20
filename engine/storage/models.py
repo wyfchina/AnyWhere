@@ -14,7 +14,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 def _utcnow() -> datetime:
@@ -529,3 +529,58 @@ class AsyncJobRow(Base):
     error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class ScenarioTableEditRow(Base):
+    """记录在 Web 工作台在线编辑过的主数据表，防止例行同步静默覆盖（``scenario_table_edits``）。"""
+
+    __tablename__ = "scenario_table_edits"
+    __table_args__ = (UniqueConstraint("scenario_pk", "table_name", name="uq_scen_table_edit"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    table_name: Mapped[str] = mapped_column(String(64), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class GovernanceReviewRow(Base):
+    """分权式 AI 异常诊断、合规审计与前提证伪审查记录（``governance_reviews``）。"""
+
+    __tablename__ = "governance_reviews"
+
+    review_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128), index=True)
+    run_id: Mapped[str] = mapped_column(String(128), index=True)
+    benchmark_run_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    gate_status: Mapped[str] = mapped_column(String(64), default="CLEAR", index=True)
+    mandatory_challenges_count: Mapped[int] = mapped_column(Integer, default=0)
+    packet_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+    signoffs: Mapped[list["GovernanceSignOffRow"]] = relationship(
+        back_populates="review", cascade="all, delete-orphan"
+    )
+
+
+class GovernanceSignOffRow(Base):
+    """人工质询回应与责任签批留痕台账（``governance_signoffs``）。"""
+
+    __tablename__ = "governance_signoffs"
+
+    signoff_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    review_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("governance_reviews.review_id", ondelete="CASCADE"), index=True
+    )
+    decision: Mapped[str] = mapped_column(String(64))
+    decider_name: Mapped[str] = mapped_column(String(128))
+    decider_role: Mapped[str] = mapped_column(String(128), default="供应链决策人")
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    accepted_risk_statement: Mapped[str] = mapped_column(Text, default="")
+    responses_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+    review: Mapped["GovernanceReviewRow"] = relationship(back_populates="signoffs")

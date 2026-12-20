@@ -1,6 +1,7 @@
 import {
   Activity,
   BarChart3,
+  BookOpen,
   CalendarRange,
   ChevronLeft,
   ChevronRight,
@@ -9,16 +10,19 @@ import {
   Download,
   Factory,
   FileSpreadsheet,
+  FolderPlus,
   GitCompareArrows,
   Layers,
   MapPin,
   Moon,
   Radar,
   RefreshCw,
+  ShieldAlert,
   Sun,
+  Trash2,
   Truck,
 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { apiClient } from '../api/client'
 import type { AsyncJob, NavSection, ProjectItem, RunSnapshotSummary } from '../api/types'
 import { useWorkspaceStore } from '../store/workspaceStore'
@@ -29,18 +33,21 @@ interface AppShellProps {
   jobs: AsyncJob[]
   isSyncing: boolean
   onSync: () => void
+  onUnloadProject?: (projectId: string) => Promise<void> | void
   children: ReactNode
 }
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof Layers; badge?: string }> = [
   { id: 'overview', label: '总览与方案对比', icon: Layers },
   { id: 'sop', label: '18月 S&OP 匹配', icon: CalendarRange, badge: 'S&OP' },
+  { id: 'des', label: '自主 DES 仿真', icon: Activity, badge: 'DES' },
   { id: 'financials', label: '财务 P&L 与对账', icon: BarChart3 },
   { id: 'network', label: 'GIS 网络与服务区', icon: MapPin },
   { id: 'operations', label: '库存、运输与碳排', icon: Truck },
   { id: 'shopfloor', label: '车间瓶颈与四段归因', icon: Factory },
   { id: 'simio', label: 'Simio L2 联调', icon: Cpu, badge: 'L2' },
   { id: 'twin', label: '运营数字孪生', icon: Radar, badge: 'Twin' },
+  { id: 'governance', label: 'AI 诊断与门控', icon: ShieldAlert, badge: 'Gate' },
   { id: 'studio', label: '数据工坊与校准', icon: Database },
 ]
 
@@ -50,8 +57,11 @@ export function AppShell({
   jobs,
   isSyncing,
   onSync,
+  onUnloadProject,
   children,
 }: AppShellProps) {
+  const [confirmUnload, setConfirmUnload] = useState(false)
+  const [unloading, setUnloading] = useState(false)
   const {
     theme,
     toggleTheme,
@@ -69,8 +79,15 @@ export function AppShell({
     setCurrency,
     setBasketOpen,
     setJobsOpen,
+    setExampleModalOpen,
+    setCreateProjectModalOpen,
+    setExcelImportModalOpen,
     pushToast,
   } = useWorkspaceStore()
+
+  useEffect(() => {
+    setConfirmUnload(false)
+  }, [projectId])
 
   const activeJobsCount = jobs.filter((j) => j.status === 'QUEUED' || j.status === 'RUNNING').length
   const benchRun = runs.find((r) => r.run_id === benchmarkRunId)
@@ -192,14 +209,81 @@ export function AppShell({
               </select>
               <button
                 type="button"
+                onClick={() => setCreateProjectModalOpen(true)}
+                title="按行业结构模板或空白结构新建工程"
+                className="inline-flex h-8 items-center gap-1 rounded-md bg-[var(--accent-primary)] px-2.5 text-xs font-medium text-white hover:opacity-90"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+                新建
+              </button>
+              <button
+                type="button"
+                onClick={() => setExcelImportModalOpen(true)}
+                title="下载标准多表 Excel 模板或上传校验建库"
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)]"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                Excel 建库
+              </button>
+              <button
+                type="button"
                 onClick={onSync}
                 disabled={isSyncing}
-                title="扫描 cases/ 与 runs/ 同步入库"
+                title="扫描工作区并同步入库"
                 className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
                 同步
               </button>
+              <button
+                type="button"
+                onClick={() => setExampleModalOpen(true)}
+                title="按需载入内置示例工程"
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                示例库
+              </button>
+              {projectId && onUnloadProject && (
+                confirmUnload ? (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={unloading}
+                      onClick={async () => {
+                        setUnloading(true)
+                        try {
+                          await onUnloadProject(projectId)
+                          setConfirmUnload(false)
+                        } finally {
+                          setUnloading(false)
+                        }
+                      }}
+                      title="仅从工作台移出工程数据，不删除示例源文件"
+                      className="inline-flex h-8 items-center gap-1 rounded-md border border-rose-500/50 bg-rose-500/10 px-2 text-xs font-medium text-rose-600 hover:bg-rose-500/20 disabled:opacity-50"
+                    >
+                      {unloading ? '移出中...' : '确认移出'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmUnload(false)}
+                      className="inline-flex h-8 items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-surface-muted)]"
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmUnload(true)}
+                    title="从工作台移出当前工程（保留示例库源文件）"
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-muted)] hover:border-rose-500/40 hover:text-rose-600"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    移出
+                  </button>
+                )
+              )}
             </div>
 
             <div className="h-4 w-px bg-[var(--border-subtle)]" />

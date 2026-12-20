@@ -1,0 +1,205 @@
+{
+  "generated_at": "2026-12-21T05:05:30+08:00",
+  "db_path": "C:\\AI\\GPT\\Anylo\\output\\project.sqlite",
+  "iana_timezone_count": 598,
+  "scope": [
+    {
+      "source": "cases/benchmarks/bm_t1_single_chain",
+      "table": "sites",
+      "rows": 4
+    },
+    {
+      "source": "cases/benchmarks/bm_t1_single_chain",
+      "table": "products",
+      "rows": 2
+    },
+    {
+      "source": "cases/benchmarks/bm_t1_single_chain",
+      "table": "transport_lanes",
+      "rows": 3
+    },
+    {
+      "source": "cases/benchmarks/bm_t2_multi_route_failover",
+      "table": "sites",
+      "rows": 12
+    },
+    {
+      "source": "cases/benchmarks/bm_t2_multi_route_failover",
+      "table": "products",
+      "rows": 3
+    },
+    {
+      "source": "cases/benchmarks/bm_t2_multi_route_failover",
+      "table": "transport_lanes",
+      "rows": 15
+    },
+    {
+      "source": "cases/benchmarks/bm_t3_changeover_bottleneck",
+      "table": "sites",
+      "rows": 4
+    },
+    {
+      "source": "cases/benchmarks/bm_t3_changeover_bottleneck",
+      "table": "products",
+      "rows": 4
+    },
+    {
+      "source": "cases/benchmarks/bm_t3_changeover_bottleneck",
+      "table": "transport_lanes",
+      "rows": 3
+    },
+    {
+      "source": "cases/benchmarks/bm_t4_bom_shortage",
+      "table": "sites",
+      "rows": 5
+    },
+    {
+      "source": "cases/benchmarks/bm_t4_bom_shortage",
+      "table": "products",
+      "rows": 3
+    },
+    {
+      "source": "cases/benchmarks/bm_t4_bom_shortage",
+      "table": "transport_lanes",
+      "rows": 4
+    },
+    {
+      "source": "cases/benchmarks/bm_t5a_lost_sales",
+      "table": "sites",
+      "rows": 4
+    },
+    {
+      "source": "cases/benchmarks/bm_t5a_lost_sales",
+      "table": "products",
+      "rows": 2
+    },
+    {
+      "source": "cases/benchmarks/bm_t5a_lost_sales",
+      "table": "transport_lanes",
+      "rows": 3
+    },
+    {
+      "source": "cases/benchmarks/bm_t5b_ftl_consolidation",
+      "table": "sites",
+      "rows": 4
+    },
+    {
+      "source": "cases/benchmarks/bm_t5b_ftl_consolidation",
+      "table": "products",
+      "rows": 3
+    },
+    {
+      "source": "cases/benchmarks/bm_t5b_ftl_consolidation",
+      "table": "transport_lanes",
+      "rows": 3
+    },
+    {
+      "source": "cases/benchmarks/bm_t7_lmo_vrp",
+      "table": "sites",
+      "rows": 15
+    },
+    {
+      "source": "cases/benchmarks/bm_t7_lmo_vrp",
+      "table": "products",
+      "rows": 2
+    },
+    {
+      "source": "cases/benchmarks/bm_t7_lmo_vrp",
+      "table": "transport_lanes",
+      "rows": 14
+    },
+    {
+      "source": "cases/benchmarks/bm_t8_risk_analysis",
+      "table": "sites",
+      "rows": 4
+    },
+    {
+      "source": "cases/benchmarks/bm_t8_risk_analysis",
+      "table": "products",
+      "rows": 2
+    },
+    {
+      "source": "cases/benchmarks/bm_t8_risk_analysis",
+      "table": "transport_lanes",
+      "rows": 3
+    },
+    {
+      "source": "cases/examples/sandbox_24w",
+      "table": "sites",
+      "rows": 30
+    },
+    {
+      "source": "cases/examples/sandbox_24w",
+      "table": "products",
+      "rows": 16
+    },
+    {
+      "source": "cases/examples/sandbox_24w",
+      "table": "transport_lanes",
+      "rows": 51
+    },
+    {
+      "source": "cases/LOK_223",
+      "table": "sites",
+      "rows": 10
+    },
+    {
+      "source": "cases/LOK_223",
+      "table": "products",
+      "rows": 4
+    },
+    {
+      "source": "cases/LOK_223",
+      "table": "transport_lanes",
+      "rows": 12
+    },
+    {
+      "source": "DB sandbox_24w/Anylo_Sandbox_24W_SIM · sites",
+      "table": "sites",
+      "rows": 30
+    },
+    {
+      "source": "DB sandbox_24w/Anylo_Sandbox_24W_Mitigation · sites",
+      "table": "sites",
+      "rows": 30
+    },
+    {
+      "source": "DB sandbox_24w/Anylo_Sandbox_24W_Shock · sites",
+      "table": "sites",
+      "rows": 30
+    },
+    {
+      "source": "DB sandbox_24w/Anylo_Sandbox_24W_SIM · products",
+      "table": "products",
+      "rows": 16
+    },
+    {
+      "source": "DB sandbox_24w/Anylo_Sandbox_24W_Mitigation · products",
+      "table": "products",
+      "rows": 16
+    },
+    {
+      "source": "DB sandbox_24w/Anylo_Sandbox_24W_Shock · products",
+      "table": "products",
+      "rows": 16
+    },
+    {
+      "source": "DB sandbox_24w/Anylo_Sandbox_24W_SIM · transport_lanes",
+      "table": "transport_lanes",
+      "rows": 51
+    },
+    {
+      "source": "DB sandbox_24w/Anylo_Sandbox_24W_Mitigation · transport_lanes",
+      "table": "transport_lanes",
+      "rows": 51
+    },
+    {
+      "source": "DB sandbox_24w/Anylo_Sandbox_24W_Shock · transport_lanes",
+      "table": "transport_lanes",
+      "rows": 51
+    }
+  ],
+  "violation_count": 0,
+  "violations_by_rule": {},
+  "violations": []
+}

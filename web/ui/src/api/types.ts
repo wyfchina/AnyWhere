@@ -637,6 +637,8 @@ export interface TableColumnSchema {
   editable?: boolean
   description?: string
   severity?: ValidationSeverity
+  // 声明式校验器标识（如 iana_timezone）；规则定义在规范字段模型，执行在统一校验服务
+  validator?: string | null
   default?: unknown
   has_default?: boolean
   constraints?: TableColumnConstraints

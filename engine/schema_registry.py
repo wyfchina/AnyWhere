@@ -46,6 +46,12 @@ ERROR_CODES: dict[str, ErrorCodeSpec] = {
     "E_ENUM": ErrorCodeSpec("E_ENUM", ERROR, "值不在允许的枚举范围内"),
     "E_RANGE": ErrorCodeSpec("E_RANGE", ERROR, "数值超出允许范围"),
     "E_FORMAT": ErrorCodeSpec("E_FORMAT", ERROR, "值格式不符合要求"),
+    "E_TIMEZONE": ErrorCodeSpec(
+        "E_TIMEZONE",
+        ERROR,
+        "时区不是有效的 IANA 时区标识",
+        "使用 IANA 时区标识，如 Asia/Shanghai、UTC",
+    ),
     "E_DUPLICATE_KEY": ErrorCodeSpec("E_DUPLICATE_KEY", ERROR, "主键/唯一键重复"),
     "E_FK_NOT_FOUND": ErrorCodeSpec("E_FK_NOT_FOUND", ERROR, "外键引用的记录不存在"),
     "E_CROSS_FIELD": ErrorCodeSpec("E_CROSS_FIELD", ERROR, "跨字段约束不满足"),
@@ -92,6 +98,8 @@ class FieldRule:
     description: str = ""
     severity: str = ERROR
     item_table: str | None = None  # object_list 元素的规则表名
+    # 声明式校验器标识（如 iana_timezone）；规则定义在本模块，执行在统一校验服务
+    validator: str | None = None
 
     @property
     def nullable(self) -> bool:
@@ -183,7 +191,8 @@ SITES = TableRule(
         FieldRule(
             "timezone",
             "时区",
-            description="IANA 时区，如 Asia/Shanghai；首期不校验时区库（见已知限制）",
+            validator="iana_timezone",
+            description="IANA 时区标识（如 Asia/Shanghai、UTC）；由统一校验服务按本机 IANA 时区库校验",
         ),
         FieldRule(
             "open_hours_json",
@@ -271,9 +280,9 @@ TRANSPORT_LANES = TableRule(
             when_equals="FTL",
             then_field="capacity_weight_kg",
             then_gt=0.0,
-            severity=WARNING,
+            severity=ERROR,
             message="FTL 通道载重上限为 0，无法支撑载重折算与吨公里计费",
-            hint="data-dictionary 强制校验红线 2 要求 FTL 流向具备合法非零车辆容量；首期记为警告，不阻断保存",
+            hint="data-dictionary 强制校验红线 2 要求 FTL 流向具备合法非零车辆容量；2026-12-20 决策由 WARNING 升级为 ERROR，阻断保存、确认与运行",
         ),
     ),
 )
@@ -611,6 +620,7 @@ def describe_table(name: str) -> list[dict[str, Any]]:
                 "editable": f.editable,
                 "description": f.description,
                 "severity": f.severity,
+                "validator": f.validator,
                 "default": f.default if f.has_default else None,
                 "has_default": f.has_default,
                 "constraints": {

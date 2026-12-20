@@ -1,0 +1,245 @@
+{
+  "base": "http://127.0.0.1:8010/",
+  "scenario": "Anylo_Sandbox_24W_SIM",
+  "generatedAt": "2026-12-20T21:22:16.818Z",
+  "steps": [
+    {
+      "name": "API：外键候选数量按现实现返回（上限 500）",
+      "ok": true,
+      "detail": {
+        "refCounts": {
+          "sites": {},
+          "products": {},
+          "transport_lanes": {
+            "origin_site_id": 30,
+            "dest_site_id": 30
+          },
+          "inventory_policies": {
+            "facility_id": 30,
+            "sku_id": 16
+          },
+          "demand_orders": {
+            "customer_id": 30,
+            "sku_id": 16
+          }
+        }
+      }
+    },
+    {
+      "name": "API：sites.timezone 元数据声明 iana_timezone 校验器",
+      "ok": true,
+      "detail": {
+        "validator": "iana_timezone",
+        "severity": "ERROR",
+        "required": true
+      }
+    },
+    {
+      "name": "API dry_run：FTL 零载重为 ERROR 且阻断（同一问题不重复计数）",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "counts": {
+          "ERROR": 1,
+          "WARNING": 0,
+          "INFO": 0
+        },
+        "cond": [
+          {
+            "row_index": 40,
+            "field": "capacity_weight_kg",
+            "severity": "ERROR"
+          }
+        ],
+        "ftlIdx": 40
+      }
+    },
+    {
+      "name": "API 保存：FTL 零载重被 422 阻断",
+      "ok": true,
+      "detail": {
+        "status": 422
+      }
+    },
+    {
+      "name": "API dry_run：非法 timezone 触发 E_TIMEZONE（ERROR，阻断）",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "counts": {
+          "ERROR": 1,
+          "WARNING": 0,
+          "INFO": 0
+        },
+        "tz": [
+          {
+            "row_index": 0,
+            "field": "timezone",
+            "severity": "ERROR",
+            "message": "时区（timezone）取值 'CST' 不是有效的 IANA 时区标识（需形如 Asia/Shanghai、UTC，区分大小写）"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UI：FTL 零载重体检为“校验未通过”（ERROR），同一问题不重复计数",
+      "ok": true,
+      "detail": {
+        "rowCount": 51,
+        "modeIdx": 4,
+        "capIdx": 8,
+        "ftlRow": 40,
+        "liCondCount": 1,
+        "errCount": 2
+      }
+    },
+    {
+      "name": "UI：单元格下方留痕 E_CONDITIONAL",
+      "ok": true,
+      "detail": {
+        "cellText": "E_CONDITIONAL：FTL 通道载重上限为 0，无法支撑载重折算与吨公里计费（capacity_weight_kg=0.0）"
+      }
+    },
+    {
+      "name": "UI：存在 ERROR 时“保存入库”被阻断",
+      "ok": true,
+      "detail": {
+        "blockedCount": 2,
+        "blockedText": "校验未通过（错误 1 项，已阻止写入；存在错误时不可保存、确认或运行）："
+      }
+    },
+    {
+      "name": "UI：非法 timezone 触发 E_TIMEZONE 并定位单元格",
+      "ok": true,
+      "detail": {
+        "cellText": "E_TIMEZONE：时区（timezone）取值 'CST' 不是有效的 IANA 时区标识（需形如 Asia/Shanghai、UTC，区分大小写）",
+        "liTzCount": 1,
+        "tzIdx": 6
+      }
+    }
+  ],
+  "consoleErrors": [
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+  ],
+  "pageErrors": [],
+  "laneHeaders": [
+    {
+      "text": "操作",
+      "title": ""
+    },
+    {
+      "text": "lane_id\n*\n主键\n运输通道编码",
+      "title": "运输通道唯一编码"
+    },
+    {
+      "text": "origin_site_id\n*\n起点站点",
+      "title": "起点站点编码（须存在于 sites）"
+    },
+    {
+      "text": "dest_site_id\n*\n终点站点",
+      "title": "终点站点编码（须存在于 sites）"
+    },
+    {
+      "text": "transport_mode\n*\n运输方式",
+      "title": "运输方式"
+    },
+    {
+      "text": "vehicle_type\n*\n车型",
+      "title": "车型标识"
+    },
+    {
+      "text": "rate_type\n*\n计费方式",
+      "title": "计费方式"
+    },
+    {
+      "text": "distance_km\n*\n公路里程（km）",
+      "title": "公路里程"
+    },
+    {
+      "text": "capacity_weight_kg\n*\n载重上限（kg）",
+      "title": "车辆载重上限"
+    },
+    {
+      "text": "capacity_volume_m3\n*\n容积上限（m³）",
+      "title": "车辆容积上限"
+    },
+    {
+      "text": "capacity_pallets\n*\n托盘位上限（托盘）",
+      "title": "车辆托盘位上限"
+    },
+    {
+      "text": "min_charge_cny\n*\n最低收费（CNY）",
+      "title": "单票最低收费"
+    },
+    {
+      "text": "fixed_trip_cost_cny\n*\n单程固定费（CNY）",
+      "title": "单程固定成本"
+    },
+    {
+      "text": "rate_per_km_cny\n*\n每公里费率（CNY/km）",
+      "title": "里程费率"
+    },
+    {
+      "text": "rate_per_kg_cny\n*\n每公斤费率（CNY/kg）",
+      "title": "重量费率"
+    },
+    {
+      "text": "transit_hours\n*\n在途时长（小时）",
+      "title": "在途时长"
+    },
+    {
+      "text": "cutoff_time_hhmm\n*\n截单时刻",
+      "title": "每日截单时刻"
+    }
+  ],
+  "sitesHeaders": [
+    {
+      "text": "操作",
+      "title": ""
+    },
+    {
+      "text": "site_id\n*\n主键\n站点编码",
+      "title": "节点唯一编码（业务主键，如 S001 / F001 / D001）"
+    },
+    {
+      "text": "site_name\n*\n站点名称",
+      "title": "直观业务名称"
+    },
+    {
+      "text": "site_type\n*\n站点类型",
+      "title": "节点角色"
+    },
+    {
+      "text": "latitude\n*\n纬度（°）",
+      "title": "地理纬度（GIS 与 LMO 必需）"
+    },
+    {
+      "text": "longitude\n*\n经度（°）",
+      "title": "地理经度"
+    },
+    {
+      "text": "timezone\n*\n时区",
+      "title": "IANA 时区标识（如 Asia/Shanghai、UTC）；由统一校验服务按本机 IANA 时区库校验"
+    },
+    {
+      "text": "open_hours_json\n营业时间 JSON",
+      "title": "分作业类型营业时间窗，必须是合法 JSON"
+    },
+    {
+      "text": "dock_gates_count\n装卸月台数",
+      "title": "月台门数量（LMO 月台约束）"
+    },
+    {
+      "text": "city\n城市",
+      "title": "城市（持久化扩展列，字典未定义业务规则）"
+    },
+    {
+      "text": "region\n区域",
+      "title": "区域（持久化扩展列，字典未定义业务规则）"
+    },
+    {
+      "text": "country\n国家",
+      "title": "国家（持久化扩展列，字典未定义业务规则）"
+    }
+  ]
+}

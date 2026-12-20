@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
@@ -224,11 +225,53 @@ def test_cross_field_rules_block() -> None:
     assert order_report.blocking is True
 
 
-def test_conditional_rule_is_warning_only() -> None:
-    _, report = coerce_rows("transport_lanes", [{**LANE_OK, "capacity_weight_kg": 0.0}])
+def test_ftl_zero_capacity_is_blocking_error() -> None:
+    """FTL 零载重已由 WARNING 升级为 ERROR（2026-12-20 决策），阻断保存/确认/运行。"""
+    rule = reg.get_table("transport_lanes").conditional_rules[0]
+    assert rule.when_field == "transport_mode" and rule.when_equals == "FTL"
+    assert rule.severity == reg.ERROR
+
+    df, report = coerce_rows("transport_lanes", [{**LANE_OK, "capacity_weight_kg": 0.0}])
     assert _codes(report) == ["E_CONDITIONAL"]
-    assert report.warnings and not report.errors
-    assert report.blocking is False  # WARNING 不阻断保存
+    assert report.errors and not report.warnings
+    assert report.blocking is True  # ERROR 阻断保存
+    assert df.empty  # 含 ERROR 的行不进入规范化结果
+
+
+def test_timezone_requires_iana_identifier() -> None:
+    """timezone 接入 IANA 校验：非法标识产出稳定错误码 E_TIMEZONE 并阻断。"""
+    field = reg.get_field("sites", "timezone")
+    assert field is not None and field.validator == "iana_timezone"
+    assert reg.ERROR_CODES["E_TIMEZONE"].default_severity == reg.ERROR
+
+    ok_df, ok_report = coerce_rows(
+        "sites",
+        [
+            {**SITE_OK, "site_id": "S_TZ1", "timezone": "Asia/Shanghai"},
+            {**SITE_OK, "site_id": "S_TZ2", "timezone": "UTC"},
+            {**SITE_OK, "site_id": "S_TZ3", "timezone": "  Asia/Shanghai  "},  # 首尾空白先被规范化
+        ],
+    )
+    assert ok_report.blocking is False
+    assert list(ok_df["timezone"]) == ["Asia/Shanghai", "UTC", "Asia/Shanghai"]
+
+    bad_rows = [
+        {**SITE_OK, "site_id": "S_BAD1", "timezone": "CST"},
+        {**SITE_OK, "site_id": "S_BAD2", "timezone": "asia/shanghai"},  # IANA 标识区分大小写
+        {**SITE_OK, "site_id": "S_BAD3", "timezone": "Asia/Beijing"},
+        {**SITE_OK, "site_id": "S_BAD4", "timezone": "UTC+8"},
+    ]
+    bad_df, bad_report = coerce_rows("sites", bad_rows)
+    assert bad_df.empty  # 含 ERROR 的行整批不进入规范化结果
+    assert [i.code for i in bad_report.errors] == ["E_TIMEZONE"] * 4
+    assert all(i.field == "timezone" for i in bad_report.errors)
+    assert [i.row_index for i in bad_report.errors] == [0, 1, 2, 3]
+    assert bad_report.blocking is True
+
+    # 契约层只执行同一规则，不维护第二份定义
+    with pytest.raises(ValueError):
+        SiteRecord(**{**SITE_OK, "timezone": "CST"})
+    assert SiteRecord(**{**SITE_OK, "timezone": "Asia/Shanghai"}).timezone == "Asia/Shanghai"
 
 
 def test_foreign_keys_and_bundle_level_validation() -> None:
@@ -371,6 +414,8 @@ def test_validate_value_executes_single_field_rule() -> None:
     assert [i.code for i in validate_value("sites", "open_hours_json", "{bad}")] == ["E_FORMAT"]
     assert validate_value("sites", "open_hours_json", '{"a": 1}') == []
     assert [i.code for i in validate_value("products", "base_unit", "ton")] == ["E_ENUM"]
+    assert [i.code for i in validate_value("sites", "timezone", "CST")] == ["E_TIMEZONE"]
+    assert validate_value("sites", "timezone", "Asia/Shanghai") == []
     assert validate_value("bom", "anything", 1) == []  # 未登记表不产生问题
 
 
@@ -511,12 +556,20 @@ def test_cross_table_audit_is_skipped_when_row_errors_exist(studio_client) -> No
     assert "E_FK_NOT_FOUND" not in codes
 
 
-def test_warning_does_not_block_save(studio_client) -> None:
+def test_warning_does_not_block_save(studio_client, monkeypatch) -> None:
+    """WARNING 不阻断保存；首期已无 WARNING 级业务规则，故临时降级 FTL 条件规则来验证该语义。"""
     client, scenario_id, _ = studio_client
+    lanes_rule = reg.get_table("transport_lanes")
+    downgraded = replace(
+        lanes_rule,
+        conditional_rules=tuple(replace(r, severity=reg.WARNING) for r in lanes_rule.conditional_rules),
+    )
+    monkeypatch.setitem(reg.TABLES, "transport_lanes", downgraded)
+
     url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/transport_lanes"
     rows = client.get(f"{url}?limit=5000").json()["rows"]
     rows[0]["transport_mode"] = "FTL"
-    rows[0]["capacity_weight_kg"] = 0.0  # 触发条件规则 WARNING
+    rows[0]["capacity_weight_kg"] = 0.0  # 触发条件规则（本次临时降级为 WARNING）
 
     dry = client.put(url, json={"rows": rows, "dry_run": True, "write_back_csv": False})
     assert dry.status_code == 200
@@ -536,3 +589,77 @@ def test_warning_does_not_block_save(studio_client) -> None:
         (i["table"], i["row_id"], i["field"], i["code"], i["message"]) for i in body["report"]["issues"]
     ]
     assert len(fingerprints) == len(set(fingerprints))
+
+
+# ---------------------------------------------------------------------------
+# 9. 回写 CSV：未登记列（如 demand_wave）不得被静默删除
+# ---------------------------------------------------------------------------
+def _demand_orders_csv(client) -> Path:
+    projects = client.get("/api/projects").json()["projects"]
+    case_dir = next(p["case_dir"] for p in projects if p["project_id"] == "sandbox_24w")
+    return Path(case_dir) / "base" / "customer_demand_orders.csv"
+
+
+def test_csv_write_back_preserves_unregistered_columns(studio_client) -> None:
+    """回写 base/customer_demand_orders.csv 时必须保留未登记列 demand_wave，新增行该列留空。"""
+    client, scenario_id, _ = studio_client
+    url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+    rows = client.get(f"{url}?limit=5000").json()["rows"]
+    assert rows, "sandbox_24w 应包含客户需求订单"
+
+    csv_file = _demand_orders_csv(client)
+    before = pd.read_csv(csv_file, dtype=str, keep_default_na=False)
+    assert "demand_wave" in before.columns, "案例 CSV 含未登记列 demand_wave"
+    wave_before = dict(zip(before["trace_id"], before["demand_wave"]))
+    edited_trace = rows[0]["trace_id"]
+    new_qty = float(rows[0]["order_qty"]) + 1.0
+
+    # 1) 改数量后回写：未登记列与列顺序原样保留，登记列按新值落盘
+    rows[0]["order_qty"] = new_qty
+    saved = client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["written_csv_path"]
+
+    after = pd.read_csv(csv_file, dtype=str, keep_default_na=False)
+    assert list(after.columns) == list(before.columns)
+    assert dict(zip(after["trace_id"], after["demand_wave"])) == wave_before
+    assert float(after.loc[after["trace_id"] == edited_trace, "order_qty"].iloc[0]) == pytest.approx(new_qty)
+
+    # 2) 新增行回写：未登记列留空，其余行保持原值
+    new_row = copy.deepcopy(rows[0])
+    new_row["trace_id"] = "TRACE_WRITE_BACK_NEW"
+    resp_new = client.put(url, json={"rows": rows + [new_row], "dry_run": False, "write_back_csv": True})
+    assert resp_new.status_code == 200, resp_new.text
+
+    after_new = pd.read_csv(csv_file, dtype=str, keep_default_na=False)
+    assert "demand_wave" in after_new.columns
+    new_lines = after_new[after_new["trace_id"] == "TRACE_WRITE_BACK_NEW"]
+    assert len(new_lines) == 1
+    assert new_lines.iloc[0]["demand_wave"] == ""
+    wave_after = dict(zip(after_new["trace_id"], after_new["demand_wave"]))
+    for trace_id, wave in wave_before.items():
+        assert wave_after[trace_id] == wave
+
+
+def test_csv_write_back_blocked_when_unregistered_columns_cannot_be_aligned(studio_client) -> None:
+    """现有 CSV 主键重复导致未登记列无法对齐时，必须显式阻止回写（400）且不改动磁盘文件。"""
+    client, scenario_id, _ = studio_client
+    url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+    rows = client.get(f"{url}?limit=5000").json()["rows"]
+    csv_file = _demand_orders_csv(client)
+
+    broken = pd.read_csv(csv_file, dtype=str, keep_default_na=False)
+    broken.loc[1, "trace_id"] = broken.loc[0, "trace_id"]  # 制造重复主键
+    broken.to_csv(csv_file, index=False, encoding="utf-8")
+    broken_text = csv_file.read_text(encoding="utf-8")
+
+    resp = client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "未登记列" in detail and "重复主键" in detail
+    assert csv_file.read_text(encoding="utf-8") == broken_text  # 文件未被改写
+
+    # 工程库同样不得被写入（异常发生在提交之前）
+    after_rows = client.get(f"{url}?limit=5000").json()["rows"]
+    assert after_rows == rows
+

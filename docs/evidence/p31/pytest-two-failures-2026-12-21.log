@@ -1,0 +1,193 @@
+.....FF                                                                  [100%]
+================================== FAILURES ===================================
+__________________ test_simio_live_mcp_readonly_safety_gate ___________________
+
+    @contextlib.contextmanager
+    def map_httpcore_exceptions() -> typing.Iterator[None]:
+        global HTTPCORE_EXC_MAP
+        if len(HTTPCORE_EXC_MAP) == 0:
+            HTTPCORE_EXC_MAP = _load_httpcore_exceptions()
+        try:
+>           yield
+
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpx\_transports\default.py:101: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpx\_transports\default.py:250: in handle_request
+    resp = self._pool.handle_request(req)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpcore\_sync\connection_pool.py:256: in handle_request
+    raise exc from None
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpcore\_sync\connection_pool.py:236: in handle_request
+    response = connection.handle_request(
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpcore\_sync\connection.py:101: in handle_request
+    raise exc
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpcore\_sync\connection.py:78: in handle_request
+    stream = self._connect(request)
+             ^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpcore\_sync\connection.py:124: in _connect
+    stream = self._network_backend.connect_tcp(**kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpcore\_backends\sync.py:207: in connect_tcp
+    with map_exceptions(exc_map):
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\contextlib.py:155: in __exit__
+    self.gen.throw(value)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+map = {<class 'TimeoutError'>: <class 'httpcore.ConnectTimeout'>, <class 'OSError'>: <class 'httpcore.ConnectError'>}
+
+    @contextlib.contextmanager
+    def map_exceptions(map: ExceptionMapping) -> typing.Iterator[None]:
+        try:
+            yield
+        except Exception as exc:  # noqa: PIE786
+            for from_exc, to_exc in map.items():
+                if isinstance(exc, from_exc):
+>                   raise to_exc(exc) from exc
+E                   httpcore.ConnectError: [WinError 10061] 由于目标计算机积极拒绝，无法连接。
+
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpcore\_exceptions.py:14: ConnectError
+
+The above exception was the direct cause of the following exception:
+
+    @pytest.mark.simio_live
+    def test_simio_live_mcp_readonly_safety_gate() -> None:
+        """只读实连验证：检查本机 localhost:51310 安全门禁绝不会污染未声明契约的模型。"""
+        bundle = load_case_scenario(SANDBOX_CASE, "baseline")
+        orders = _make_sample_orders(bundle, "RUN_LIVE_SMOKE").head(2)
+        tp = SimioMcpTransport(expected_contract_version="__NO_SUCH_VERSION__")
+        pkg = build_isa95_package(bundle, orders, {"run_id": "RUN_LIVE_SMOKE"})
+        with pytest.raises(SimioSafetyGateError):
+>           tp.execute(pkg)
+
+tests\test_m51_simio_adapter.py:618: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+engine\adapters\simio_transports.py:454: in execute
+    return _run_with_client(client)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+engine\adapters\simio_transports.py:288: in _run_with_client
+    self._rpc(
+engine\adapters\simio_transports.py:157: in _rpc
+    resp = client.post(self.endpoint_url, headers=headers, json=payload)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpx\_client.py:1144: in post
+    return self.request(
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpx\_client.py:825: in request
+    return self.send(request, auth=auth, follow_redirects=follow_redirects)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpx\_client.py:914: in send
+    response = self._send_handling_auth(
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpx\_client.py:942: in _send_handling_auth
+    response = self._send_handling_redirects(
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpx\_client.py:979: in _send_handling_redirects
+    response = self._send_single_request(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpx\_client.py:1014: in _send_single_request
+    response = transport.handle_request(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpx\_transports\default.py:249: in handle_request
+    with map_httpcore_exceptions():
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\contextlib.py:155: in __exit__
+    self.gen.throw(value)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    @contextlib.contextmanager
+    def map_httpcore_exceptions() -> typing.Iterator[None]:
+        global HTTPCORE_EXC_MAP
+        if len(HTTPCORE_EXC_MAP) == 0:
+            HTTPCORE_EXC_MAP = _load_httpcore_exceptions()
+        try:
+            yield
+        except Exception as exc:
+            mapped_exc = None
+    
+            for from_exc, to_exc in HTTPCORE_EXC_MAP.items():
+                if not isinstance(exc, from_exc):
+                    continue
+                # We want to map to the most specific exception we can find.
+                # Eg if `exc` is an `httpcore.ReadTimeout`, we want to map to
+                # `httpx.ReadTimeout`, not just `httpx.TimeoutException`.
+                if mapped_exc is None or issubclass(to_exc, mapped_exc):
+                    mapped_exc = to_exc
+    
+            if mapped_exc is None:  # pragma: no cover
+                raise
+    
+            message = str(exc)
+>           raise mapped_exc(message) from exc
+E           httpx.ConnectError: [WinError 10061] 由于目标计算机积极拒绝，无法连接。
+
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\httpx\_transports\default.py:118: ConnectError
+________________ test_pure_distribution_network_all_pipelines _________________
+
+tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-651/test_pure_distribution_network0')
+
+    def test_pure_distribution_network_all_pipelines(tmp_path: Path) -> None:
+        """在纯分销零工厂工程上端到端验证 DES 5 实验、S&OP、快循环+VRP、GFA 与 AI 治理。"""
+        cases_dir = tmp_path / "cases"
+        cases_dir.mkdir(parents=True, exist_ok=True)
+        examples_dir = cases_dir / "examples"
+        examples_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(SANDBOX_EXAMPLE_DIR, examples_dir / "sandbox_24w")
+    
+        cfg = AppConfig(
+            root_dir=ROOT_DIR,
+            project_db=tmp_path / "project.sqlite",
+            cases_dir=cases_dir,
+            runs_dir=tmp_path / "runs",
+            exports_dir=tmp_path / "exports",
+            ui_dist_dir=tmp_path / "no_dist",
+            auto_bootstrap=True,
+            examples_dir=examples_dir,
+        )
+    
+        with TestClient(create_app(cfg)) as client:
+            r_create = client.post(
+                "/api/projects",
+                json={
+                    "project_id": "dist_e2e",
+                    "template_id": "distribution_only",
+                    "description": "步骤 4 纯分销全管线回归",
+                    "horizon_weeks": 12,
+                },
+            )
+            assert r_create.status_code == 200, r_create.text
+            pid = r_create.json()["project_id"]
+            sid = r_create.json()["scenarios"][0]
+            bundle = load_bundle_from_db(cfg.project_db, pid, sid)
+            assert bundle.production_lines.empty
+            assert bundle.bom.empty
+    
+            # 1. DES 单次 + 参数变化 + 寻优 + 风险预设与随机风险分析 + 场景对比
+            r_des = client.post(
+                "/api/des/run",
+                json={"project_id": pid, "scenario_id": sid, "replications": 2, "seed": 42},
+            )
+            assert r_des.status_code == 200, r_des.text
+            des_data = r_des.json()
+            des_run_id = des_data["run_id"]
+            assert des_data["conservation_audit"]["passed"] is True
+            assert des_data["pnl_balanced"] is True
+            assert des_data["pnl"]["Inventory Spend"] > 0
+            assert des_data["pnl"]["Profit"] > 0
+>           assert des_data["service_level_summary"]["otif"] >= 0.90
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           KeyError: 'otif'
+
+tests\test_pure_distribution_pipelines.py:70: KeyError
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_m51_simio_adapter.py::test_simio_live_mcp_readonly_safety_gate
+FAILED tests/test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines

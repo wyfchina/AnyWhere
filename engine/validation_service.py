@@ -17,8 +17,10 @@ import json
 import logging
 import math
 import re
+import zoneinfo
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any, Iterable, Mapping, Sequence
 
 import pandas as pd
@@ -41,6 +43,7 @@ ROW_LEVEL_CODES: tuple[str, ...] = (
     "E_ENUM",
     "E_RANGE",
     "E_FORMAT",
+    "E_TIMEZONE",
     "E_DUPLICATE_KEY",
     "E_CROSS_FIELD",
     "E_CONDITIONAL",
@@ -241,6 +244,52 @@ def _code_spec(code: str) -> reg.ErrorCodeSpec:
 
 
 # ---------------------------------------------------------------------------
+# 声明式校验器执行器
+# ---------------------------------------------------------------------------
+# 规则**定义**在规范字段模型（``FieldRule.validator``），本模块只负责**执行**：
+# 这里维护的是"校验器标识 -> 执行函数"的实现表，不承载任何业务阈值或取值范围。
+@lru_cache(maxsize=1)
+def _iana_timezones() -> frozenset[str]:
+    """本机 IANA 时区库（``tzdata``）中的全部时区标识；只加载一次。"""
+    try:
+        return frozenset(zoneinfo.available_timezones())
+    except zoneinfo.ZoneInfoNotFoundError as exc:  # pragma: no cover - 依赖缺失
+        raise RuntimeError(
+            "无法加载 IANA 时区库，无法执行 timezone 校验：请先安装 tzdata（pip install tzdata）"
+        ) from exc
+
+
+def _exec_iana_timezone(value: str) -> tuple[str, str] | None:
+    if value in _iana_timezones():
+        return None
+    return (
+        "E_TIMEZONE",
+        f"时区（timezone）取值 {value!r} 不是有效的 IANA 时区标识（需形如 Asia/Shanghai、UTC，区分大小写）",
+    )
+
+
+#: 校验器标识 -> 执行函数；执行函数返回 ``(稳定错误码, 消息)``，通过时返回 ``None``。
+_VALIDATORS = {
+    "iana_timezone": _exec_iana_timezone,
+}
+
+
+def _assert_declared_validators_implemented() -> None:
+    """规范字段模型声明的校验器必须都有实现；缺失时在导入期失败，避免规则被静默跳过。"""
+    missing = [
+        f"{table.name}.{f.name}={f.validator!r}"
+        for table in reg.TABLES.values()
+        for f in table.fields
+        if f.validator and f.validator not in _VALIDATORS
+    ]
+    if missing:
+        raise NotImplementedError("规范字段模型声明了未实现的校验器：" + ", ".join(missing))
+
+
+_assert_declared_validators_implemented()
+
+
+# ---------------------------------------------------------------------------
 # 单条记录校验（字段级 + 跨字段 + 条件）
 # ---------------------------------------------------------------------------
 def _validate_record(
@@ -369,6 +418,14 @@ def _validate_record(
                 f"{f.display_name}（{f.name}）格式不符：{f.pattern_hint or f.pattern}，实际为 {value!r}",
                 f.severity,
             )
+
+        if f.validator and isinstance(value, str):
+            executor = _VALIDATORS.get(f.validator)
+            if executor is not None:
+                result = executor(value)
+                if result is not None:
+                    code, message = result
+                    add(f.name, code, message, f.severity, _code_spec(code).hint)
 
     # 跨字段规则
     for cfr in rule.cross_field_rules:

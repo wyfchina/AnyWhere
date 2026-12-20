@@ -662,6 +662,68 @@ def _resolve_safe_base_csv_path(case_dir_str: str, table_name: str) -> Path:
     return target
 
 
+def _merge_unregistered_csv_columns(
+    target_csv: Path,
+    coerced_df: pd.DataFrame,
+    table_name: str,
+) -> pd.DataFrame:
+    """回写 ``base/*.csv`` 时保留规范字段模型/ORM 未登记的列，避免静默丢字段。
+
+    - 未登记列（如 ``demand_wave``）以磁盘现有 CSV 的原始文本为准，只读、不接受提交行覆盖，
+      与行级 ``I_UNKNOWN_FIELD``（“未登记字段已忽略”）口径一致；
+    - 已纳入规范字段模型的表按 ``key_fields`` 对齐，新增行该列留空；
+    - 未纳入首期的表在行数一致时按位置对齐；
+    - 无法安全对齐时抛出 ``ValueError`` 阻止回写（宁可不写，也不删列）。
+    """
+    if not target_csv.is_file():
+        return coerced_df
+    try:
+        existing = pd.read_csv(target_csv, encoding="utf-8", dtype=str, keep_default_na=False)
+    except Exception as exc:  # noqa: BLE001 - 读取失败必须显式阻断，不能静默丢列
+        raise ValueError(f"回写 CSV 前无法读取现有文件 {target_csv.name}：{exc}") from exc
+
+    extra_cols = [c for c in existing.columns if c not in coerced_df.columns]
+    if not extra_cols:
+        return coerced_df
+
+    out = coerced_df.copy()
+    key_fields: tuple[str, ...] = ()
+    if registry.has_table(table_name):
+        key_fields = tuple(registry.get_table(table_name).key_fields)
+
+    aligned = False
+    if key_fields and all(k in existing.columns and k in coerced_df.columns for k in key_fields):
+        lookup: dict[tuple[str, ...], dict[str, str]] = {}
+        for rec in existing.to_dict("records"):
+            key = tuple(str(rec[f]).strip() for f in key_fields)
+            if key in lookup:
+                raise ValueError(
+                    f"回写 CSV 时无法按主键 {list(key_fields)} 对齐未登记列 {extra_cols}："
+                    f"现有文件 {target_csv.name} 存在重复主键 {key}"
+                )
+            lookup[key] = {c: rec[c] for c in extra_cols}
+        coerced_records = coerced_df.to_dict("records")
+        for col in extra_cols:
+            out[col] = [
+                lookup.get(tuple(str(rec[f]).strip() for f in key_fields), {}).get(col, "")
+                for rec in coerced_records
+            ]
+        aligned = True
+    elif len(existing) == len(coerced_df):
+        for col in extra_cols:
+            out[col] = existing[col].tolist()
+        aligned = True
+
+    if not aligned:
+        raise ValueError(
+            f"回写 CSV 时无法安全保留未登记列 {extra_cols}（缺少主键 {list(key_fields)} 且行数不一致），已阻止回写"
+        )
+
+    ordered = [c for c in existing.columns if c in out.columns]
+    ordered += [c for c in out.columns if c not in existing.columns]
+    return out[ordered]
+
+
 def update_scenario_table_in_db(
     db_url_or_path: str | Path,
     project_id: str,
@@ -750,7 +812,8 @@ def update_scenario_table_in_db(
                 )
             )
             if write_back_csv and target_csv is not None:
-                coerced_df.to_csv(target_csv, index=False, encoding="utf-8")
+                out_df = _merge_unregistered_csv_columns(target_csv, coerced_df, table_name)
+                out_df.to_csv(target_csv, index=False, encoding="utf-8")
                 written_csv_path = str(target_csv)
                 if edit_row is not None:
                     session.delete(edit_row)

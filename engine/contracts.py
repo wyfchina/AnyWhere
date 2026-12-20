@@ -80,6 +80,18 @@ class SiteRecord(BaseModel):
                 raise ValueError(issues[0].message)
         return cleaned
 
+    @field_validator("timezone", mode="before")
+    @classmethod
+    def _validate_timezone(cls, value: Any) -> Any:
+        """时区规则由规范字段模型声明（``validator="iana_timezone"``），此处只执行不另立规则。"""
+        if _is_nan(value):
+            return value
+        cleaned = str(value).strip()
+        issues = _validate_value("sites", "timezone", cleaned)
+        if issues:
+            raise ValueError(issues[0].message)
+        return cleaned
+
     @field_validator("dock_gates_count", mode="before")
     @classmethod
     def _validate_dock_gates(cls, value: Any) -> int | None:

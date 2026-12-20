@@ -1,10 +1,50 @@
 # P3.1 交付说明 · 规范字段模型 + 统一校验服务
 
-- 日期：2026-12-20
-- 仓库 / 分支 / 基线：`C:\AI\GPT\Anylo` · `codex/continued-development` · `1652c58`
+- 日期：2026-12-20（2026-12-21 规则修订，见 §0）
+- 仓库 / 分支 / 基线：`C:\AI\GPT\Anylo` · `codex/continued-development` · 基线提交 `14fa3e1`（2026-12-20 22:06，P3.1 工作树基线）；修订前基线 `1652c58`
 - 决策依据：Q1-A（六类实体）、Q2-A（S&OP 四表不纳入首期）、Q6-A（落点 `engine/schema_registry.py`）、Q8-A（零破坏迁移）；评审定稿的运行门禁硬阻断、严重级别语义与冲突整批拒绝
-- 状态：**已实现，未提交**（工作树 133 行改动，其中 52 项未跟踪；`git diff --stat` = 81 files, +7626/-2690）
-- 证据目录：`docs/evidence/p31/`（9 张浏览器截图 + 2 份断言 JSON）
+- 状态：**已实现、待独立验收**（2026-12-20 交付；2026-12-21 规则修订与回写保护已随本次提交纳入仓库）
+- 证据目录：`docs/evidence/p31/`（12 张浏览器截图 + 3 份断言 JSON + 数据体检 JSON + 全量复跑日志）
+
+---
+
+## 0. 修订记录（2026-12-21）
+
+本轮在 P3.1 已交付基础上做规则修订、回写保护与评审意见处理；改动随本次提交纳入仓库（提交信息：`feat(p3.1): tighten product/timezone/FTL rules, preserve unregistered CSV columns`）。
+
+### 0.1 规则修订
+
+| 项 | 修订前 | 修订后 |
+|---|---|---|
+| `products.unit_weight_kg / unit_volume_m3 / units_per_pallet` | `>= 0` | `> 0`（data-dictionary §2.2 口径，见 C1） |
+| `sites.timezone` | 无格式约束 | IANA 校验（`FieldRule.validator="iana_timezone"`，稳定错误码 `E_TIMEZONE`，`ERROR`，区分大小写） |
+| `transport_lanes` FTL 零载重条件规则 | `WARNING`（不阻断） | `ERROR`（阻断保存 / 确认 / 运行） |
+
+实现要点：规则仍只定义在 `engine/schema_registry.py`；`engine/validation_service.py` 新增 `_iana_timezones()`（`zoneinfo.available_timezones()`，`lru_cache`）、`_exec_iana_timezone()`、`_VALIDATORS`（标识 → 执行函数表）与导入期一致性校验 `_assert_declared_validators_implemented()`（声明了未实现的校验器即失败，避免规则被静默跳过）；`engine/contracts.SiteRecord` 新增 `timezone` 的 before-validator 并委托 `validate_value`，契约不维护第二份规则；`pyproject.toml` 增加 `tzdata>=2024.1`；`web/ui/src/api/types.ts` 的 `TableColumnSchema` 增加 `validator?: string | null`。
+
+### 0.2 数据体检（只读，无修复）
+
+`scripts/p31_data_health_scan.py`（规则口径全部取自 registry；工程库用 `file:…?mode=ro` 只读 URI，避免 `create_all` 写入）：扫描 10 个案例包（`cases/benchmarks/*`、`cases/examples/sandbox_24w`、`cases/LOK_223`）与 `output/project.sqlite` 的 3 个场景（sandbox_24w / SIM、Mitigation、Shock）。三类违规（products 非正值、FTL 零载重、非 IANA timezone）**均为 0 条**，因此数据修复为空操作。报告：`docs/evidence/p31/data-health-2026-12-21.json`。
+
+### 0.3 回写 CSV 保留未登记列（评审 P1 · `demand_wave`）
+
+`customer_demand_orders.csv` 含 `demand_wave` 列，但规范字段模型与 ORM 的 `demand_orders` 只有 6 列；原实现回写时用只含 registry 列的规范化数据框覆盖 CSV，会静默删除该列。
+
+裁决（用户 2026-12-21 确认，方案 A）：`engine/storage/repository.py` 新增 `_merge_unregistered_csv_columns()`，回写 `base/*.csv` 时把未登记列按主键对齐原样带回，新增行该列留空；未登记列只读、不接受提交行覆盖（与 `I_UNKNOWN_FIELD`“未登记字段已忽略”口径一致）；列顺序保持原 CSV 顺序；无法安全对齐（现有 CSV 缺主键且行数不一致，或主键重复）时抛 `ValueError` → API 400，且不改动磁盘文件、不写入工程库。不改 schema、无迁移（符合 Q8-A）。回归测试 2 项见 §5.2。
+
+### 0.4 评审意见处理
+
+| 评审项 | 处理 |
+|---|---|
+| P1 运行门禁“仍要运行”逃生舱 | 按硬阻断实现，P3.1 不提供运行入口；UI 实测存在 ERROR 时“保存入库”被阻断（`11-save-blocked-ftl.png`） |
+| P1 schema 权威不统一 | 规范字段模型为规则唯一定义来源，校验器只执行、契约只派生（§4） |
+| P1 首期范围与阶段状态矛盾 | Q1-A / Q2-A 已裁决；本文件与 `implementation-plan.md` 状态统一为“已实现、待独立验收” |
+| P1 `demand_wave` 回写丢字段 | 见 §0.3 |
+| P2 迁移建议不充分 | 本轮无 DDL；`create_all` 不会给已有表加列的限制已在 handoff 中修订 |
+| P2 校验级别与冲突行为不可执行 | §4 固化阻断语义；主键冲突整批拒绝 |
+| P2 工作树数字易过期 | 本文件不再记录未提交改动计数 |
+| P2 候选数量证据过时（1140 / 608） | 已用最终代码重采，见 §6.3 |
+| P2 基线失败证据不可复核 | 结论限定为“本次复跑观察结果”，并保存复跑日志（§5.5） |
 
 ---
 
@@ -29,7 +69,24 @@
 | 15 | `docs/evidence/p31/` | 新增 | 浏览器截图 9 张 + `ui-evidence-run1.json` / `ui-evidence-run2.json` |
 | — | `web/ui/tsconfig.app.tsbuildinfo` | 副作用 | `npm run build` 引起的构建产物变化（被 git 跟踪） |
 
-**未产生**：任何 DDL（Q8-A 零破坏，本切片不新增表/列）、schema 版本标记、git 提交。
+**未产生**：任何 DDL（Q8-A 零破坏，本切片不新增表/列）、schema 版本标记。
+
+### 1.1 本轮变更（2026-12-21 规则修订与回写保护）
+
+| # | 文件 | 类型 | 关键内容 |
+|---|---|---|---|
+| 16 | `engine/schema_registry.py` | 修改 | `FieldRule.validator`（声明式校验器标识）；`sites.timezone` 声明 `validator="iana_timezone"`；FTL 条件规则 `severity=ERROR`；新增稳定错误码 `E_TIMEZONE`；`describe_table` 输出 `validator` |
+| 17 | `engine/validation_service.py` | 修改 | `_iana_timezones()` / `_exec_iana_timezone()` / `_VALIDATORS` / 导入期 `_assert_declared_validators_implemented()`；`_validate_record` 在 pattern 之后执行字段级 `validator`；`ROW_LEVEL_CODES` 含 `E_TIMEZONE` |
+| 18 | `engine/contracts.py` | 修改 | `SiteRecord` 新增 `timezone` 的 `field_validator(mode="before")`，只委托 `_validate_value("sites","timezone",…)` |
+| 19 | `engine/storage/repository.py` | 修改 | 新增 `_merge_unregistered_csv_columns()`；`update_scenario_table_in_db` 回写 CSV 时改为写出“登记列 + 按主键对齐的未登记列”，无法对齐时抛 `ValueError` 阻止回写（见 §0.3） |
+| 20 | `pyproject.toml` | 修改 | 依赖增加 `tzdata>=2024.1`（IANA 时区库） |
+| 21 | `web/ui/src/api/types.ts` | 修改 | `TableColumnSchema` 增加 `validator?: string \| null` |
+| 22 | `tests/test_p31_input_validation.py` | 修改 | 由 19 项增至 **22 项**：新增 `test_ftl_zero_capacity_is_blocking_error`、`test_timezone_requires_iana_identifier`、`test_csv_write_back_preserves_unregistered_columns`、`test_csv_write_back_blocked_when_unregistered_columns_cannot_be_aligned`；`test_conditional_rule_is_warning_only` 改为 `test_warning_does_not_block_save`（用 `monkeypatch` 临时降级 FTL 规则验证 WARNING 不阻断）；`test_validate_value_executes_single_field_rule` 增补 timezone 断言 |
+| 23 | `scripts/p31_data_health_scan.py` | 新建 | 只读数据体检脚本（规则口径取自 registry，支持 `--json`） |
+| 24 | `docs/evidence/p31/` | 新增 | `data-health-2026-12-21.json`、`ui-evidence-run3.json`、`10-lanes-ftl-error.png`、`11-save-blocked-ftl.png`、`12-sites-timezone-error.png`、全量复跑日志 |
+| 25 | `docs/implementation-plan.md` | 修改 | P3.1 状态与下一步统一为“已实现、待独立验收”，新增 2026-12-21 修订小节 |
+
+**仍未产生**：任何 DDL、schema 版本标记。
 
 ---
 
@@ -46,7 +103,7 @@ registry 字段与 ORM 列在 5 张首期表上**一一对应（双向差集为�
 | site_type | 站点类型 | string | 是 | enum `SUPPLIER/FACTORY/DC/CROSS_DOCK/CUSTOMER` | — | 是 |
 | latitude | 纬度 | float | 是 | `[-90, 90]` | ° | 是 |
 | longitude | 经度 | float | 是 | `[-180, 180]` | ° | 是 |
-| timezone | 时区 | string | 是 | 仅必填（不校验 IANA 库） | — | 是 |
+| timezone | 时区 | string | 是 | IANA 校验（`validator="iana_timezone"`，稳定错误码 `E_TIMEZONE`，`ERROR`，区分大小写） | — | 是 |
 | open_hours_json | 营业时间 JSON | json | 否 | 必须为合法 JSON | — | 是 |
 | dock_gates_count | 装卸月台数 | int | 否 | `>= 0` | — | 是 |
 | city / region / country | 城市 / 区域 / 国家 | string | 否 | — | — | 是 |
@@ -79,7 +136,7 @@ registry 字段与 ORM 列在 5 张首期表上**一一对应（双向差集为�
 | transit_hours | 在途时长 | float | 是 | `>= 0` | 小时 |
 | cutoff_time_hhmm | 截单时刻 | string | 是 | 正则 `^([01]?\d|2[0-3]):[0-5]\d$` | — |
 
-条件规则：`transport_mode == FTL` 且 `capacity_weight_kg <= 0` → `E_CONDITIONAL`（**WARNING**，不阻断）。
+条件规则：`transport_mode == FTL` 且 `capacity_weight_kg <= 0` → `E_CONDITIONAL`（**ERROR**，阻断保存 / 确认 / 运行；2026-12-21 由 `WARNING` 升级，见 §0.1 与 C5）。
 
 ### 2.4 `inventory_policies` · 库存策略（唯一键 `facility_id + sku_id`；ORM 7 列；CSV `inventory_policies.csv`；sheet 库存策略）
 
@@ -135,7 +192,7 @@ registry 字段与 ORM 列在 5 张首期表上**一一对应（双向差集为�
 | C2 | 枚举来源分散（Excel 列注释、案例数据、字典），ORM 列无 CHECK 约束 | registry 为唯一约束来源；ORM/CSV/Excel 仅作映射 | 新增枚举值需走 registry 登记 |
 | C3 | `demand_orders` 的 data-dictionary 实体含场景维度，ORM 持久化表无 `scenario_id` 列 | registry 按持久化映射建模（6 字段），`source` 注明差异 | 不改表结构（Q8-A） |
 | C4 | 唯一键口径 | `sites.site_id`、`products.sku_id`、`transport_lanes.lane_id`、`demand_orders.trace_id` 单列主键；`inventory_policies` 为 `(facility_id, sku_id)` | 首期冲突**整批拒绝**（无覆盖/跳过/合并） |
-| C5 | FTL 零载重、timezone 时区库 | FTL 零载重仅 `WARNING`；`timezone` 仅必填、不校验 IANA | 需在 P3.2/后续决定是否升级为 ERROR 或接入时区库 |
+| C5 | FTL 零载重、timezone 时区库 | **2026-12-21 裁决**：FTL 零载重由 `WARNING` 升级为 `ERROR`（阻断保存 / 确认 / 运行）；`timezone` 接入 IANA 校验（`E_TIMEZONE`，`ERROR`） | 既有案例包与工程库体检 **0 行违规**（见 §0），无需数据修复；`WARNING` 级业务规则当前为空 |
 | C6 | 未纳入首期的 15 个实体 | 仍由遗留校验器覆盖，问题归集为 `E_LEGACY_RULE`；表级徽标显示“未纳入首期字段模型（遗留校验）” | 规则迁移列第二批 |
 | C7 | `SiteRecord` 字段集小于 registry | registry 为规则权威；契约仅覆盖求解所需子集 | 契约缺字段不产生校验规则 |
 | C8 | 行级报告与跨表体检对同一表**重复计数**（UI 实测发现：同一条 `E_CONDITIONAL` 出现两次） | 合并时对已做行级校验的表丢弃 `ROW_LEVEL_CODES`（字段/跨字段/条件/唯一键/未知列），仅保留外键与遗留口径 | 已修复并加回归断言 |
@@ -148,7 +205,8 @@ registry 字段与 ORM 列在 5 张首期表上**一一对应（双向差集为�
 ## 4. 校验语义（实现口径）
 
 - 严重级别：`ERROR` 阻断保存/确认/运行；`WARNING` 不阻断但必须展示并留痕（当前写应用日志）；`INFO` 仅提示。
-- 稳定错误码：`E_REQUIRED`、`E_TYPE`、`E_ENUM`、`E_RANGE`、`E_FORMAT`、`E_DUPLICATE_KEY`、`E_FK_NOT_FOUND`、`E_CROSS_FIELD`、`E_CONDITIONAL`、`E_LEGACY_RULE`、`I_UNKNOWN_FIELD`。
+- 稳定错误码：`E_REQUIRED`、`E_TYPE`、`E_ENUM`、`E_RANGE`、`E_FORMAT`、`E_TIMEZONE`（2026-12-21 新增）、`E_DUPLICATE_KEY`、`E_FK_NOT_FOUND`、`E_CROSS_FIELD`、`E_CONDITIONAL`、`E_LEGACY_RULE`、`I_UNKNOWN_FIELD`。
+- 声明式校验器：规则**定义**在规范字段模型（`FieldRule.validator`），统一校验服务只维护“标识 → 执行函数”实现表（当前仅 `iana_timezone`）；声明了未实现的校验器时在导入期失败，避免规则被静默跳过。
 - 报告结构：`{table, row_id, field, severity, code, message, hint}` + 0 基 `row_index`（提交顺序），前端据此做单元格定位。
 - 主键/唯一键冲突：首期整批拒绝。
 - 运行门禁：P3.1 不实现运行入口；P3.3 硬阻断，无“仍要运行”开关。
@@ -163,8 +221,8 @@ registry 字段与 ORM 列在 5 张首期表上**一一对应（双向差集为�
 & "C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\python.exe" -m pytest "C:\AI\GPT\Anylo\tests" -v --no-header -p no:cacheprovider --durations=10
 ```
 
-- 改动前基线：全量 114 项，**4 项既有失败**（与本次改动无关）：`test_m41_api.py::test_fastapi_end_to_end_workbench_flow`、`test_m51_simio_adapter.py::test_simio_live_mcp_readonly_safety_gate`、`test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`、`test_routing_and_gfa.py::test_routing_and_gfa_api_endpoints`；其余 110 项通过。
-- 改动后（收集 133 项 = 114 + 新增 19）：**结果见 §5.5**。
+- 历史基线（2026-12-20 记录）：全量 114 项、4 项既有失败（`test_m41_api.py::test_fastapi_end_to_end_workbench_flow`、`test_m51_simio_adapter.py::test_simio_live_mcp_readonly_safety_gate`、`test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`、`test_routing_and_gfa.py::test_routing_and_gfa_api_endpoints`）。**该次基线的命令输出未保存，无法复核**；因此下文所有“既有失败 / 与本次改动无关”的判断，一律限定为**本次复跑观察到的结果**，不再把未能复现的失败永久标记为既有问题。
+- 2026-12-21 复跑（最终代码，含真实 GraphHopper 路由服务）：**实际执行的命令与结果见 §5.5.1**（`-q -u`，136 项 / 134 通过 / 2 失败），日志保存在 `docs/evidence/p31/`（`pytest-full-2026-12-21.log`、`pytest-collect-only-2026-12-21.log`、`pytest-two-failures-2026-12-21.log`）。
 
 ### 5.2 P3.1 专项
 
@@ -172,7 +230,15 @@ registry 字段与 ORM 列在 5 张首期表上**一一对应（双向差集为�
 & "C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\python.exe" -m pytest "C:\AI\GPT\Anylo\tests\test_p31_input_validation.py" -q
 ```
 
-结果：**19 passed**。
+结果（2026-12-21，最终代码）：**22 passed**。较 2026-12-20 的 19 项净增 3 项：新增 `test_ftl_zero_capacity_is_blocking_error`、`test_timezone_requires_iana_identifier`、`test_csv_write_back_preserves_unregistered_columns`、`test_csv_write_back_blocked_when_unregistered_columns_cannot_be_aligned`；原 `test_conditional_rule_is_warning_only` 改写为 `test_warning_does_not_block_save`（首期已无 WARNING 级业务规则，用 `monkeypatch` 临时降级 FTL 条件规则验证语义）。
+
+回写相关回归（与既有回写用例一起复跑）：
+
+```powershell
+& "...\python.exe" -m pytest "C:\AI\GPT\Anylo\tests\test_blackbox_invariants.py" "C:\AI\GPT\Anylo\tests\test_project_templates.py" -q -p no:cacheprovider
+```
+
+结果：**7 passed**（含既有 `write_back_csv=True` 端到端用例）。
 
 ### 5.3 回归修复与复测
 
@@ -196,11 +262,36 @@ registry 字段与 ORM 列在 5 张首期表上**一一对应（双向差集为�
 npm --prefix C:\AI\GPT\Anylo\web\ui run build
 ```
 
-结果：`tsc -b && vite build` 成功（产物写入被 gitignore 的 `web/ui/dist`）。
+结果（2026-12-21，最终代码）：`tsc -b && vite build` 成功，产物写入被 gitignore 的 `web/ui/dist`（`index-D8ifhpyB.js` 等）；本轮新增的 `TableColumnSchema.validator` 通过类型检查。
 
-### 5.5 改动后全量回归最终结果
+### 5.5 全量回归结果
 
-结论：**133 项中 131 项通过、1 项既有失败、1 项因环境阻塞未完成；无新增失败。**
+#### 5.5.1 2026-12-21 复跑（最终代码，权威结果）
+
+命令（仓库根目录、最终工作树）：
+
+```powershell
+& "C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\python.exe" -u -m pytest -q -p no:cacheprovider --durations=10
+```
+
+- 运行时间：2026-12-21 05:23:23 → 06:35:37（约 72 分钟）。日志：`docs/evidence/p31/pytest-full-2026-12-21.log`。
+- 环境：用户启动的 `anylo-graphhopper` 容器（`127.0.0.1:8989`，`/health=OK`，GraphHopper 9.0，profiles `car/truck`），路由测试走**真实算路**（truck 需 `ch.disable=true`）；本轮**未使用**任何模拟路由插件或地址改写。
+- 收集项数：**136**（`pytest --collect-only -q` 逐文件计数合计，见 `docs/evidence/p31/pytest-collect-only-2026-12-21.log`；其中 `tests/test_p31_input_validation.py` 为 22 项）。
+- 结果：**134 通过、2 失败**。进度行显示 `[100%]`，short test summary 仅列出下列 2 项 FAILED。
+  - 如实说明：该日志末尾**缺少 pytest 的最终计数行**（进程在打印 short test summary 后结束）。因此通过/失败计数由进度行（136 项、其中 2 个 `F`）与 collect-only 计数推导，**未**把缺失的那一行当作证据。
+- 失败项（仅表述为**本次复跑观察到的结果**）：
+  1. `tests/test_m51_simio_adapter.py::test_simio_live_mcp_readonly_safety_gate`（`@pytest.mark.simio_live`）：`httpx.ConnectError: [WinError 10061] 由于目标计算机积极拒绝，无法连接`——本机 Simio MCP（`localhost:51310`）无监听，而测试期望 `SimioSafetyGateError`。属外部服务依赖，本轮未触及相关文件。
+  2. `tests/test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`：`tests/test_pure_distribution_pipelines.py:70` 断言 `des_data["service_level_summary"]["otif"]` 触发 `KeyError: 'otif'`。
+  - 两项均已单独复现，输出见 `docs/evidence/p31/pytest-two-failures-2026-12-21.log`。**不**将其标记为"基线既有失败"：2026-12-20 改动前的基线日志未保存，无法复核（见 §5.1）。
+- 路由相关（本轮重点）：`tests/test_routing_and_gfa.py` **5 项全部通过**，含此前因环境阻塞未完成的 `test_routing_and_gfa_api_endpoints`（耗时 2869.97s）；另两项 GFA 测试为 733.04s 与 341.51s。运行期间 GraphHopper 共收到 1766 次 `/route` 请求，其中 51 次带 `calc_points=true`（对应 GIS 折线）。
+- 最慢 10 项（`--durations=10`）：2869.97s / 733.04s / 341.51s（三项路由与 GFA），其后为 41.64s（`test_m41_api.py::test_fastapi_end_to_end_workbench_flow`）等，其余均 < 45s。
+- 结论：P3.1 相关测试（22 项专项、回写回归 7 项，以及全量中对应文件）在最终工作树上全部通过；全量未出现 P3.1 相关失败。
+
+#### 5.5.2 2026-12-20 历史记录（v3 停跑与路由阻塞；已被 §5.5.1 取代）
+
+> 本节为**历史背景**，不作为验收依据；其中"基线既有失败"的表述沿用当时记录，因改动前基线日志未保存而**不可复核**，请以 §5.5.1 的口径为准。2026-12-21 复跑中 `test_routing_and_gfa_api_endpoints` 已通过（真实 GraphHopper），该阻塞已消除。
+
+结论（2026-12-20 记录）：**133 项中 131 项通过、1 项既有失败、1 项因环境阻塞未完成；无新增失败。**
 
 | 范围 | 项数 | 结果 |
 |---|---|---|
@@ -253,6 +344,7 @@ httpcore/_backends/sync.py:128   read             ← 等待 HTTP 响应
 - **内置浏览器（BUA）在本机 viewport 不可用**：`screenshot()` 报 “The BUA page viewport is unavailable for screenshot capture”，`click`/`selectOption` 亦失败；仅 AX 读取与 `evaluate` 可用。因此改用 **Playwright 1.66.1 + 本机 Edge（headless）** 采集真实浏览器渲染证据。
 - 后端：`uvicorn web.api.main:app --port 8010`，工程库使用 `output/project.sqlite` 的**副本**（`ANYLO_PROJECT_DB` 指向工作区副本），未写入用户工程库；前端为 `web/ui/dist` 构建产物。采集结束后服务已停止。
 - 覆盖范围：`sandbox_24w` / 情景 `Anylo_Sandbox_24W_SIM`。
+- 第三轮（2026-12-21）使用**最终代码**重启后端（`ANYLO_AUTO_BOOTSTRAP=0`，runs/exports/路由缓存均指向工作区），GraphHopper 容器（`anylo-graphhopper`，8989 healthy）已由用户启动；采集的保存请求全部被 422 阻断，未写入工程库副本。
 
 ### 6.2 断言结果
 
@@ -264,7 +356,7 @@ httpcore/_backends/sync.py:128   read             ← 等待 HTTP 响应
 | sites 表头渲染字段名/显示名/单位/必填星号/主键徽标 | PASS（`site_id * 主键 站点编码`；`latitude * 纬度（°）`） | `02-sites-edit-metadata.png` |
 | `site_type` 渲染为枚举下拉（5 个枚举值） | PASS | `02-sites-edit-metadata.png` |
 | 清空必填字段 → `E_REQUIRED` 并定位单元格 | PASS | `03-sites-required-error.png` |
-| 外键候选 `datalist`（`facility_id` 1140 项、`sku_id` 608 项） | PASS | `ui-evidence-run1.json`（候选数量断言）；`04-inventory-crossfield-error.png`（单元格为候选输入框） |
+| 外键候选 `datalist`（单元格为候选输入框） | PASS | `04-inventory-crossfield-error.png`；**候选数量断言已作废**：`ui-evidence-run1.json` 记录的 1140 / 608 属旧实现，已用最终代码重采，见 §6.3 |
 | `target_max_S < safety_stock_s` → `E_CROSS_FIELD` 定位单元格 | PASS | `04-inventory-crossfield-error.png` |
 | 存在 ERROR 时“保存入库”被 **422** 阻断、面板保留结构化报告 | PASS | `05-save-blocked-422.png` |
 
@@ -273,13 +365,33 @@ httpcore/_backends/sync.py:128   read             ← 等待 HTTP 响应
 | 断言 | 结果 | 证据 |
 |---|---|---|
 | 422 阻断后工程库未被写入（`safety_stock_s=160 / target_max_S=416` 仍为原值） | PASS | `ui-evidence-run2.json` |
-| FTL 零载重仅 WARNING、体检不阻断、同一问题不重复计数（列表项 = 1） | PASS | `06-lanes-ftl-warning.png` |
-| WARNING 在单元格下方留痕（`E_CONDITIONAL`） | PASS | `06-lanes-ftl-warning.png` |
+| FTL 零载重仅 WARNING、体检不阻断、同一问题不重复计数（列表项 = 1） | **历史证据**（规则已于 2026-12-21 升级为 `ERROR`，该截图不再代表当前行为；本轮未重采） | `06-lanes-ftl-warning.png` |
+| WARNING 在单元格下方留痕（`E_CONDITIONAL`） | **历史证据**（同上；“同一问题不重复计数”的结论仍有效） | `06-lanes-ftl-warning.png` |
 | 纬度 95 → `E_RANGE` 并定位单元格 | PASS | `07-sites-range-error.png` |
 | 未纳入首期实体（bom）显示“未纳入首期字段模型（遗留校验）” | PASS | `08-bom-deferred-badge.png` |
 | `demand_orders` 显示“规范字段模型已覆盖” | PASS | `09-demand-orders-covered.png` |
 
 > 说明：第二轮首次执行时截图显示同一条 `E_CONDITIONAL` 警告出现两次（行级报告与跨表体检重复计数），据此定位并修复（冲突 C8），重启服务后复测为 1 条；`06-lanes-ftl-warning.png` 为修复后的截图。截图 07/08 右下角残留的提示来自上一步操作（toast 4.5 秒自动消失，脚本连续截图的间隔更短），不代表当前表的状态。
+>
+> `06-lanes-ftl-warning.png` 与 `ui-evidence-run1/2.json` 仅作为 **2026-12-20 状态的历史记录**；新规则的 UI 表现已在第三轮重采，见 §6.3。
+
+### 6.3 第三轮（2026-12-21 规则修订后，最终代码）
+
+`ui-evidence-run3.json`：**9/9 PASS**（API 5 项 + UI 4 项）。
+
+| 断言 | 结果 | 证据 |
+|---|---|---|
+| API：外键候选数量按现实现返回（上限 500，`sorted(values)[:500]`） | PASS。实测 `transport_lanes.origin_site_id=30 / dest_site_id=30`、`inventory_policies.facility_id=30 / sku_id=16`、`demand_orders.customer_id=30 / sku_id=16`；`sites` / `products` 无外键候选 | `ui-evidence-run3.json` |
+| API：`sites.timezone` 元数据声明 `validator="iana_timezone"`（`severity=ERROR`、必填） | PASS | `ui-evidence-run3.json` |
+| API dry_run：FTL 零载重为 `ERROR` 且阻断（`counts.ERROR=1`，同一问题不重复计数） | PASS（问题定位 `row_index=40`、`capacity_weight_kg`） | `ui-evidence-run3.json` |
+| API 保存：FTL 零载重被 **422** 阻断 | PASS | `ui-evidence-run3.json` |
+| API dry_run：非法 timezone（`CST`）触发 `E_TIMEZONE`（`ERROR`、阻断、定位 `timezone`） | PASS | `ui-evidence-run3.json` |
+| UI：FTL 零载重“保存前体检”显示“校验未通过”，`E_CONDITIONAL` 列表项 = 1 | PASS | `10-lanes-ftl-error.png` |
+| UI：单元格下方留痕 `E_CONDITIONAL`（“FTL 通道载重上限为 0，无法支撑载重折算与吨公里计费”） | PASS | `10-lanes-ftl-error.png` |
+| UI：存在 ERROR 时“保存入库”被阻断（面板“校验未通过（错误 1 项，已阻止写入；存在错误时不可保存、确认或运行）”） | PASS | `11-save-blocked-ftl.png` |
+| UI：非法 timezone 触发 `E_TIMEZONE` 并定位单元格 | PASS | `12-sites-timezone-error.png` |
+
+> 第三轮首次执行时“保存被阻断”一项为 FAIL，原因是**取证脚本选择器缺陷**（读取了侧栏 `section` 而非数据工坊面板）；截图 `11-save-blocked-ftl.png` 显示面板与 toast 均已明确阻断，修正选择器后复跑 9/9 PASS。
 
 ---
 
@@ -287,7 +399,8 @@ httpcore/_backends/sync.py:128   read             ← 等待 HTTP 响应
 
 **未验证（不得视为 PASS）**
 
-- 路由相关 1 项测试未完成（环境阻塞，非 P3.1 改动所致）：`test_routing_and_gfa_api_endpoints`（基线既有失败，需要真实路由服务）；其余 4 项在模拟基线环境下通过。全量回归结论为 131/133 通过、1 项既有失败、1 项 BLOCKED，详见 §5.5。
+- 全量复跑仍有 **2 项失败未通过（不得视为 PASS）**：`test_m51_simio_adapter.py::test_simio_live_mcp_readonly_safety_gate`（本机 Simio MCP `localhost:51310` 无监听，连接被拒）与 `test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`（`service_level_summary["otif"]` 触发 `KeyError`）。两者本轮均未做根因修复；因改动前基线日志未保存，**不能**断言为"既有失败"，详见 §5.5.1。
+- 路由相关测试已全部通过（真实 GraphHopper 环境），**不再存在 BLOCKED 项**；2026-12-20 的阻塞记录保留在 §5.5.2，仅作历史背景。
 - Excel 导入弹窗（`ImportExcelProjectModal`）与 Excel 模板下载的**浏览器实测**未做（本轮仅 API 层测试 + 数据工坊页面实测）。
 - 主键/唯一键冲突“整批拒绝”的**浏览器实测**未做（仅测试与 API 层验证）。
 - 行级问题徽标（“行问题 N”）的触发场景未实测到：跨字段问题归属单元格，不产生行级徽标。
@@ -298,22 +411,29 @@ httpcore/_backends/sync.py:128   read             ← 等待 HTTP 响应
 
 - 存在行级 `ERROR` 时不执行跨表/外键体检，需修复后复检。
 - `WARNING` 留痕当前只写应用日志，持久化审计随 P3.3。
-- 新增枚举/格式/唯一键规则与 `products` 重量体积 `> 0` 可能阻断历史数据保存（见 C1）。
-- `timezone` 不校验 IANA 时区库；FTL 零载重仅 WARNING。
+- 新增枚举/格式/唯一键规则与 `products` 重量体积 `> 0` 可能阻断历史数据保存（见 C1）；2026-12-21 体检确认现有案例包与工程库 0 行违规。
+- `timezone` 的 IANA 校验依赖 `tzdata`（已加入 `pyproject.toml` 依赖；本机为 2025.3，598 个时区）；缺失时校验服务在导入期显式报错，不静默跳过规则。
+- `WARNING` 级业务规则当前为空（FTL 零载重已升级为 `ERROR`）；严重级别语义保留，`WARNING` 不阻断路径由测试以临时降级方式验证。
 - 未纳入首期实体仍走遗留校验器（`E_LEGACY_RULE`）；`engine/sop/contracts.py`、`engine/des/contracts.py` 与 `CaseManifest` 未改为 registry 派生。
+- 回写 CSV 时未登记列（如 `demand_wave`）**只读保留**：按主键从磁盘现有 CSV 取值，不接受提交行覆盖；新增行该列留空；无法安全对齐（缺主键且行数不一致，或现有 CSV 主键重复）时抛 `ValueError` → API 400，磁盘文件与工程库均不改动（见 §0.3）。未登记列仍未纳入规范字段模型，UI 不展示、不可编辑。
 - P3.1 未新增任何表/列，schema 版本标记未落地（Q8-A）。
 - 内置浏览器截图能力在本机不可用（环境限制）。
-- 本机 `127.0.0.1:8989` 当前被 Docker Desktop 后端 / WSL relay 占用且不响应 HTTP，路由相关功能（本机调试与测试）会被 10s 读超时拖慢；未做任何处置（见 §5.5）。
+- 2026-12-21 起 `anylo-graphhopper` 容器由用户启动并保持 healthy（8989，`/health=OK`、profiles `car/truck`、GraphHopper 9.0）；路由相关测试因此走真实算路（truck 无 CH，需 `ch.disable=true`，单次长距离 `/route` 可达数秒），耗时显著高于路由不可达时的 Haversine 回退环境（见 §5.5.1）。
 
-**回滚风险（需用户决策）**
+**回滚风险**
 
-- 本切片建立在**未提交的工作树**之上：新增文件（`engine/schema_registry.py`、`engine/validation_service.py`、`tests/test_p31_input_validation.py` 等）为未跟踪文件，**git 无法还原其“改动前”状态**（部分文件如 `engine/excel_onboarding.py` 本身即未跟踪）。
-- 无 DDL 变更，因此**无需数据回滚**；代码回滚需依赖实施前备份或先建立提交基线。是否现在提交或另存补丁，请指示。
+- P3.1 全部改动已纳入基线提交 `14fa3e1`（2026-12-20 22:06），可 `git revert` / `git reset` 回滚；2026-12-21 规则修订与回写保护（registry / 校验服务 / 契约 / repository / 测试 / 文档 / `pyproject.toml` / 体检脚本与证据）**已随本轮提交纳入仓库**（提交主题：`feat(p3.1): tighten product/timezone/FTL rules, preserve unregistered CSV columns`，分支 `codex/continued-development`，哈希以 `git log` 为准）。
+- 无 DDL 变更，因此**无需数据回滚**；数据体检为只读扫描，未写入任何数据。
+- 回滚回写保护（`_merge_unregistered_csv_columns`）会恢复“回写 CSV 时丢弃未登记列”的旧行为，历史 CSV 中未被登记的列（如 `demand_wave`）在下次回写时会丢失，回滚前应先备份 `cases/**/base/*.csv`。
 
 ---
 
-## 8. 未决问题（不阻塞 P3.1 验收）
+## 8. 未决问题
 
-1. `products` 重量/体积/每托件数由 `>= 0` 收紧为 `> 0` 后，是否对历史工程库做一次性数据体检与修复（或提供迁移脚本）？
-2. `timezone` 是否接入 IANA 校验？FTL 零载重是否由 WARNING 升级为 ERROR？
-3. 是否为当前工作树建立提交基线（以便后续切片可回滚）？
+1. ~~`products` 重量/体积/每托件数由 `>= 0` 收紧为 `> 0` 后，是否对历史工程库做一次性数据体检与修复？~~ **已关闭（2026-12-21）**：只读体检 0 行违规，无需修复；报告 `docs/evidence/p31/data-health-2026-12-21.json`。
+2. ~~`timezone` 是否接入 IANA 校验？FTL 零载重是否由 WARNING 升级为 ERROR？~~ **已关闭（2026-12-21）**：均已实现，见 §0 与 C5。
+3. ~~是否为当前工作树建立提交基线？~~ **已关闭（2026-12-20）**：基线提交 `14fa3e1`。
+4. ~~`demand_orders` 的 `demand_wave` 列未登记在规范字段模型（CSV 有、ORM 无），回写 CSV 时会被丢弃。~~ **已关闭（2026-12-21，用户确认方案 A）**：回写时按主键保留未登记列、新增行留空、无法对齐时显式阻断；见 §0.3 与 §5.2 回归测试。
+5. ~~2026-12-21 规则修订是否单独提交？~~ **已关闭（2026-12-21）**：本轮规则修订、回写保护、体检脚本与证据已随本次提交纳入仓库。
+6. `demand_wave` 是否在 P3.2 正式登记为规范字段（含枚举/校验与 ORM 列）？当前按“未登记列只读保留”处理，登记需走 Q8-A 迁移流程（新增列 + 旧库升级/回滚/重建验证）。
+7. 回写无法对齐未登记列时的 400 提示是否需要前端专门文案（当前直接展示后端 `detail`）？

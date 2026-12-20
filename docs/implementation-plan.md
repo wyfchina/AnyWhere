@@ -93,6 +93,8 @@
 
 * **最终全量回归（2026-12-21，最终工作树，真实 GraphHopper）**：收集 **136** 项，**134 通过、2 失败**；`tests/test_routing_and_gfa.py` 5 项**全部通过**（含此前因环境阻塞未完成的 `test_routing_and_gfa_api_endpoints`，耗时约 2870s）。2 项失败为 `test_m51_simio_adapter.py::test_simio_live_mcp_readonly_safety_gate`（本机 Simio MCP `localhost:51310` 无监听）与 `test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`（`service_level_summary["otif"]` 触发 `KeyError`），本轮均未修复，且**不**标记为"基线既有失败"（改动前基线日志未保存）。详见 `docs/p3-1-delivery.md` §5.5.1 与 `docs/evidence/p31/pytest-full-2026-12-21.log`。
 
+* **MCP 启动后的局部补跑（2026-12-21）**：用户启动 Simio MCP 后单独补跑 `tests/test_m51_simio_adapter.py`，**6 passed in 5.92s**（安全门禁项 `1 passed in 2.70s`），该项失败已消除；**未重跑全量**，剩余未通过项仅纯分销 `otif` KeyError。证据 `docs/evidence/p31/pytest-simio-mcp-open-2026-12-21.log`，口径见 `docs/p3-1-delivery.md` §5.5.1.1。
+
 ### P0.1 初步核验
 
 

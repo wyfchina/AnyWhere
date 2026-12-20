@@ -287,6 +287,19 @@ npm --prefix C:\AI\GPT\Anylo\web\ui run build
 - 最慢 10 项（`--durations=10`）：2869.97s / 733.04s / 341.51s（三项路由与 GFA），其后为 41.64s（`test_m41_api.py::test_fastapi_end_to_end_workbench_flow`）等，其余均 < 45s。
 - 结论：P3.1 相关测试（22 项专项、回写回归 7 项，以及全量中对应文件）在最终工作树上全部通过；全量未出现 P3.1 相关失败。
 
+##### 5.5.1.1 MCP 启动后的补充验证（2026-12-21，局部补跑，未重跑全量）
+
+全量复跑时本机 Simio MCP 未启动，导致第 1 项失败。用户启动 MCP（`localhost:51310`，监听进程 `Simio`）后**只做局部补跑**：
+
+```powershell
+& "C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\python.exe" -m pytest "C:\AI\GPT\Anylo\tests\test_m51_simio_adapter.py" -v -p no:cacheprovider --no-header -W ignore::DeprecationWarning
+```
+
+- 结果：**6 passed in 5.92s**；其中 `test_simio_live_mcp_readonly_safety_gate` 单独复跑为 **1 passed in 2.70s**（安全门禁按预期抛出 `SimioSafetyGateError`）。证据：`docs/evidence/p31/pytest-simio-mcp-open-2026-12-21.log`。
+- 口径：该失败项的根因是**外部服务未启动**，现已消除；**未重跑全量**，因此不把结论改写为"全量 135/136"，而是记录为"全量复跑 134 通过 / 2 失败 + MCP 启动后 Simio 文件 6 项补跑通过"。
+- 仍未通过项仅剩 `test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`（`otif` KeyError），与 MCP 无关。
+- 附注：本机 `-q` 模式下 pytest 的最终计数行在重定向到文件时会丢失（`--durations` 全量日志与本次 `-q` 补跑均如此），`-v` 模式可正常输出；因此**证据以 `-v` 输出为准**。
+
 #### 5.5.2 2026-12-20 历史记录（v3 停跑与路由阻塞；已被 §5.5.1 取代）
 
 > 本节为**历史背景**，不作为验收依据；其中"基线既有失败"的表述沿用当时记录，因改动前基线日志未保存而**不可复核**，请以 §5.5.1 的口径为准。2026-12-21 复跑中 `test_routing_and_gfa_api_endpoints` 已通过（真实 GraphHopper），该阻塞已消除。
@@ -399,7 +412,7 @@ httpcore/_backends/sync.py:128   read             ← 等待 HTTP 响应
 
 **未验证（不得视为 PASS）**
 
-- 全量复跑仍有 **2 项失败未通过（不得视为 PASS）**：`test_m51_simio_adapter.py::test_simio_live_mcp_readonly_safety_gate`（本机 Simio MCP `localhost:51310` 无监听，连接被拒）与 `test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`（`service_level_summary["otif"]` 触发 `KeyError`）。两者本轮均未做根因修复；因改动前基线日志未保存，**不能**断言为"既有失败"，详见 §5.5.1。
+- 全量复跑仍有 **1 项失败未通过（不得视为 PASS）**：`test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`（`service_level_summary["otif"]` 触发 `KeyError`），本轮未做根因修复；因改动前基线日志未保存，**不能**断言为"既有失败"。另一项 `test_m51_simio_adapter.py::test_simio_live_mcp_readonly_safety_gate` 的失败根因是本机 Simio MCP 未启动，MCP 启动后局部补跑已通过（见 §5.5.1.1），不再列为未通过项。
 - 路由相关测试已全部通过（真实 GraphHopper 环境），**不再存在 BLOCKED 项**；2026-12-20 的阻塞记录保留在 §5.5.2，仅作历史背景。
 - Excel 导入弹窗（`ImportExcelProjectModal`）与 Excel 模板下载的**浏览器实测**未做（本轮仅 API 层测试 + 数据工坊页面实测）。
 - 主键/唯一键冲突“整批拒绝”的**浏览器实测**未做（仅测试与 API 层验证）。

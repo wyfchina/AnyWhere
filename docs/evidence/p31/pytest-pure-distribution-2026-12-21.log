@@ -1,0 +1,13 @@
+============================= test session starts =============================
+collected 1 item
+
+tests\test_pure_distribution_pipelines.py .                              [100%]
+
+============================== warnings summary ===============================
+tests/test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines
+tests/test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines
+  C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\openpyxl\styles\stylesheet.py:237: UserWarning: Workbook contains no default style, apply openpyxl's default
+    warn("Workbook contains no default style, apply openpyxl's default")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================== 1 passed, 2 warnings in 120.32s (0:02:00) ==================

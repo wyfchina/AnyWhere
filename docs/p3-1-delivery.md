@@ -281,7 +281,7 @@ npm --prefix C:\AI\GPT\Anylo\web\ui run build
   - 如实说明：该日志末尾**缺少 pytest 的最终计数行**（进程在打印 short test summary 后结束）。因此通过/失败计数由进度行（136 项、其中 2 个 `F`）与 collect-only 计数推导，**未**把缺失的那一行当作证据。
 - 失败项（仅表述为**本次复跑观察到的结果**）：
   1. `tests/test_m51_simio_adapter.py::test_simio_live_mcp_readonly_safety_gate`（`@pytest.mark.simio_live`）：`httpx.ConnectError: [WinError 10061] 由于目标计算机积极拒绝，无法连接`——本机 Simio MCP（`localhost:51310`）无监听，而测试期望 `SimioSafetyGateError`。属外部服务依赖，本轮未触及相关文件。
-  2. `tests/test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`：`tests/test_pure_distribution_pipelines.py:70` 断言 `des_data["service_level_summary"]["otif"]` 触发 `KeyError: 'otif'`。
+  2. `tests/test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`：`tests/test_pure_distribution_pipelines.py:70` 断言 `des_data["service_level_summary"]["otif"]` 触发 `KeyError: 'otif'`。**已修复（2026-12-21，方案 A）**：根因是测试断言键名错误，run 摘要的订单级 OTIF 键为 `orders_end_mean`；修复后局部复跑通过，见 §5.5.1.2 与 `docs/p3-1-otif-assertion-fix.md`。
   - 两项均已单独复现，输出见 `docs/evidence/p31/pytest-two-failures-2026-12-21.log`。**不**将其标记为"基线既有失败"：2026-12-20 改动前的基线日志未保存，无法复核（见 §5.1）。
 - 路由相关（本轮重点）：`tests/test_routing_and_gfa.py` **5 项全部通过**，含此前因环境阻塞未完成的 `test_routing_and_gfa_api_endpoints`（耗时 2869.97s）；另两项 GFA 测试为 733.04s 与 341.51s。运行期间 GraphHopper 共收到 1766 次 `/route` 请求，其中 51 次带 `calc_points=true`（对应 GIS 折线）。
 - 最慢 10 项（`--durations=10`）：2869.97s / 733.04s / 341.51s（三项路由与 GFA），其后为 41.64s（`test_m41_api.py::test_fastapi_end_to_end_workbench_flow`）等，其余均 < 45s。
@@ -297,8 +297,21 @@ npm --prefix C:\AI\GPT\Anylo\web\ui run build
 
 - 结果：**6 passed in 5.92s**；其中 `test_simio_live_mcp_readonly_safety_gate` 单独复跑为 **1 passed in 2.70s**（安全门禁按预期抛出 `SimioSafetyGateError`）。证据：`docs/evidence/p31/pytest-simio-mcp-open-2026-12-21.log`。
 - 口径：该失败项的根因是**外部服务未启动**，现已消除；**未重跑全量**，因此不把结论改写为"全量 135/136"，而是记录为"全量复跑 134 通过 / 2 失败 + MCP 启动后 Simio 文件 6 项补跑通过"。
-- 仍未通过项仅剩 `test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`（`otif` KeyError），与 MCP 无关。
+- 仍未通过项仅剩 `test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`（`otif` KeyError），与 MCP 无关；该项已在 §5.5.1.2 修复并复跑通过。
 - 附注：本机 `-q` 模式下 pytest 的最终计数行在重定向到文件时会丢失（`--durations` 全量日志与本次 `-q` 补跑均如此），`-v` 模式可正常输出；因此**证据以 `-v` 输出为准**。
+
+##### 5.5.1.2 OTIF 断言修复后的补充验证（2026-12-21，局部补跑，未重跑全量）
+
+第 2 项失败经排查为**测试断言键名错误**（run 摘要的订单级 OTIF 键是 `orders_end_mean`，`otif` 仅为 optimize / variation 的别名），按方案 A 只改测试、不动 API：
+
+```powershell
+& "C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\python.exe" -m pytest "C:\AI\GPT\Anylo\tests\test_pure_distribution_pipelines.py" -v -p no:cacheprovider --no-header -W ignore::DeprecationWarning
+```
+
+- 结果：**1 passed, 2 warnings in 120.32s**（真实 GraphHopper + CBC）；实测 `orders_end_mean = 1.0 ≥ 0.90`。证据：`docs/evidence/p31/pytest-pure-distribution-2026-12-21.log`。
+- 该测试覆盖的 5 条管线（DES 实验 / S&OP 18 月 + IIS / 快循环 + VRP / 真实路网 OD + GFA / 治理 + 分析 + 报告 + 数字孪生）在修复后全部跑通；此前一直卡在第 70 行，后面从未真正执行。
+- 详细根因、契约旁证、变更与口径见 `docs/p3-1-otif-assertion-fix.md`。
+- 当前状态：全量中仅有的 2 个失败项已分别由 §5.5.1.1、§5.5.1.2 局部补跑消除，**无剩余未通过项**；但**未重跑全量**，因此不写"单次全量 136/136"。
 
 #### 5.5.2 2026-12-20 历史记录（v3 停跑与路由阻塞；已被 §5.5.1 取代）
 
@@ -412,7 +425,7 @@ httpcore/_backends/sync.py:128   read             ← 等待 HTTP 响应
 
 **未验证（不得视为 PASS）**
 
-- 全量复跑仍有 **1 项失败未通过（不得视为 PASS）**：`test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`（`service_level_summary["otif"]` 触发 `KeyError`），本轮未做根因修复；因改动前基线日志未保存，**不能**断言为"既有失败"。另一项 `test_m51_simio_adapter.py::test_simio_live_mcp_readonly_safety_gate` 的失败根因是本机 Simio MCP 未启动，MCP 启动后局部补跑已通过（见 §5.5.1.1），不再列为未通过项。
+- 全量复跑中的 2 项失败均已消除，**无剩余未通过项**：Simio 实连门禁在 MCP 启动后局部补跑通过（§5.5.1.1）；纯分销全管线的 `otif` KeyError 为测试断言键名错误，按方案 A 修复后局部补跑通过（§5.5.1.2）。**未重跑全量**，因此不写"单次全量 136/136"；改动前基线日志未保存，仍**不能**把任何一项断言为"既有失败"。
 - 路由相关测试已全部通过（真实 GraphHopper 环境），**不再存在 BLOCKED 项**；2026-12-20 的阻塞记录保留在 §5.5.2，仅作历史背景。
 - Excel 导入弹窗（`ImportExcelProjectModal`）与 Excel 模板下载的**浏览器实测**未做（本轮仅 API 层测试 + 数据工坊页面实测）。
 - 主键/唯一键冲突“整批拒绝”的**浏览器实测**未做（仅测试与 API 层验证）。

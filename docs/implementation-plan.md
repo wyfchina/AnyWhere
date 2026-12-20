@@ -91,9 +91,13 @@
 
 * **UI 证据重采**：第三轮 `ui-evidence-run3.json` 9/9 PASS（FTL 零载重 ERROR 阻断、`timezone` IANA 报错定位、候选数量按现实现 ≤500）。
 
-* **最终全量回归（2026-12-21，最终工作树，真实 GraphHopper）**：收集 **136** 项，**134 通过、2 失败**；`tests/test_routing_and_gfa.py` 5 项**全部通过**（含此前因环境阻塞未完成的 `test_routing_and_gfa_api_endpoints`，耗时约 2870s）。2 项失败为 `test_m51_simio_adapter.py::test_simio_live_mcp_readonly_safety_gate`（本机 Simio MCP `localhost:51310` 无监听）与 `test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`（`service_level_summary["otif"]` 触发 `KeyError`），本轮均未修复，且**不**标记为"基线既有失败"（改动前基线日志未保存）。详见 `docs/p3-1-delivery.md` §5.5.1 与 `docs/evidence/p31/pytest-full-2026-12-21.log`。
+* **最终全量回归（2026-12-21，最终工作树，真实 GraphHopper）**：收集 **136** 项，**134 通过、2 失败**；`tests/test_routing_and_gfa.py` 5 项**全部通过**（含此前因环境阻塞未完成的 `test_routing_and_gfa_api_endpoints`，耗时约 2870s）。2 项失败为 `test_m51_simio_adapter.py::test_simio_live_mcp_readonly_safety_gate`（本机 Simio MCP `localhost:51310` 无监听）与 `test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines`（`service_level_summary["otif"]` 触发 `KeyError`），**不**标记为"基线既有失败"（改动前基线日志未保存）；两项后续处置见下方两条。详见 `docs/p3-1-delivery.md` §5.5.1 与 `docs/evidence/p31/pytest-full-2026-12-21.log`。
 
-* **MCP 启动后的局部补跑（2026-12-21）**：用户启动 Simio MCP 后单独补跑 `tests/test_m51_simio_adapter.py`，**6 passed in 5.92s**（安全门禁项 `1 passed in 2.70s`），该项失败已消除；**未重跑全量**，剩余未通过项仅纯分销 `otif` KeyError。证据 `docs/evidence/p31/pytest-simio-mcp-open-2026-12-21.log`，口径见 `docs/p3-1-delivery.md` §5.5.1.1。
+* **MCP 启动后的局部补跑（2026-12-21）**：用户启动 Simio MCP 后单独补跑 `tests/test_m51_simio_adapter.py`，**6 passed in 5.92s**（安全门禁项 `1 passed in 2.70s`），该项失败已消除。证据 `docs/evidence/p31/pytest-simio-mcp-open-2026-12-21.log`，口径见 `docs/p3-1-delivery.md` §5.5.1.1。
+
+* **OTIF 断言修复（2026-12-21，方案 A）**：`test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines` 的 `KeyError: 'otif'` 经排查为**测试断言键名错误**（`/api/des/run` 的 `service_level_summary` 订单级 OTIF 键为 `orders_end_mean`，`otif` 仅为 optimize / variation 的别名）。只改测试第 70 行、不动 API，仓库内复跑 **1 passed in 120.32s**，5 条管线首次全部跑通。详见 `docs/p3-1-otif-assertion-fix.md` 与 `docs/p3-1-delivery.md` §5.5.1.2。
+
+* **回归状态（组合口径）**：全量复跑 136 项 / 134 通过 / 2 失败；2 项已分别由 MCP 启动后 Simio 局部补跑（6 passed）与 OTIF 断言修复后局部补跑（1 passed）消除，**无剩余未通过项**；**未重跑全量**，不写"单次全量 136/136"。
 
 ### P0.1 初步核验
 

@@ -67,7 +67,9 @@ def test_pure_distribution_network_all_pipelines(tmp_path: Path) -> None:
         assert des_data["pnl_balanced"] is True
         assert des_data["pnl"]["Inventory Spend"] > 0
         assert des_data["pnl"]["Profit"] > 0
-        assert des_data["service_level_summary"]["otif"] >= 0.90
+        # 订单级 OTIF 在 /api/des/run 的契约键为 orders_end_mean（engine/des/runner.py）；
+        # otif 只是 /api/des/optimize 的 best_summary 与 variation 点位使用的别名
+        assert des_data["service_level_summary"]["orders_end_mean"] >= 0.90
 
         r_var = client.post(
             "/api/des/variation",

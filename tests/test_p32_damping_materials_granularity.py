@@ -191,7 +191,7 @@ def test_l1_shopfloor_flags_unstocked_semi_finished() -> None:
 
 
 def test_calibration_uses_multiple_representative_months() -> None:
-    """按季节/品种结构抽取多个代表月分别标定，再按需求加权融合到单一产线系数。"""
+    """按季节/品种结构抽取多个代表月分别标定：默认行写融合值，另按期间落实测行。"""
     bundle = load_case_scenario(SANDBOX_CASE, "baseline")
     out_pkg, rep = calibrate_shopfloor_for_sop(bundle, max_representative_months=3)
 
@@ -203,10 +203,25 @@ def test_calibration_uses_multiple_representative_months() -> None:
     assert rep.blend_method == "demand_weighted_mean"
     assert len(rep.per_month) == len(months)
 
-    ratios = out_pkg.production_shift_tiers["calibrated_effective_cap_ratio"].astype(float)
-    assert ((ratios >= 0.35) & (ratios <= 1.0)).all(), "融合后的系数仍需落在既有钳制区间内"
-    assert len(rep.line_ratios) == len(out_pkg.production_shift_tiers)
+    sh_df = out_pkg.production_shift_tiers
+    ratios = sh_df["calibrated_effective_cap_ratio"].astype(float)
+    assert ((ratios >= 0.35) & (ratios <= 1.0)).all(), "系数仍需落在既有钳制区间内"
+
+    pid_norm = sh_df["period_id"].fillna("DEFAULT").astype(str).str.strip()
+    is_default = pid_norm.isin({"", "DEFAULT"})
+    default_rows = sh_df[is_default]
+    period_rows = sh_df[~is_default]
+    assert len(rep.line_ratios) == len(default_rows)
     assert all(row["spread"] >= 0.0 for row in rep.line_ratios)
+    assert len(period_rows) == len(months) * len(default_rows)
+    assert set(period_rows["period_id"].astype(str)) == {str(m) for m in months}
+    assert (period_rows["calibration_source"].astype(str) == "MEASURED").all()
+    assert set(period_rows["season_code"].astype(str)) <= {
+        "PEAK",
+        "NORMAL",
+        "LOW",
+        "NEW_PRODUCT",
+    }
 
 
 def test_calibration_single_month_backward_compatible() -> None:

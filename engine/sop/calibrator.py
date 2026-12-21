@@ -364,6 +364,41 @@ def _pick_representative_months(
     return sorted(chosen[:limit])
 
 
+def _classify_seasons(
+    vol_by_month: dict[str, float],
+    sku_count_by_month: dict[str, float],
+    months: list[str],
+) -> dict[str, str]:
+    """按需求规模与品种结构判定季节代码。
+
+    判定口径（相对全期分布）：
+    - 品种数明显高于中位且总量不高于中位 → ``NEW_PRODUCT``（小批量多品种，换型吃产能最多）
+    - 总量处于前 25% → ``PEAK``；处于后 25% → ``LOW``；其余 → ``NORMAL``
+    """
+    if not vol_by_month:
+        return {m: "NORMAL" for m in months}
+    vols = sorted(vol_by_month.values())
+    n = len(vols)
+    p75 = vols[min(n - 1, int(round(0.75 * (n - 1))))]
+    p25 = vols[max(0, int(round(0.25 * (n - 1))))]
+    med = vols[n // 2]
+    cnts = sorted(sku_count_by_month.values()) or [0.0]
+    med_cnt = cnts[len(cnts) // 2]
+    out: dict[str, str] = {}
+    for m in months:
+        v = float(vol_by_month.get(m, 0.0))
+        c = float(sku_count_by_month.get(m, 0.0))
+        if c >= max(3.0, med_cnt * 1.25) and v <= med:
+            out[m] = "NEW_PRODUCT"
+        elif v >= p75:
+            out[m] = "PEAK"
+        elif v <= p25:
+            out[m] = "LOW"
+        else:
+            out[m] = "NORMAL"
+    return out
+
+
 def calibrate_shopfloor_for_sop(
     bundle: CaseBundle,
     sop_package: SopDataPackage | None = None,
@@ -391,6 +426,16 @@ def calibrate_shopfloor_for_sop(
             for k, v in pkg.monthly_demand_plan.groupby("period_id")["forecast_qty"].sum().items()
         }
     peak_mid = max(months, key=lambda m: vol_by_month.get(m, 0.0)) if months else ""
+
+    sku_count_by_month: dict[str, float] = {}
+    if not pkg.monthly_demand_plan.empty and "sku_id" in pkg.monthly_demand_plan.columns:
+        sku_count_by_month = {
+            str(k): float(v)
+            for k, v in pkg.monthly_demand_plan.groupby("period_id")["sku_id"].nunique().items()
+        }
+    season_by_month = _classify_seasons(
+        vol_by_month, sku_count_by_month, [str(m) for m in months]
+    )
 
     per_month: list[dict[str, Any]] = []
     line_vals: dict[str, list[tuple[float, float]]] = {}
@@ -427,12 +472,29 @@ def calibrate_shopfloor_for_sop(
 
     next_pkg = copy.deepcopy(pkg)
     sh_df = next_pkg.production_shift_tiers.copy()
+    for col, default in (
+        ("period_id", "DEFAULT"),
+        ("season_code", None),
+        ("calibration_source", None),
+        ("representative_weeks", None),
+    ):
+        if col not in sh_df.columns:
+            sh_df[col] = default
+    n_months = len(months)
+    src_label = "BLENDED" if n_months > 1 else "MEASURED"
     line_reports: list[dict[str, Any]] = []
+    default_rows: dict[str, dict[str, Any]] = {}
     for idx_r, row in sh_df.iterrows():
         lid = str(row["line_id"])
+        pid = str(row.get("period_id", "") or "").strip() or "DEFAULT"
+        if pid != "DEFAULT":
+            continue  # 期间专属行在下方按月重写
         before_r = float(row["calibrated_effective_cap_ratio"])
         after_r = blended.get(lid, before_r)
         sh_df.at[idx_r, "calibrated_effective_cap_ratio"] = after_r
+        sh_df.at[idx_r, "calibration_source"] = src_label
+        sh_df.at[idx_r, "representative_weeks"] = n_months
+        default_rows[lid] = {c: row.get(c) for c in sh_df.columns}
         vals = [v for _, v in line_vals.get(lid, [])]
         line_reports.append(
             {
@@ -444,6 +506,27 @@ def calibrate_shopfloor_for_sop(
                 "spread": round(max(vals) - min(vals), 4) if len(vals) > 1 else 0.0,
             }
         )
+
+    # 按期间落多行：每个代表月各产线一条实测行，计划器优先按期间取值
+    new_rows: list[dict[str, Any]] = []
+    for pm in per_month:
+        mid = str(pm["month_id"])
+        season = season_by_month.get(mid, "NORMAL")
+        for lid, val in dict(pm["line_ratios"]).items():
+            base = default_rows.get(str(lid))
+            if base is None:
+                continue
+            rec = dict(base)
+            rec["period_id"] = mid
+            rec["season_code"] = season
+            rec["calibrated_effective_cap_ratio"] = float(val)
+            rec["calibration_source"] = "MEASURED"
+            rec["representative_weeks"] = 1
+            new_rows.append(rec)
+    if new_rows:
+        month_ids = {str(pm["month_id"]) for pm in per_month}
+        keep_mask = ~sh_df["period_id"].astype(str).str.strip().isin(month_ids)
+        sh_df = pd.concat([sh_df[keep_mask], pd.DataFrame(new_rows)], ignore_index=True)
     next_pkg.production_shift_tiers = sh_df
 
     return next_pkg, ShopfloorCalibrationReport(

@@ -297,3 +297,90 @@ def test_mapper_work_schedule_and_workdays_params() -> None:
     assert (lines1["WorkSchedule"].astype(str) == "6DayWeek").all()
     assert (hubs1["WorkSchedule"].astype(str) == "").all()
 
+
+# --------------------------------------------------------------------------- 工作制口径同步（L1 / L2 / 网络层）
+
+
+def test_calendar_skips_weekend_under_five_day_week() -> None:
+    """5 天工作制下周末不排产：周五下午开工的长作业顺延到下周一，且晚于 7 天口径。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from engine.adapters._calendar import (
+        DEFAULT_WORKDAYS_PER_WEEK,
+        advance_on_calendar,
+        weekly_nominal_hours,
+        workdays_weekday_set,
+    )
+
+    tz = ZoneInfo("Asia/Shanghai")
+    friday = datetime(2027, 2, 5, 15, 0, tzinfo=tz)
+    assert friday.weekday() == 4
+
+    workdays = workdays_weekday_set(DEFAULT_WORKDAYS_PER_WEEK)
+    assert workdays == frozenset({0, 1, 2, 3, 4})
+
+    _s5, fin5, _b5 = advance_on_calendar(friday, 16 * 60, 8 * 60, 24 * 60, [], workdays)
+    _s7, fin7, _b7 = advance_on_calendar(friday, 16 * 60, 8 * 60, 24 * 60, [], None)
+
+    assert fin5.weekday() < 5, "5 天工作制下不得在周末完工"
+    assert fin7.weekday() >= 5, "7 天口径对照应落在周六"
+    assert fin5 > fin7
+
+    assert weekly_nominal_hours(16.0) == pytest.approx(80.0)
+    assert weekly_nominal_hours(16.0, 7) == pytest.approx(112.0)
+
+
+def test_l1_nominal_week_follows_workdays_param() -> None:
+    """L1 周名义工时与周末排产随工作制参数切换，与 L2 WorkSchedule 口径保持一致。"""
+    from engine.adapters._calendar import weekly_nominal_hours
+
+    bundle = load_case_scenario(SANDBOX_CASE, "baseline")
+    orders = _orders(bundle, "P32_WD")
+    adapter = PythonShopfloorAdapter()
+
+    lines = bundle.production_lines
+    exp5 = {
+        str(lid): weekly_nominal_hours(h)
+        for lid, h in zip(lines["line_id"], lines["daily_shift_hours"])
+    }
+    exp7 = {
+        str(lid): weekly_nominal_hours(h, 7)
+        for lid, h in zip(lines["line_id"], lines["daily_shift_hours"])
+    }
+
+    wo5, cap5 = adapter.run_schedule(orders, {"bundle": bundle, "run_id": "P32_WD5", "seed": 42})
+    _wo7, cap7 = adapter.run_schedule(
+        orders, {"bundle": bundle, "run_id": "P32_WD7", "seed": 42, "workdays_per_week": 7}
+    )
+
+    for _, r in cap5.iterrows():
+        assert float(r["nominal_cap_hours"]) == pytest.approx(exp5[str(r["line_or_family_id"])])
+    for _, r in cap7.iterrows():
+        assert float(r["nominal_cap_hours"]) == pytest.approx(exp7[str(r["line_or_family_id"])])
+
+    st5 = pd.to_datetime(wo5["actual_start_at"], format="ISO8601")
+    fn5 = pd.to_datetime(wo5["actual_finish_at"], format="ISO8601")
+    assert (st5.dt.weekday < 5).all(), "5 天工作制下不得在周末开工"
+    assert (fn5.dt.weekday < 5).all(), "5 天工作制下不得在周末完工"
+
+
+def test_representative_months_cover_season_strata() -> None:
+    """季节分层抽样：必含全期峰值月；存在淡季时至少抽到一个淡季月（不再只抽峰值月）。"""
+    from engine.sop.calibrator import _classify_seasons
+    from engine.sop.contracts import build_sop_data_package
+
+    bundle = load_case_scenario(SANDBOX_CASE, "baseline")
+    pkg = build_sop_data_package(bundle)
+    dem = pkg.monthly_demand_plan
+    vol = {str(k): float(v) for k, v in dem.groupby("period_id")["forecast_qty"].sum().items()}
+    cnt = {str(k): float(v) for k, v in dem.groupby("period_id")["sku_id"].nunique().items()}
+    seasons = _classify_seasons(vol, cnt, sorted(vol))
+    chosen = _pick_representative_months(pkg, bundle, max_months=4)
+
+    peak = max(vol, key=lambda m: vol[m])
+    assert peak in chosen, "代表月必须包含全期峰值月（末端标定目标月）"
+    assert len(chosen) == 4
+    if any(s == "LOW" for s in seasons.values()):
+        assert any(seasons[m] == "LOW" for m in chosen), "存在淡季时必须抽到淡季代表月"
+

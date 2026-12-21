@@ -10,6 +10,42 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+# ---------------------------------------------------------------------------
+# 工作制口径：L1 车间仿真 / L2 Simio 映射 / 厂际网络求解共用同一份，
+# 保证"每周工作天数"在各层一致（要么都 7 天，要么都 5 天），避免有效产能系数错位。
+# ---------------------------------------------------------------------------
+DEFAULT_WORKDAYS_PER_WEEK = 5.0
+
+
+def resolve_workdays_per_week(value: Any = None) -> float:
+    """归一化"每周工作天数"，缺省或非法值回退全局默认（当前 5 天工作制）。"""
+    try:
+        n = float(DEFAULT_WORKDAYS_PER_WEEK if value is None else value)
+    except (TypeError, ValueError):
+        return DEFAULT_WORKDAYS_PER_WEEK
+    if not math.isfinite(n) or n <= 0.0:
+        return DEFAULT_WORKDAYS_PER_WEEK
+    return min(7.0, max(1.0, n))
+
+
+def workdays_weekday_set(workdays_per_week: Any = None) -> frozenset[int] | None:
+    """把"每周工作天数"折算为星期集合（自周一起连续 N 天）；7 天返回 ``None`` 表示全周无休。"""
+    n = resolve_workdays_per_week(workdays_per_week)
+    if n >= 7.0 - 1e-9:
+        return None
+    return frozenset(range(max(1, min(6, int(round(n))))))
+
+
+def weekly_nominal_hours(daily_shift_hours: Any, workdays_per_week: Any = None) -> float:
+    """周名义产能工时 = 日班次工时 × 每周工作天数（L1 / L2 / 网络层统一口径）。"""
+    try:
+        daily = float(daily_shift_hours)
+    except (TypeError, ValueError):
+        daily = 0.0
+    if not math.isfinite(daily) or daily < 0.0:
+        daily = 0.0
+    return round(daily * resolve_workdays_per_week(workdays_per_week), 4)
+
 
 def resolve_tz(tz_name: str) -> ZoneInfo:
     """按 IANA 名称解析时区，异常时回退 Asia/Shanghai。"""
@@ -144,18 +180,29 @@ def _next_shift_start_or_window(
     t: datetime,
     shift_start_min: int,
     shift_end_min: int,
+    workdays: frozenset[int] | None = None,
 ) -> tuple[bool, datetime, datetime]:
-    """返回 ``(当前是否在班次内, 当前/下一班次开始, 当前/下一班次结束)``。"""
+    """返回 ``(当前是否在班次内, 当前/下一班次开始, 当前/下一班次结束)``。
+
+    ``workdays`` 为工作日星期集合（0=周一 … 6=周日），``None`` 表示全周无休；
+    非工作日整日跳过（周末不排产），与 L2 Simio 的 WorkSchedule 口径保持一致。
+    """
     day_0 = t.replace(hour=0, minute=0, second=0, microsecond=0)
-    s_dt = day_0 + timedelta(minutes=shift_start_min)
-    e_dt = day_0 + timedelta(minutes=shift_end_min)
-    if t < s_dt:
-        return False, s_dt, e_dt
-    if t >= e_dt:
-        ns_dt = s_dt + timedelta(days=1)
-        ne_dt = e_dt + timedelta(days=1)
-        return False, ns_dt, ne_dt
-    return True, s_dt, e_dt
+    for _ in range(21):
+        if workdays is not None and day_0.weekday() not in workdays:
+            day_0 = day_0 + timedelta(days=1)
+            continue
+        s_dt = day_0 + timedelta(minutes=shift_start_min)
+        e_dt = day_0 + timedelta(minutes=shift_end_min)
+        if t < s_dt:
+            return False, s_dt, e_dt
+        if t >= e_dt:
+            day_0 = day_0 + timedelta(days=1)
+            continue
+        return True, s_dt, e_dt
+    raise RuntimeError(
+        f"找不到可用班次窗口（t={t.isoformat()}, workdays={sorted(workdays) if workdays else 'ALL'}）"
+    )
 
 
 def advance_on_calendar(
@@ -164,8 +211,12 @@ def advance_on_calendar(
     shift_start_min: int,
     shift_end_min: int,
     blocked: list[tuple[datetime, datetime]],
+    workdays: frozenset[int] | None = None,
 ) -> tuple[datetime, datetime, bool]:
     """在班次日历与停机窗口约束下推进 ``duration_minutes`` 分钟作业。
+
+    ``workdays`` 为工作日星期集合（0=周一 … 6=周日），``None`` 表示全周无休；
+    非工作日不排产，作业顺延至下一个工作日班次。
 
     返回 ``(实际有效开始时刻, 实际有效完工时刻, 期间是否遭遇停机阻塞)``。
     """
@@ -175,7 +226,9 @@ def advance_on_calendar(
     hit_block = False
 
     for _ in range(30000):
-        in_shift, s_dt, e_dt = _next_shift_start_or_window(t, shift_start_min, shift_end_min)
+        in_shift, s_dt, e_dt = _next_shift_start_or_window(
+            t, shift_start_min, shift_end_min, workdays
+        )
         if not in_shift:
             t = s_dt
             continue

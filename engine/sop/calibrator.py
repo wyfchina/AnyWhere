@@ -342,10 +342,16 @@ def _pick_representative_months(
     bundle: CaseBundle,
     max_months: int = 4,
 ) -> list[str]:
-    """按季节与品种结构抽取多个代表月。
+    """按季节分层抽取代表月：先保证各季节档都有代表，再按品种结构差异补足。
 
-    先按季度分桶、每桶取需求峰值月（覆盖季节性），再按品种结构差异补足到 ``max_months``，
-    避免只用单一峰值月代表全年（峰值月往往大批量少品种，会高估淡季/新品季的真实产能）。
+    抽样口径（避免"只抽峰值月"带来的偏差）：
+    1. 必含全期需求峰值月（同时作为 ``PEAK`` 档代表，也是末端标定的目标月）；
+    2. 依次补齐 ``NEW_PRODUCT`` / ``LOW`` / ``NORMAL`` 档的代表月——新品季取品种数最多、
+       淡季取总量最低、平季取最接近全期中位；
+    3. 名额仍有富余时，按品种结构与已选月份的差异最大化补足。
+
+    峰值月通常大批量少品种、换型少，只抽峰值月会高估淡季与新品季的真实有效产能；
+    淡季与新品季往往小批量多品种，换型吃掉的产能比例更大，必须有代表月覆盖。
     """
     dem = pkg.monthly_demand_plan
     if dem.empty:
@@ -360,22 +366,49 @@ def _pick_representative_months(
     if len(months) <= limit:
         return sorted(months)
 
-    def _quarter(mid: str) -> int:
-        digits = "".join(ch for ch in mid if ch.isdigit())
-        idx = int(digits) if digits else 1
-        return (idx - 1) // 3
-
-    chosen: list[str] = []
-    for q in sorted({_quarter(m) for m in months}):
-        bucket = [m for m in months if _quarter(m) == q]
-        if bucket:
-            chosen.append(bucket[0])
+    vol_by_month = {str(k): float(v) for k, v in vol.items()}
+    sku_count_by_month = (
+        {str(k): float(v) for k, v in tmp.groupby("period_id")["sku_id"].nunique().items()}
+        if "sku_id" in tmp.columns
+        else {}
+    )
+    seasons = _classify_seasons(vol_by_month, sku_count_by_month, months)
 
     mix = tmp.pivot_table(
         index="period_id", columns="_family", values="forecast_qty", aggfunc="sum"
     ).fillna(0.0)
     shares = mix.div(mix.sum(axis=1).replace(0.0, 1.0), axis=0)
 
+    chosen: list[str] = []
+
+    def _take(pick: str) -> None:
+        if pick not in chosen and len(chosen) < limit:
+            chosen.append(pick)
+
+    # 1) 全期峰值月（PEAK 档代表 + 末端标定目标月）
+    _take(months[0])
+
+    # 2) 季节分层补齐：新品季 → 淡季 → 平季
+    vols_sorted = sorted(vol_by_month.values())
+    median_vol = vols_sorted[len(vols_sorted) // 2]
+    for code in ("NEW_PRODUCT", "LOW", "NORMAL"):
+        if len(chosen) >= limit:
+            break
+        bucket = [m for m in months if seasons.get(m) == code and m not in chosen]
+        if not bucket:
+            continue
+        if code == "NEW_PRODUCT":
+            pick = max(
+                bucket,
+                key=lambda m: (sku_count_by_month.get(m, 0.0), -vol_by_month.get(m, 0.0)),
+            )
+        elif code == "LOW":
+            pick = min(bucket, key=lambda m: vol_by_month.get(m, 0.0))
+        else:
+            pick = min(bucket, key=lambda m: abs(vol_by_month.get(m, 0.0) - median_vol))
+        _take(pick)
+
+    # 3) 仍有名额：按品种结构差异补足
     while len(chosen) < limit:
         rest = [m for m in months if m not in chosen]
         if not rest:

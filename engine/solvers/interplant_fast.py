@@ -11,7 +11,12 @@ import numpy as np
 import pandas as pd
 from ortools.linear_solver import pywraplp
 
-from engine.adapters._calendar import extract_closed_intervals_by_object, resolve_tz, to_aware_dt
+from engine.adapters._calendar import (
+    extract_closed_intervals_by_object,
+    resolve_tz,
+    to_aware_dt,
+    weekly_nominal_hours,
+)
 from engine.scenario_loader import CaseBundle
 
 
@@ -166,6 +171,7 @@ def solve_interplant_fast(
     routing_mode: str = "auto",
     prev_line_plan: dict[tuple[str, str, str, int], float] | None = None,
     capacity_adjust_penalty_cny_per_hour: float = 0.0,
+    workdays_per_week: float | None = None,
 ) -> InterplantFastResult:
     """使用 OR-Tools GLOP 求解多周期厂际产销存快循环模型，并桥接订单级契约表。
 
@@ -483,7 +489,9 @@ def solve_interplant_fast(
             avail = fac_avail[fid][t]
             lids = sorted({k[1] for k in line_sku_hours if k[0] == fid})
             for lid in lids:
-                nom = line_shift_hours.get((fid, lid), 8.0) * 7.0
+                nom = weekly_nominal_hours(
+                    line_shift_hours.get((fid, lid), 8.0), workdays_per_week
+                )
                 ratio = cap_ratio_lookup.get((fid, pid, lid), 0.96)
                 cap_hours = max(1.0, nom * ratio * avail)
                 ct = solver.Constraint(0.0, cap_hours, f"CAP_{fid}_{lid}_{t}")

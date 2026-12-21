@@ -15,7 +15,13 @@ from typing import Any, Literal
 import pandas as pd
 from pydantic import ValidationError
 
-from engine.adapters._calendar import resolve_tz, to_aware_dt
+from engine.adapters._calendar import (
+    DEFAULT_WORKDAYS_PER_WEEK,
+    resolve_tz,
+    resolve_workdays_per_week,
+    to_aware_dt,
+    weekly_nominal_hours,
+)
 from engine.contracts import ShopfloorCapacityFeedbackRecord, ShopfloorWoFeedbackRecord
 from engine.scenario_loader import CaseBundle
 
@@ -69,7 +75,7 @@ class SimioIsa95Package:
     changeover_matrix: pd.DataFrame
     factory_id: str | None = None
     material_warnings: list[str] = field(default_factory=list)
-    workdays_per_week: float = 5.0
+    workdays_per_week: float = DEFAULT_WORKDAYS_PER_WEEK
 
     def to_manifest(self) -> dict[str, Any]:
         """导出供文件包与 Web API 共用的批次清单字典。"""
@@ -731,7 +737,7 @@ def build_isa95_package(
         tables=tables,
         changeover_matrix=co_matrix,
         material_warnings=material_warnings,
-        workdays_per_week=float(params.get("workdays_per_week", 5.0) or 5.0),
+        workdays_per_week=resolve_workdays_per_week(params.get("workdays_per_week")),
     )
 
 
@@ -1123,8 +1129,8 @@ def parse_isa95_outputs(
     # 4. 周级产线有效产能反馈
     cap_rows: list[dict[str, Any]] = []
     for lid, fid in line_to_factory.items():
-        default_nominal = round(
-            line_shift_hours[lid] * float(getattr(package, "workdays_per_week", 5.0) or 5.0), 4
+        default_nominal = weekly_nominal_hours(
+            line_shift_hours[lid], getattr(package, "workdays_per_week", None)
         )
         for wk in range(1, horizon_weeks + 1):
             pid = f"W{wk:02d}"

@@ -11,6 +11,8 @@ import numpy as np
 import openpyxl
 import pandas as pd
 
+from engine.adapters._calendar import weekly_nominal_hours
+
 _HEADER_FIRST_CELLS = {
     "Statistics",
     "Statistics name",
@@ -1019,13 +1021,18 @@ def build_capacity_feedback_from_alx(
     production_lines_df: pd.DataFrame,
     run_id: str,
     horizon_weeks: int,
+    workdays_per_week: float | None = None,
 ) -> pd.DataFrame:
-    """将 ALX 实跑产线换型损耗转化为标准 ``shopfloor_capacity_feedback`` 契约表。"""
+    """将 ALX 实跑产线换型损耗转化为标准 ``shopfloor_capacity_feedback`` 契约表。
+
+    周名义产能按 ``日班次工时 × 每周工作天数`` 计算，缺省取全局工作制（与 L1 车间、
+    L2 Simio WorkSchedule 及厂际网络层一致），避免 7 天/5 天口径错位导致系数失真。
+    """
     rows: list[dict[str, Any]] = []
     for _, lrow in production_lines_df.iterrows():
         lid = str(lrow["line_id"])
         fid = str(lrow["factory_id"])
-        nominal_week = float(lrow["daily_shift_hours"]) * 7.0
+        nominal_week = weekly_nominal_hours(lrow["daily_shift_hours"], workdays_per_week)
         total_co_h = float(metrics.line_stats.get(lid, {}).get("changeover_hours", 0.0))
         weekly_co_h = round(min(total_co_h / max(1, horizon_weeks), nominal_week * 0.85), 4)
         eff = round(max(0.05, min(1.0, (nominal_week - weekly_co_h) / nominal_week)), 4)

@@ -24,7 +24,10 @@ from engine.adapters._calendar import (
     merge_intervals,
     parse_hours_span,
     resolve_tz,
+    resolve_workdays_per_week,
     to_aware_dt,
+    weekly_nominal_hours,
+    workdays_weekday_set,
 )
 from engine.scenario_loader import CaseBundle
 
@@ -51,6 +54,9 @@ class PythonShopfloorAdapter:
         mttr_hours = max(0.25, float(shopfloor_params.get("mttr_hours", 2.0)))
         material_delay_hours = max(0.5, float(shopfloor_params.get("material_delay_hours", 4.0)))
         wip_hold_minutes = max(1.0, float(shopfloor_params.get("wip_hold_minutes", 30.0)))
+        # 工作制口径与 L2 Simio WorkSchedule、厂际网络层保持一致（默认 5 天工作制）
+        workdays_per_week = resolve_workdays_per_week(shopfloor_params.get("workdays_per_week"))
+        workdays = workdays_weekday_set(workdays_per_week)
 
         tz = resolve_tz(bundle.manifest.timezone)
         horizon_start = to_aware_dt(bundle.manifest.horizon_start, tz)
@@ -255,6 +261,7 @@ class PythonShopfloorAdapter:
                     best_line["shift_s"],
                     best_line["shift_e"],
                     best_line["blocks"],
+                    workdays,
                 )
                 _, actual_finish_dt, hit_blk_pr = advance_on_calendar(
                     co_end_dt,
@@ -262,6 +269,7 @@ class PythonShopfloorAdapter:
                     best_line["shift_s"],
                     best_line["shift_e"],
                     best_line["blocks"],
+                    workdays,
                 )
                 hit_breakdown = hit_blk_co or hit_blk_pr
 
@@ -313,7 +321,7 @@ class PythonShopfloorAdapter:
         cap_rows: list[dict[str, Any]] = []
         for lid, info in line_state.items():
             fid = info["factory_id"]
-            nominal_week = round(float(info["daily_shift_hours"]) * 7.0, 4)
+            nominal_week = weekly_nominal_hours(info["daily_shift_hours"], workdays_per_week)
             for wk in range(1, horizon_weeks + 1):
                 pid = f"W{wk:02d}"
                 co_h = float(line_weekly_co_h.get((fid, pid, lid), 0.0))

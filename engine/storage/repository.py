@@ -25,13 +25,6 @@ from engine.scenario_loader import (
     convert_legacy_to_graph_edges,
     load_case_scenario,
 )
-from engine.validation_service import (
-    ROW_LEVEL_CODES,
-    InputValidationReport,
-    coerce_rows,
-    rebase_table_issues,
-    validate_bundle,
-)
 from engine.storage.models import (
     AsyncJobRow,
     Base,
@@ -65,6 +58,13 @@ from engine.storage.models import (
     SupplierCatalogRow,
     SupplyEdgeRow,
     TransportLaneRow,
+)
+from engine.validation_service import (
+    ROW_LEVEL_CODES,
+    InputValidationReport,
+    coerce_rows,
+    rebase_table_issues,
+    validate_bundle,
 )
 
 if TYPE_CHECKING:

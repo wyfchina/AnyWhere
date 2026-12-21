@@ -69,7 +69,7 @@ class SimioIsa95Package:
     changeover_matrix: pd.DataFrame
     factory_id: str | None = None
     material_warnings: list[str] = field(default_factory=list)
-    workdays_per_week: float = 7.0
+    workdays_per_week: float = 5.0
 
     def to_manifest(self) -> dict[str, Any]:
         """导出供文件包与 Web API 共用的批次清单字典。"""
@@ -261,7 +261,7 @@ def build_isa95_package(
                 "ObjectType": "SchedServer",
                 "XLocation": grid_x,
                 "ZLocation": grid_z,
-                "WorkSchedule": str(params.get("work_schedule_name", "") or ""),
+                "WorkSchedule": str(params.get("work_schedule_name", "5DayWeek") or ""),
                 "Capacity": 1,
                 "CostRate": round(line_info["cost_rate"], 4),
                 "ChangeoverMatrix": "MaterialColorMatrix",
@@ -292,7 +292,7 @@ def build_isa95_package(
                 "ObjectType": "SchedTransferNode",
                 "XLocation": -8.0,
                 "ZLocation": 2.0 + hub_idx * 3.0,
-                "WorkSchedule": str(params.get("work_schedule_name", "") or ""),
+                "WorkSchedule": str(params.get("hub_work_schedule_name", "") or ""),
                 "Capacity": 1,
                 "CostRate": 0.0,
                 "ChangeoverMatrix": "",
@@ -731,7 +731,7 @@ def build_isa95_package(
         tables=tables,
         changeover_matrix=co_matrix,
         material_warnings=material_warnings,
-        workdays_per_week=float(params.get("workdays_per_week", 7.0) or 7.0),
+        workdays_per_week=float(params.get("workdays_per_week", 5.0) or 5.0),
     )
 
 
@@ -1124,7 +1124,7 @@ def parse_isa95_outputs(
     cap_rows: list[dict[str, Any]] = []
     for lid, fid in line_to_factory.items():
         default_nominal = round(
-            line_shift_hours[lid] * float(getattr(package, "workdays_per_week", 7.0) or 7.0), 4
+            line_shift_hours[lid] * float(getattr(package, "workdays_per_week", 5.0) or 5.0), 4
         )
         for wk in range(1, horizon_weeks + 1):
             pid = f"W{wk:02d}"

@@ -256,23 +256,29 @@ def test_kpi_gate_blocks_unknown_material_supply(monkeypatch: pytest.MonkeyPatch
 
 
 def test_mapper_work_schedule_and_workdays_params() -> None:
-    """显式给出班次日历名称与每周工作日时才写入；默认保持既有行为（空串、7 天）。"""
+    """班次默认按 5 天工作制写入产线；路由枢纽保持固定容量，不跟随班次。"""
     bundle = load_case_scenario(SANDBOX_CASE, "baseline")
     orders = _orders(bundle, "P32_WS")
 
     pkg0 = build_isa95_package(bundle, orders, {"run_id": "P32_WS0"})
-    assert pkg0.workdays_per_week == pytest.approx(7.0)
+    assert pkg0.workdays_per_week == pytest.approx(5.0)
     res0 = next((df for k, df in pkg0.tables.items() if "resource" in k.lower()), None)
     assert res0 is not None
-    assert (res0["WorkSchedule"].astype(str) == "").all()
+    lines0 = res0[res0["ObjectType"].astype(str) == "SchedServer"]
+    hubs0 = res0[res0["ObjectType"].astype(str) == "SchedTransferNode"]
+    assert (lines0["WorkSchedule"].astype(str) == "5DayWeek").all()
+    assert (hubs0["WorkSchedule"].astype(str) == "").all()
 
     pkg1 = build_isa95_package(
         bundle,
         orders,
-        {"run_id": "P32_WS1", "work_schedule_name": "5DayWeek", "workdays_per_week": 5.0},
+        {"run_id": "P32_WS1", "work_schedule_name": "6DayWeek", "workdays_per_week": 6.0},
     )
-    assert pkg1.workdays_per_week == pytest.approx(5.0)
+    assert pkg1.workdays_per_week == pytest.approx(6.0)
     res1 = next((df for k, df in pkg1.tables.items() if "resource" in k.lower()), None)
     assert res1 is not None
-    assert (res1["WorkSchedule"].astype(str) == "5DayWeek").all()
+    lines1 = res1[res1["ObjectType"].astype(str) == "SchedServer"]
+    hubs1 = res1[res1["ObjectType"].astype(str) == "SchedTransferNode"]
+    assert (lines1["WorkSchedule"].astype(str) == "6DayWeek").all()
+    assert (hubs1["WorkSchedule"].astype(str) == "").all()
 

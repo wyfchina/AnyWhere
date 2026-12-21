@@ -28,6 +28,10 @@ class ShopfloorCalibrationReport:
     orders_count: int
     total_changeover_hours: float
     line_ratios: list[dict[str, Any]] = field(default_factory=list)
+    measured_line_ratios: dict[str, float] = field(default_factory=dict)
+    representative_months: list[str] = field(default_factory=list)
+    per_month: list[dict[str, Any]] = field(default_factory=list)
+    blend_method: str = "single_month"
 
 
 @dataclass
@@ -48,14 +52,14 @@ def _pick_peak_month(pkg: SopDataPackage) -> str:
     return str(by_m.idxmax())
 
 
-def calibrate_shopfloor_for_sop(
+def _calibrate_shopfloor_month(
     bundle: CaseBundle,
     sop_package: SopDataPackage | None = None,
     shopfloor_adapter: ShopfloorAdapter | None = None,
     target_month_id: str | None = None,
     seed: int = 42,
 ) -> tuple[SopDataPackage, ShopfloorCalibrationReport]:
-    """抽取 S&OP 关键月份 1 个代表周交由 ``ShopfloorAdapter`` 排程，回写有效产能系数。"""
+    """抽取 S&OP 单个月份的 1 个代表周交由 ``ShopfloorAdapter`` 排程，回写有效产能系数。"""
     pkg = sop_package or build_sop_data_package(bundle)
     peak_mid = target_month_id or _pick_peak_month(pkg)
 
@@ -172,6 +176,7 @@ def calibrate_shopfloor_for_sop(
         orders_count=int(len(orders_df)),
         total_changeover_hours=co_total_h,
         line_ratios=line_reports,
+        measured_line_ratios=dict(line_eff_map),
     )
 
 
@@ -309,6 +314,151 @@ def calibrate_lastmile_for_sop(
     )
 
 
+def _pick_representative_months(
+    pkg: SopDataPackage,
+    bundle: CaseBundle,
+    max_months: int = 4,
+) -> list[str]:
+    """按季节与品种结构抽取多个代表月。
+
+    先按季度分桶、每桶取需求峰值月（覆盖季节性），再按品种结构差异补足到 ``max_months``，
+    避免只用单一峰值月代表全年（峰值月往往大批量少品种，会高估淡季/新品季的真实产能）。
+    """
+    dem = pkg.monthly_demand_plan
+    if dem.empty:
+        return [pkg.periods_monthly[0].month_id]
+
+    sku_fam = {str(r["sku_id"]): str(r["product_family"]) for _, r in bundle.products.iterrows()}
+    tmp = dem.copy()
+    tmp["_family"] = tmp["sku_id"].astype(str).map(lambda s: sku_fam.get(s, "UNKNOWN"))
+    vol = tmp.groupby("period_id")["forecast_qty"].sum().sort_values(ascending=False)
+    months = [str(m) for m in vol.index.tolist()]
+    limit = max(1, int(max_months))
+    if len(months) <= limit:
+        return sorted(months)
+
+    def _quarter(mid: str) -> int:
+        digits = "".join(ch for ch in mid if ch.isdigit())
+        idx = int(digits) if digits else 1
+        return (idx - 1) // 3
+
+    chosen: list[str] = []
+    for q in sorted({_quarter(m) for m in months}):
+        bucket = [m for m in months if _quarter(m) == q]
+        if bucket:
+            chosen.append(bucket[0])
+
+    mix = tmp.pivot_table(
+        index="period_id", columns="_family", values="forecast_qty", aggfunc="sum"
+    ).fillna(0.0)
+    shares = mix.div(mix.sum(axis=1).replace(0.0, 1.0), axis=0)
+
+    while len(chosen) < limit:
+        rest = [m for m in months if m not in chosen]
+        if not rest:
+            break
+        base = shares.loc[chosen].mean(axis=0)
+        pick = max(rest, key=lambda m: float((shares.loc[m] - base).abs().sum()))
+        chosen.append(pick)
+
+    return sorted(chosen[:limit])
+
+
+def calibrate_shopfloor_for_sop(
+    bundle: CaseBundle,
+    sop_package: SopDataPackage | None = None,
+    shopfloor_adapter: ShopfloorAdapter | None = None,
+    target_month_id: str | None = None,
+    seed: int = 42,
+    max_representative_months: int = 4,
+) -> tuple[SopDataPackage, ShopfloorCalibrationReport]:
+    """按季节/品种结构抽取多个代表月分别标定代表周，再按需求加权融合各产线有效产能系数。
+
+    显式指定 ``target_month_id`` 时退化为单代表月标定（保持既有行为）。
+    """
+    pkg = sop_package or build_sop_data_package(bundle)
+    months = (
+        [target_month_id]
+        if target_month_id
+        else _pick_representative_months(pkg, bundle, max_representative_months)
+    )
+    adapter = shopfloor_adapter or PythonShopfloorAdapter()
+
+    vol_by_month: dict[str, float] = {}
+    if not pkg.monthly_demand_plan.empty:
+        vol_by_month = {
+            str(k): float(v)
+            for k, v in pkg.monthly_demand_plan.groupby("period_id")["forecast_qty"].sum().items()
+        }
+    peak_mid = max(months, key=lambda m: vol_by_month.get(m, 0.0)) if months else ""
+
+    per_month: list[dict[str, Any]] = []
+    line_vals: dict[str, list[tuple[float, float]]] = {}
+    orders_total = 0
+    co_total = 0.0
+    for mid in months:
+        _mpkg, rep = _calibrate_shopfloor_month(
+            bundle,
+            sop_package=copy.deepcopy(pkg),
+            shopfloor_adapter=adapter,
+            target_month_id=mid,
+            seed=seed,
+        )
+        orders_total += int(rep.orders_count)
+        co_total += float(rep.total_changeover_hours)
+        w = max(1e-9, vol_by_month.get(mid, 1.0))
+        measured = {str(k): float(v) for k, v in (rep.measured_line_ratios or {}).items()}
+        for lid, val in measured.items():
+            line_vals.setdefault(lid, []).append((w, val))
+        per_month.append(
+            {
+                "month_id": mid,
+                "orders_count": int(rep.orders_count),
+                "changeover_hours": round(float(rep.total_changeover_hours), 2),
+                "line_ratios": {k: round(v, 4) for k, v in sorted(measured.items())},
+            }
+        )
+
+    blended: dict[str, float] = {}
+    for lid, pairs in line_vals.items():
+        wsum = sum(w for w, _ in pairs)
+        val = sum(w * v for w, v in pairs) / wsum if wsum > 0 else 1.0
+        blended[lid] = round(max(0.35, min(1.0, val)), 4)
+
+    next_pkg = copy.deepcopy(pkg)
+    sh_df = next_pkg.production_shift_tiers.copy()
+    line_reports: list[dict[str, Any]] = []
+    for idx_r, row in sh_df.iterrows():
+        lid = str(row["line_id"])
+        before_r = float(row["calibrated_effective_cap_ratio"])
+        after_r = blended.get(lid, before_r)
+        sh_df.at[idx_r, "calibrated_effective_cap_ratio"] = after_r
+        vals = [v for _, v in line_vals.get(lid, [])]
+        line_reports.append(
+            {
+                "line_id": lid,
+                "before_ratio": round(before_r, 4),
+                "after_ratio": round(after_r, 4),
+                "delta": round(after_r - before_r, 4),
+                "month_values": [round(v, 4) for v in vals],
+                "spread": round(max(vals) - min(vals), 4) if len(vals) > 1 else 0.0,
+            }
+        )
+    next_pkg.production_shift_tiers = sh_df
+
+    return next_pkg, ShopfloorCalibrationReport(
+        target_month_id=peak_mid,
+        adapter_level=getattr(adapter, "level", "L1_PYTHON"),
+        orders_count=orders_total,
+        total_changeover_hours=round(co_total, 2),
+        line_ratios=line_reports,
+        measured_line_ratios=dict(blended),
+        representative_months=list(months),
+        per_month=per_month,
+        blend_method="demand_weighted_mean" if len(months) > 1 else "single_month",
+    )
+
+
 def run_representative_week_calibration(
     bundle: CaseBundle,
     sop_package: SopDataPackage | None = None,
@@ -317,6 +467,7 @@ def run_representative_week_calibration(
     demand_version: str = "CONSENSUS",
     horizon_months: int = 18,
     seed: int = 42,
+    max_representative_months: int = 4,
 ) -> dict[str, Any]:
     """一键执行“车间 + 末端”代表周物理标定，并量化标定前后对 18 个月优化的传导影响。"""
     base_pkg = sop_package or build_sop_data_package(
@@ -340,6 +491,7 @@ def run_representative_week_calibration(
         shopfloor_adapter=shopfloor_adapter,
         target_month_id=target_month_id,
         seed=seed,
+        max_representative_months=max_representative_months,
     )
     cal_pkg, lm_rep = calibrate_lastmile_for_sop(
         bundle,
@@ -358,11 +510,14 @@ def run_representative_week_calibration(
 
     return {
         "target_month_id": sf_rep.target_month_id,
+        "representative_months": sf_rep.representative_months,
         "shopfloor_calibration": {
             "adapter_level": sf_rep.adapter_level,
             "orders_count": sf_rep.orders_count,
             "total_changeover_hours": sf_rep.total_changeover_hours,
             "line_ratios": sf_rep.line_ratios,
+            "blend_method": sf_rep.blend_method,
+            "per_month": sf_rep.per_month,
         },
         "lastmile_calibration": {
             "total_routes": lm_rep.total_routes,

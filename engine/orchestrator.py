@@ -62,6 +62,10 @@ class FastLoopResult:
     weekly_bullwhip_series: list[dict[str, Any]] = field(default_factory=list)
     validation_passed: bool = True
     validation_errors: list[str] = field(default_factory=list)
+    kpi_publishable: bool = True
+    kpi_gate_reason: str = ""
+    oscillation_detected: bool = False
+    oscillating_keys: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -75,6 +79,8 @@ class MonteCarloResult:
     converged_count: int
     metrics_stats: dict[str, dict[str, float]]
     replications: list[dict[str, Any]] = field(default_factory=list)
+    kpi_publishable: bool = True
+    publishable_count: int = 0
 
 
 def _compute_cap_delta(prev_cap: pd.DataFrame | None, cur_cap: pd.DataFrame) -> float | None:
@@ -94,6 +100,43 @@ def _compute_cap_delta(prev_cap: pd.DataFrame | None, cur_cap: pd.DataFrame) -> 
         return None
     diff = (merged["effective_cap_ratio_cur"] - merged["effective_cap_ratio_prev"]).abs()
     return round(float(diff.max()), 5)
+
+
+def _detect_oscillation(
+    history: list[pd.DataFrame],
+    tol: float,
+    max_keys: int = 12,
+) -> tuple[bool, list[str], float]:
+    """检测同一 (factory, period, line) 的有效产能比是否来回摆动。
+
+    判据：最近两轮变化量都超过容差且符号相反（乒乓），即视为振荡。
+    返回 ``(是否振荡, 振荡键列表, 最大摆幅)``。
+    """
+    if len(history) < 3:
+        return False, [], 0.0
+    key_cols = ["factory_id", "period_id", "line_or_family_id"]
+    series: dict[tuple[str, str, str], list[float]] = {}
+    for df in history:
+        if df is None or df.empty:
+            continue
+        if not all(c in df.columns for c in key_cols + ["effective_cap_ratio"]):
+            continue
+        for _, r in df.iterrows():
+            k = (str(r["factory_id"]), str(r["period_id"]), str(r["line_or_family_id"]))
+            series.setdefault(k, []).append(float(r["effective_cap_ratio"]))
+    flagged: list[tuple[float, str]] = []
+    worst = 0.0
+    for k, vals in series.items():
+        if len(vals) < 3:
+            continue
+        d1 = vals[-2] - vals[-3]
+        d2 = vals[-1] - vals[-2]
+        if abs(d1) > tol and abs(d2) > tol and (d1 * d2) < 0.0:
+            mag = min(abs(d1), abs(d2))
+            worst = max(worst, mag)
+            flagged.append((mag, f"{k[0]}|{k[1]}|{k[2]}"))
+    flagged.sort(reverse=True)
+    return bool(flagged), [x[1] for x in flagged[:max_keys]], round(worst, 5)
 
 
 def _validate_fast_loop_tables(
@@ -132,6 +175,48 @@ def _validate_fast_loop_tables(
         return report.passed, report.errors
 
 
+def _materials_without_supply_info(bundle: CaseBundle, plant_orders_df: pd.DataFrame) -> list[str]:
+    """返回"既无初始库存、也无任何供应商供货渠道"的原料组件。
+
+    这类原料的到货时间无法估计：工单照常下发（不硬阻断），但本轮 KPI 不得发布，
+    避免用无法兑现的完工时间算出乐观的 OTIF 与交期。自产半成品不在此列，
+    由 mapper / L1 的缺料规则处理。
+    """
+    if bundle.bom.empty or plant_orders_df is None or plant_orders_df.empty:
+        return []
+    if not {"factory_id", "sku_id"} <= set(plant_orders_df.columns):
+        return []
+
+    bom_by_fg: dict[str, list[str]] = {}
+    for _, r in bundle.bom.iterrows():
+        bom_by_fg.setdefault(str(r["finished_sku_id"]), []).append(str(r["component_sku_id"]))
+    manufactured = {str(x) for x in bundle.bom["finished_sku_id"].tolist()}
+    if not bundle.manufacturing_edges.empty:
+        manufactured |= {str(x) for x in bundle.manufacturing_edges["sku_id"].tolist()}
+
+    inv_map: dict[tuple[str, str], float] = {}
+    if not bundle.inventory_policies.empty:
+        for _, r in bundle.inventory_policies.iterrows():
+            inv_map[(str(r["facility_id"]), str(r["sku_id"]))] = float(r["initial_on_hand"])
+    sup_pairs: set[tuple[str, str]] = set()
+    if not bundle.supply_edges.empty:
+        for _, r in bundle.supply_edges.iterrows():
+            sup_pairs.add((str(r["factory_id"]), str(r["raw_sku_id"])))
+
+    missing: set[str] = set()
+    for _, r in plant_orders_df.iterrows():
+        fid = str(r["factory_id"])
+        for comp in bom_by_fg.get(str(r["sku_id"]), []):
+            if comp in manufactured:
+                continue
+            if inv_map.get((fid, comp), 0.0) > 0.0:
+                continue
+            if (fid, comp) in sup_pairs:
+                continue
+            missing.add(comp)
+    return sorted(missing)
+
+
 def run_fast_loop(
     bundle: CaseBundle,
     shopfloor_adapter: ShopfloorAdapter | None = None,
@@ -147,8 +232,13 @@ def run_fast_loop(
     max_vrp_seconds_per_wave: int = 1,
     routing_service: Any | None = None,
     routing_mode: str = "auto",
+    capacity_adjust_penalty_cny_per_hour: float = 180.0,
 ) -> FastLoopResult:
-    """执行内层快循环（厂际 GLOP ↔ L1/外部车间 ↔ 末端 CVRPTW+月台），直至收敛或达到上限。"""
+    """执行内层快循环（厂际 GLOP ↔ L1/外部车间 ↔ 末端 CVRPTW+月台），直至收敛或达到上限。
+
+    ``capacity_adjust_penalty_cny_per_hour`` 为产能调整惩罚单价：相对上一轮排产，
+    每条产线每周负荷变动按产能小时计价，用于抑制多轮之间的产能来回搬运。
+    """
     adapter = shopfloor_adapter or PythonShopfloorAdapter()
     rid = run_id or f"FAST_{bundle.scenario_id}_{uuid.uuid4().hex[:8]}"
     sf_base = dict(shopfloor_overrides or {})
@@ -156,6 +246,8 @@ def run_fast_loop(
     cap_fb: pd.DataFrame | None = None
     lt_fb: dict[str, float] = {}
     prev_otif: float | None = None
+    prev_line_plan: dict[tuple[str, str, str, int], float] | None = None
+    cap_history: list[pd.DataFrame] = []
     iterations: list[IterationRecord] = []
     converged = False
 
@@ -177,6 +269,8 @@ def run_fast_loop(
             seed=seed,
             routing_service=routing_service,
             routing_mode=routing_mode,
+            prev_line_plan=prev_line_plan,
+            capacity_adjust_penalty_cny_per_hour=capacity_adjust_penalty_cny_per_hour,
         )
         sf_params = {**sf_base, "bundle": bundle, "run_id": rid, "seed": seed}
         wo_df, cur_cap_df = adapter.run_schedule(fast_res.plant_orders_df, sf_params)
@@ -231,6 +325,8 @@ def run_fast_loop(
         cap_fb = cur_cap_df
         lt_fb = dict(lm_res.dc_lead_time_feedback_hours)
         prev_otif = otif_ratio
+        prev_line_plan = dict(fast_res.line_production_plan)
+        cap_history.append(cur_cap_df)
 
         if it >= 1 and cap_delta is not None and sl_delta is not None:
             if cap_delta < cap_tol and sl_delta < sl_tol:
@@ -239,6 +335,22 @@ def run_fast_loop(
 
     assert last_fast is not None and last_lm is not None
     final_rec = iterations[-1]
+
+    osc_detected, osc_keys, osc_worst = _detect_oscillation(cap_history, cap_tol)
+    gate_reasons: list[str] = []
+    if osc_detected:
+        gate_reasons.append(f"检测到有效产能比来回摆动（振荡），最大摆幅 {osc_worst}")
+    if not converged:
+        gate_reasons.append(f"迭代 {len(iterations)} 轮仍未满足收敛判据（cap_tol={cap_tol}, sl_tol={sl_tol}）")
+    unknown_materials = _materials_without_supply_info(bundle, last_fast.plant_orders_df)
+    if unknown_materials:
+        gate_reasons.append(
+            "以下原料既无初始库存也无供应商供货渠道（到货时间无法估计），工单照常下发但本轮 KPI 不可发布: "
+            + ", ".join(unknown_materials[:8])
+        )
+    kpi_publishable = not gate_reasons
+    kpi_gate_reason = "；".join(gate_reasons)
+
     val_ok = True
     val_errs: list[str] = []
     if validate_contracts:
@@ -277,6 +389,13 @@ def run_fast_loop(
         "stockout_orders_count": int(last_flows["stockout_flag"].sum()) if not last_flows.empty else 0,
         "delay_reason_counts": reason_counts,
         "validation_passed": val_ok,
+        "kpi_publishable": kpi_publishable,
+        "kpi_gate_reason": kpi_gate_reason,
+        "oscillation_detected": osc_detected,
+        "oscillating_keys": osc_keys,
+        "oscillation_max_swing": osc_worst,
+        "published_iteration": len(iterations) if kpi_publishable else 0,
+        "capacity_adjust_penalty_cny_per_hour": capacity_adjust_penalty_cny_per_hour,
     }
     if routing_service is not None and hasattr(routing_service, "routing_metadata"):
         summary["routing"] = {
@@ -302,6 +421,10 @@ def run_fast_loop(
         weekly_bullwhip_series=last_fast.weekly_series,
         validation_passed=val_ok,
         validation_errors=val_errs,
+        kpi_publishable=kpi_publishable,
+        kpi_gate_reason=kpi_gate_reason,
+        oscillation_detected=osc_detected,
+        oscillating_keys=osc_keys,
     )
 
     if project_db is not None:
@@ -326,6 +449,7 @@ def run_monte_carlo(
     shopfloor_overrides: dict[str, Any] | None = None,
     routing_service: Any | None = None,
     routing_mode: str = "auto",
+    capacity_adjust_penalty_cny_per_hour: float = 180.0,
 ) -> MonteCarloResult:
     """运行多随机种子蒙特卡洛快循环实验，输出核心 KPI 均值/标准差与 P10/P50/P90/P95 分位数。"""
     if n_replications < 1:
@@ -359,6 +483,7 @@ def run_monte_carlo(
             validate_contracts=False,
             routing_service=routing_service,
             routing_mode=routing_mode,
+            capacity_adjust_penalty_cny_per_hour=capacity_adjust_penalty_cny_per_hour,
         )
         if res.converged:
             converged_cnt += 1
@@ -375,6 +500,8 @@ def run_monte_carlo(
                 "avg_gate_wait_minutes": res.summary["avg_gate_wait_minutes"],
                 "total_co2_kg": res.summary["total_co2_kg"],
                 "bullwhip_mean": res.summary["bullwhip_mean"],
+                "kpi_publishable": bool(res.kpi_publishable),
+                "kpi_gate_reason": res.kpi_gate_reason,
             }
         )
 
@@ -389,18 +516,20 @@ def run_monte_carlo(
         "bullwhip_mean",
     )
     stats: dict[str, dict[str, float]] = {}
-    for mk in metric_keys:
-        arr = np.array([float(r[mk]) for r in rep_rows], dtype=float)
-        stats[mk] = {
-            "mean": round(float(np.mean(arr)), 4),
-            "std": round(float(np.std(arr)), 4),
-            "min": round(float(np.min(arr)), 4),
-            "p10": round(float(np.percentile(arr, 10)), 4),
-            "p50": round(float(np.percentile(arr, 50)), 4),
-            "p90": round(float(np.percentile(arr, 90)), 4),
-            "p95": round(float(np.percentile(arr, 95)), 4),
-            "max": round(float(np.max(arr)), 4),
-        }
+    publishable_rows = [r for r in rep_rows if bool(r.get("kpi_publishable"))]
+    if publishable_rows:
+        for mk in metric_keys:
+            arr = np.array([float(r[mk]) for r in publishable_rows], dtype=float)
+            stats[mk] = {
+                "mean": round(float(np.mean(arr)), 4),
+                "std": round(float(np.std(arr)), 4),
+                "min": round(float(np.min(arr)), 4),
+                "p10": round(float(np.percentile(arr, 10)), 4),
+                "p50": round(float(np.percentile(arr, 50)), 4),
+                "p90": round(float(np.percentile(arr, 90)), 4),
+                "p95": round(float(np.percentile(arr, 95)), 4),
+                "max": round(float(np.max(arr)), 4),
+            }
 
     return MonteCarloResult(
         scenario_id=bundle.scenario_id,
@@ -410,6 +539,8 @@ def run_monte_carlo(
         converged_count=converged_cnt,
         metrics_stats=stats,
         replications=rep_rows,
+        kpi_publishable=bool(publishable_rows),
+        publishable_count=len(publishable_rows),
     )
 
 
@@ -429,12 +560,20 @@ def render_monte_carlo_markdown(mc: MonteCarloResult) -> str:
         f"# 蒙特卡洛快循环实验分布报告（`{mc.scenario_id}`）",
         "",
         f"- **试验次数**：{mc.n_replications} 次（起始种子 `{mc.base_seed}`，需求波动系数 `CV={mc.demand_cv:.2f}`，收敛 {mc.converged_count}/{mc.n_replications} 次）",
+        f"- **纳入 KPI 统计的重复试验**：{mc.publishable_count}/{mc.n_replications}（未收敛或检测到振荡的重复试验按门禁剔除）",
         "",
-        "> **导读**：下表展示各核心指标在随机需求与随机设备故障扰动下的分布特征，重点关注 `P50`（中位预期）与 `P90/P95`（尾端抗压边界）。",
-        "",
-        "| 指标 | 均值 | 标准差 | P10 | P50 | P90 | P95 |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
+    if not mc.kpi_publishable:
+        lines.append("> **KPI 未发布**：没有任何重复试验同时满足“已收敛且无振荡”，按门禁不得发布 KPI。")
+        lines.append("")
+    lines.extend(
+        [
+            "> **导读**：下表展示各核心指标在随机需求与随机设备故障扰动下的分布特征，重点关注 `P50`（中位预期）与 `P90/P95`（尾端抗压边界）。",
+            "",
+            "| 指标 | 均值 | 标准差 | P10 | P50 | P90 | P95 |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+        ]
+    )
     for mk, st in mc.metrics_stats.items():
         lbl = labels.get(mk, mk)
         lines.append(

@@ -31,6 +31,7 @@ class InterplantFastResult:
     bullwhip_by_sku: dict[str, float]
     bullwhip_mean: float
     weekly_series: list[dict[str, Any]] = field(default_factory=list)
+    line_production_plan: dict[tuple[str, str, str, int], float] = field(default_factory=dict)
 
 
 def _approx_geo_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -163,8 +164,16 @@ def solve_interplant_fast(
     seed: int = 42,
     routing_service: Any | None = None,
     routing_mode: str = "auto",
+    prev_line_plan: dict[tuple[str, str, str, int], float] | None = None,
+    capacity_adjust_penalty_cny_per_hour: float = 0.0,
 ) -> InterplantFastResult:
-    """使用 OR-Tools GLOP 求解多周期厂际产销存快循环模型，并桥接订单级契约表。"""
+    """使用 OR-Tools GLOP 求解多周期厂际产销存快循环模型，并桥接订单级契约表。
+
+    产能约束按“产线 × 周”建立（不再按工厂汇总），直接消费车间回流的 line 级
+    ``effective_cap_ratio``；当传入上一轮产线级排产计划 ``prev_line_plan`` 时，
+    目标函数追加“产能调整惩罚”：对每条产线每周相对上一轮的负荷变动按产能小时计价，
+    用于抑制多轮迭代之间的产能在工厂/产线之间来回搬运（振荡）。
+    """
     del seed  # GLOP 确定性线性规划，保留统一签名便于后续随机化扩展
     tz = resolve_tz(bundle.manifest.timezone)
     horizon_start = to_aware_dt(bundle.manifest.horizon_start, tz)
@@ -235,32 +244,50 @@ def solve_interplant_fast(
     sup_avail = {s: _weekly_availability_factor(s, closed_map, horizon_start, horizon_weeks) for s in sup_ids}
 
     lines_records = bundle.production_lines.to_dict("records")
-    fac_sku_hours_per_unit: dict[tuple[str, str], float] = {}
-    fac_sku_proc_cost: dict[tuple[str, str], float] = {}
+    line_shift_hours: dict[tuple[str, str], float] = {}
+    for lr in lines_records:
+        line_shift_hours[(str(lr["factory_id"]), str(lr["line_id"]))] = max(
+            1.0, float(lr.get("daily_shift_hours", 8.0) or 8.0)
+        )
+
+    # 产线 × SKU 级加工能力（小时/件 与 单件加工成本）
+    line_sku_hours: dict[tuple[str, str, str], float] = {}
+    line_sku_cost: dict[tuple[str, str, str], float] = {}
     if not mfg_edges_df.empty:
         for _, mr in mfg_edges_df.iterrows():
             fid = str(mr["factory_id"])
+            lid = str(mr["line_id"])
             sku = str(mr["sku_id"])
             h_per_u = 1.0 / max(1.0, float(mr["rate_units_per_hour"]))
-            pc = float(mr["processing_cost_cny_per_unit"])
-            if (fid, sku) not in fac_sku_hours_per_unit or h_per_u < fac_sku_hours_per_unit[(fid, sku)]:
-                fac_sku_hours_per_unit[(fid, sku)] = h_per_u
-                fac_sku_proc_cost[(fid, sku)] = pc
+            pc = float(mr.get("processing_cost_cny_per_unit", 0.0))
+            key = (fid, lid, sku)
+            if key not in line_sku_hours or h_per_u < line_sku_hours[key]:
+                line_sku_hours[key] = h_per_u
+                line_sku_cost[key] = pc
     else:
         for fid in fac_ids:
             flines = [lr for lr in lines_records if str(lr["factory_id"]) == fid]
             for sku in fg_skus:
                 fam = sku_family.get(sku, "")
-                compat = [
-                    lr
-                    for lr in flines
-                    if str(lr.get("supported_families", "")).strip()
-                    and fam in {x.strip() for x in str(lr["supported_families"]).split(";")}
-                ]
-                if compat:
-                    best_l = max(compat, key=lambda r: float(r["rate_units_per_hour"]))
-                    fac_sku_hours_per_unit[(fid, sku)] = 1.0 / max(1.0, float(best_l["rate_units_per_hour"]))
-                    fac_sku_proc_cost[(fid, sku)] = float(best_l["processing_cost_cny_per_unit"])
+                for lr in flines:
+                    fams = {x.strip() for x in str(lr.get("supported_families", "")).split(";") if x.strip()}
+                    if not fams or fam not in fams:
+                        continue
+                    lid = str(lr["line_id"])
+                    line_sku_hours[(fid, lid, sku)] = 1.0 / max(1.0, float(lr["rate_units_per_hour"]))
+                    line_sku_cost[(fid, lid, sku)] = float(lr.get("processing_cost_cny_per_unit", 0.0))
+
+    # 工厂 × SKU 聚合口径（取该厂最快产线），仅用于能力判定与路由资质
+    fac_sku_hours_per_unit: dict[tuple[str, str], float] = {}
+    fac_sku_proc_cost: dict[tuple[str, str], float] = {}
+    for (fid, lid, sku), h_per_u in line_sku_hours.items():
+        if (fid, sku) not in fac_sku_hours_per_unit or h_per_u < fac_sku_hours_per_unit[(fid, sku)]:
+            fac_sku_hours_per_unit[(fid, sku)] = h_per_u
+            fac_sku_proc_cost[(fid, sku)] = line_sku_cost[(fid, lid, sku)]
+
+    line_keys_by_fac_sku: dict[tuple[str, str], list[str]] = {}
+    for _fid, _lid, _sku in sorted(line_sku_hours):
+        line_keys_by_fac_sku.setdefault((_fid, _sku), []).append(_lid)
 
     fac_set = set(fac_ids)
     sup_set = set(sup_ids)
@@ -361,6 +388,9 @@ def solve_interplant_fast(
     inf = solver.infinity()
 
     prod_var: dict[tuple[str, str, int], Any] = {}
+    prod_line_var: dict[tuple[str, str, str, int], Any] = {}
+    churn_pos: dict[tuple[str, str, str, int], Any] = {}
+    churn_neg: dict[tuple[str, str, str, int], Any] = {}
     buy_var: dict[tuple[str, str, str, int], Any] = {}
     ship_var: dict[tuple[str, str, str, int], Any] = {}
     inv_dc_var: dict[tuple[str, str, int], Any] = {}
@@ -374,10 +404,34 @@ def solve_interplant_fast(
     for t in range(horizon_weeks):
         for fid in fac_ids:
             for sku in fg_skus:
-                if (fid, sku) in fac_sku_hours_per_unit:
-                    v = solver.NumVar(0.0, inf, f"P_{fid}_{sku}_{t}")
-                    prod_var[(fid, sku, t)] = v
-                    obj.SetCoefficient(v, fac_sku_proc_cost[(fid, sku)])
+                if (fid, sku) not in fac_sku_hours_per_unit:
+                    continue
+                v = solver.NumVar(0.0, inf, f"P_{fid}_{sku}_{t}")
+                prod_var[(fid, sku, t)] = v
+                obj.SetCoefficient(v, 0.0)  # 加工成本下沉到产线级变量，避免重复计价
+                lids = line_keys_by_fac_sku.get((fid, sku), [])
+                if not lids:
+                    continue
+                tie = solver.Constraint(0.0, 0.0, f"PL_TIE_{fid}_{sku}_{t}")
+                tie.SetCoefficient(v, -1.0)
+                for lid in lids:
+                    lv = solver.NumVar(0.0, inf, f"PL_{fid}_{lid}_{sku}_{t}")
+                    prod_line_var[(fid, lid, sku, t)] = lv
+                    tie.SetCoefficient(lv, 1.0)
+                    obj.SetCoefficient(lv, line_sku_cost[(fid, lid, sku)])
+                    if capacity_adjust_penalty_cny_per_hour > 0.0 and prev_line_plan is not None:
+                        prev_q = float(prev_line_plan.get((fid, lid, sku, t), 0.0))
+                        vp = solver.NumVar(0.0, inf, f"CADJ_P_{fid}_{lid}_{sku}_{t}")
+                        vn = solver.NumVar(0.0, inf, f"CADJ_N_{fid}_{lid}_{sku}_{t}")
+                        churn_pos[(fid, lid, sku, t)] = vp
+                        churn_neg[(fid, lid, sku, t)] = vn
+                        dev = solver.Constraint(prev_q, prev_q, f"CADJ_{fid}_{lid}_{sku}_{t}")
+                        dev.SetCoefficient(lv, 1.0)
+                        dev.SetCoefficient(vp, -1.0)
+                        dev.SetCoefficient(vn, 1.0)
+                        pen = capacity_adjust_penalty_cny_per_hour * line_sku_hours[(fid, lid, sku)]
+                        obj.SetCoefficient(vp, pen)
+                        obj.SetCoefficient(vn, pen)
             for rm in rm_skus:
                 v_inv = solver.NumVar(0.0, inf, f"IRM_{fid}_{rm}_{t}")
                 inv_rm_var[(fid, rm, t)] = v_inv
@@ -422,23 +476,21 @@ def solve_interplant_fast(
                             obj.SetCoefficient(vx, tx_c)
                         ship_var[(orig, did, sku, t)] = vx
 
-    # 约束 1：周级产线有效产能（吃进车间回流的 effective_cap_ratio）
+    # 约束 1：产线 × 周有效产能（直接吃进车间回流的 line 级 effective_cap_ratio，不再按工厂汇总）
     for t in range(horizon_weeks):
         pid = f"W{t + 1:02d}"
         for fid in fac_ids:
-            cap_hours = 0.0
-            for lr in lines_records:
-                if str(lr["factory_id"]) != fid:
-                    continue
-                lid = str(lr["line_id"])
-                nom = float(lr["daily_shift_hours"]) * 7.0
+            avail = fac_avail[fid][t]
+            lids = sorted({k[1] for k in line_sku_hours if k[0] == fid})
+            for lid in lids:
+                nom = line_shift_hours.get((fid, lid), 8.0) * 7.0
                 ratio = cap_ratio_lookup.get((fid, pid, lid), 0.96)
-                cap_hours += nom * ratio
-            cap_hours *= fac_avail[fid][t]
-            ct = solver.Constraint(0.0, max(1.0, cap_hours), f"CAP_{fid}_{t}")
-            for sku in fg_skus:
-                if (fid, sku, t) in prod_var:
-                    ct.SetCoefficient(prod_var[(fid, sku, t)], fac_sku_hours_per_unit[(fid, sku)])
+                cap_hours = max(1.0, nom * ratio * avail)
+                ct = solver.Constraint(0.0, cap_hours, f"CAP_{fid}_{lid}_{t}")
+                for sku in fg_skus:
+                    key = (fid, lid, sku, t)
+                    if key in prod_line_var:
+                        ct.SetCoefficient(prod_line_var[key], line_sku_hours[(fid, lid, sku)])
 
     # 约束 2：供应商周期供料上限（受停供事件折减）
     for t in range(horizon_weeks):
@@ -512,7 +564,15 @@ def solve_interplant_fast(
     }.get(status_code, f"STATUS_{status_code}")
 
     # 汇总分项成本、工厂分配权重与 DC 缺货标记
-    cost_proc = sum(v.solution_value() * fac_sku_proc_cost[(f, s)] for (f, s, _), v in prod_var.items())
+    cost_proc = sum(
+        float(v.solution_value()) * line_sku_cost[(f, lid, s)]
+        for (f, lid, s, _), v in prod_line_var.items()
+    )
+    cost_cap_adjust = 0.0
+    for key, vp in churn_pos.items():
+        f, lid, s, _t = key
+        pen = capacity_adjust_penalty_cny_per_hour * line_sku_hours[(f, lid, s)]
+        cost_cap_adjust += (float(vp.solution_value()) + float(churn_neg[key].solution_value())) * pen
     cost_rm = sum(
         v.solution_value() * sup_fac_rm_cost[(sup, f, rm)]
         for (sup, f, rm, _), v in buy_var.items()
@@ -639,6 +699,12 @@ def solve_interplant_fast(
         ],
     )
 
+    line_plan: dict[tuple[str, str, str, int], float] = {}
+    for (f, lid, s, t), v in prod_line_var.items():
+        q = float(v.solution_value())
+        if q > 1e-6:
+            line_plan[(f, lid, s, t)] = round(q, 4)
+
     return InterplantFastResult(
         run_id=run_id,
         solver_status=status_name,
@@ -649,6 +715,7 @@ def solve_interplant_fast(
             "transport_cost_cny": round(cost_tx, 2),
             "holding_cost_cny": round(cost_hold, 2),
             "stockout_penalty_cny": round(cost_short, 2),
+            "capacity_adjust_penalty_cny": round(cost_cap_adjust, 2),
         },
         orders_trace_df=orders_trace_df,
         plant_orders_df=plant_orders_df,
@@ -658,6 +725,7 @@ def solve_interplant_fast(
         bullwhip_by_sku=bw_by_sku,
         bullwhip_mean=bw_mean,
         weekly_series=weekly_series,
+        line_production_plan=line_plan,
     )
 
 

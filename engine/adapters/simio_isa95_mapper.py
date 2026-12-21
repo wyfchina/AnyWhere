@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -68,6 +68,8 @@ class SimioIsa95Package:
     tables: dict[str, pd.DataFrame]
     changeover_matrix: pd.DataFrame
     factory_id: str | None = None
+    material_warnings: list[str] = field(default_factory=list)
+    workdays_per_week: float = 7.0
 
     def to_manifest(self) -> dict[str, Any]:
         """导出供文件包与 Web API 共用的批次清单字典。"""
@@ -85,6 +87,7 @@ class SimioIsa95Package:
             "input_hash": self.input_hash,
             "input_tables": {name: int(len(df)) for name, df in self.tables.items()},
             "changeover_matrix_size": int(len(self.changeover_matrix)),
+            "material_warnings": list(self.material_warnings),
         }
 
 
@@ -258,7 +261,7 @@ def build_isa95_package(
                 "ObjectType": "SchedServer",
                 "XLocation": grid_x,
                 "ZLocation": grid_z,
-                "WorkSchedule": "",
+                "WorkSchedule": str(params.get("work_schedule_name", "") or ""),
                 "Capacity": 1,
                 "CostRate": round(line_info["cost_rate"], 4),
                 "ChangeoverMatrix": "MaterialColorMatrix",
@@ -289,7 +292,7 @@ def build_isa95_package(
                 "ObjectType": "SchedTransferNode",
                 "XLocation": -8.0,
                 "ZLocation": 2.0 + hub_idx * 3.0,
-                "WorkSchedule": "",
+                "WorkSchedule": str(params.get("work_schedule_name", "") or ""),
                 "Capacity": 1,
                 "CostRate": 0.0,
                 "ChangeoverMatrix": "",
@@ -363,7 +366,39 @@ def build_isa95_package(
                     }
                 )
 
-    enforce_material_lots = bool(params.get("enforce_material_lots", False))
+    enforce_material_lots = bool(params.get("enforce_material_lots", True))
+
+    # 自产半成品判定：BOM 组件中本身被制造（出现在 BOM 成品侧 / 制造能力边 / 当前工单）
+    manufactured_skus: set[str] = set()
+    if not bundle.bom.empty:
+        manufactured_skus |= {str(x) for x in bundle.bom["finished_sku_id"].tolist()}
+    if mfg_edges_df is not None and not mfg_edges_df.empty:
+        manufactured_skus |= {str(x) for x in mfg_edges_df["sku_id"].tolist()}
+    if isinstance(orders, pd.DataFrame) and not orders.empty and "sku_id" in orders.columns:
+        manufactured_skus |= {str(x) for x in orders["sku_id"].tolist()}
+    semi_finished_skus = {c for c in bom_components if c in manufactured_skus}
+
+    # 额外声明的供给批（上游已完工的半成品或外部已到货原料）
+    extra_supply_skus: set[str] = set()
+    for item in params.get("semi_supply_lots") or []:
+        if not isinstance(item, dict):
+            continue
+        m_name = str(item.get("MaterialName") or item.get("sku_id") or "").strip()
+        qty_v = float(item.get("Quantity", item.get("quantity", 0.0)) or 0.0)
+        if not m_name or qty_v <= 0:
+            continue
+        extra_supply_skus.add(m_name)
+        lot_rows.append(
+            {
+                "MaterialName": m_name,
+                "LotId": str(item.get("LotId") or item.get("lot_id") or ""),
+                "Quantity": round(qty_v, 4),
+                "FactoryId": str(
+                    item.get("FactoryId") or item.get("factory_id") or (target_factory_id or "")
+                ),
+            }
+        )
+    supplied_skus = stocked_raw_skus | extra_supply_skus
     mat_rows: list[dict[str, Any]] = []
     sku_family: dict[str, str] = dict(sku_fam_map)
     for _, pr in bundle.products.iterrows():
@@ -371,7 +406,13 @@ def build_isa95_package(
         fam = str(pr["product_family"])
         sku_family[sku] = fam
         is_raw = sku in raw_skus
-        inf_avail = bool(is_raw and (not enforce_material_lots or sku not in stocked_raw_skus))
+        is_semi = sku in semi_finished_skus
+        if is_semi:
+            inf_avail = False  # 自产半成品一律受物料约束，禁止下游凭空开工
+        elif is_raw:
+            inf_avail = bool(not enforce_material_lots or sku not in supplied_skus)
+        else:
+            inf_avail = False
         u_val = pr.get("unit_value")
         mat_cost = float(u_val) if pd.notna(u_val) else 0.0
         mat_rows.append(
@@ -614,6 +655,38 @@ def build_isa95_package(
         columns=["RoutingKey", "ComponentMaterial", "RequiredQuantity", "RequiredLotId", "MaterialUse"],
     )
 
+    # 半成品供给门禁：被当前工单实际消耗的自产半成品必须有料（初始库存或显式供给批），
+    # 否则下游产线会在上游完工前“凭空开工”。
+    bom_by_fg: dict[str, list[str]] = {}
+    if not bundle.bom.empty:
+        for _, br in bundle.bom.iterrows():
+            bom_by_fg.setdefault(str(br["finished_sku_id"]), []).append(str(br["component_sku_id"]))
+    needed_components = {
+        comp for fg in routing_keys_by_sku for comp in bom_by_fg.get(fg, [])
+    }
+    missing_semi = sorted(c for c in needed_components if c in semi_finished_skus and c not in supplied_skus)
+    material_warnings: list[str] = []
+    if missing_semi:
+        if bool(params.get("allow_unstocked_semi_finished", False)):
+            material_warnings.append(
+                "自产半成品无供给批但已显式放行（allow_unstocked_semi_finished=True）: "
+                + ", ".join(missing_semi)
+            )
+        else:
+            raise SimioContractError(
+                "以下自产半成品组件既无初始库存也未声明上游供给批，禁止下游凭空开工: "
+                + ", ".join(missing_semi)
+                + "（请补充 inventory_policies 初始库存，或通过 semi_supply_lots 传入上游供给批）"
+            )
+    if enforce_material_lots:
+        unstocked_raw = sorted(
+            c
+            for c in needed_components
+            if c in raw_skus and c not in semi_finished_skus and c not in supplied_skus
+        )
+        if unstocked_raw:
+            material_warnings.append("外购原料无初始库存，仍按无限供应处理: " + ", ".join(unstocked_raw))
+
     wip_df = _normalize_wip_table(params.get("wip_snapshot"))
     co_matrix = _build_changeover_square(bundle)
 
@@ -657,6 +730,8 @@ def build_isa95_package(
         input_hash=input_hash,
         tables=tables,
         changeover_matrix=co_matrix,
+        material_warnings=material_warnings,
+        workdays_per_week=float(params.get("workdays_per_week", 7.0) or 7.0),
     )
 
 
@@ -1048,7 +1123,9 @@ def parse_isa95_outputs(
     # 4. 周级产线有效产能反馈
     cap_rows: list[dict[str, Any]] = []
     for lid, fid in line_to_factory.items():
-        default_nominal = round(line_shift_hours[lid] * 7.0, 4)
+        default_nominal = round(
+            line_shift_hours[lid] * float(getattr(package, "workdays_per_week", 7.0) or 7.0), 4
+        )
         for wk in range(1, horizon_weeks + 1):
             pid = f"W{wk:02d}"
             nominal = round(line_week_nominal_h.get((lid, pid), default_nominal), 4)

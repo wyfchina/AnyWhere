@@ -65,6 +65,19 @@ class PythonShopfloorAdapter:
             for fg, grp in bundle.bom.groupby("finished_sku_id"):
                 bom_components[str(fg)] = [str(x) for x in grp["component_sku_id"].tolist()]
 
+        # 自产半成品组件（本身被制造）与各厂初始库存：用于禁止下游在上游完工前凭空开工
+        manufactured_skus: set[str] = set()
+        if not bundle.bom.empty:
+            manufactured_skus |= {str(x) for x in bundle.bom["finished_sku_id"].tolist()}
+        if not bundle.manufacturing_edges.empty:
+            manufactured_skus |= {str(x) for x in bundle.manufacturing_edges["sku_id"].tolist()}
+        if not orders.empty and "sku_id" in orders.columns:
+            manufactured_skus |= {str(x) for x in orders["sku_id"].tolist()}
+        inv_by_fac_sku: dict[tuple[str, str], float] = {}
+        if not bundle.inventory_policies.empty:
+            for _, ir in bundle.inventory_policies.iterrows():
+                inv_by_fac_sku[(str(ir["facility_id"]), str(ir["sku_id"]))] = float(ir["initial_on_hand"])
+
         fac_rm_suppliers: dict[tuple[str, str], list[str]] = {}
         if not bundle.supply_edges.empty:
             for (fid, rm), grp in bundle.supply_edges.sort_values("priority_rank").groupby(["factory_id", "raw_sku_id"]):
@@ -194,6 +207,12 @@ class PythonShopfloorAdapter:
                 # 检查 BOM 所需原材料是否全部可在该厂合格供应商拿到（否则触发缺料等待）
                 mat_short = False
                 for rm in bom_components.get(sku, []):
+                    if rm in manufactured_skus:
+                        # 自产半成品：该厂无初始库存即视为缺料，禁止在上游完工前凭空开工
+                        if inv_by_fac_sku.get((fid, rm), 0.0) <= 0.0:
+                            mat_short = True
+                            break
+                        continue
                     sups = fac_rm_suppliers.get((fid, rm)) or rm_suppliers.get(rm, [])
                     if not sups:
                         continue

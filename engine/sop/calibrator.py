@@ -65,6 +65,18 @@ def _calibrate_shopfloor_month(
 
     tz = resolve_tz(bundle.manifest.timezone)
     horizon_start = to_aware_dt(bundle.manifest.horizon_start, tz)
+
+    # 代表周必须落在目标月份自身的日历周内；否则各月工单都会排到预测期第一周，
+    # 多代表月标定会退化为同一次排程（各月系数完全相同）。
+    week_anchor = horizon_start
+    for b in pkg.periods_monthly:
+        if str(b.month_id) == str(peak_mid) or str(b.period_id) == str(peak_mid):
+            b_start = b.start_at
+            week_anchor = (
+                b_start.replace(tzinfo=tz) if b_start.tzinfo is None else b_start.astimezone(tz)
+            )
+            break
+
     sku_fam = {str(r["sku_id"]): str(r["product_family"]) for _, r in bundle.products.iterrows()}
     fac_ids = [
         str(x) for x in bundle.sites.loc[bundle.sites["site_type"] == "FACTORY", "site_id"].tolist()
@@ -104,7 +116,7 @@ def _calibrate_shopfloor_month(
         lot_q = round(per_fac_qty / lot_cnt, 2)
         for fid in compat_facs:
             for lot_i in range(lot_cnt):
-                rel_dt = horizon_start + timedelta(days=lot_i * 2, hours=8 + (wo_idx % 4))
+                rel_dt = week_anchor + timedelta(days=lot_i * 2, hours=8 + (wo_idx % 4))
                 due_dt = rel_dt + timedelta(hours=36)
                 wo_rows.append(
                     {
@@ -142,13 +154,24 @@ def _calibrate_shopfloor_month(
         else 0.0
     )
 
-    # 提取 W01（代表周）各产线有效产能比，写回新 SopDataPackage 副本
-    w01_cap = cap_df[cap_df["period_id"].astype(str) == "W01"] if not cap_df.empty else cap_df
-    if w01_cap.empty:
-        w01_cap = cap_df
+    # 提取目标月份代表周各产线有效产能比，写回新 SopDataPackage 副本
+    horizon_weeks = int(bundle.manifest.horizon_weeks)
+    rep_idx = min(
+        max(1, int((week_anchor - horizon_start).days // 7) + 1),
+        max(1, horizon_weeks),
+    )
+    rep_pid = f"W{rep_idx:02d}"
+    month_pids = {f"W{i:02d}" for i in range(rep_idx, min(horizon_weeks, rep_idx + 4) + 1)}
+    rep_cap = cap_df
+    if not cap_df.empty:
+        rep_cap = cap_df[cap_df["period_id"].astype(str) == rep_pid]
+        if rep_cap.empty:
+            rep_cap = cap_df[cap_df["period_id"].astype(str).isin(month_pids)]
+        if rep_cap.empty:
+            rep_cap = cap_df
     line_eff_map: dict[str, float] = {}
-    if not w01_cap.empty:
-        for lid, grp in w01_cap.groupby("line_or_family_id"):
+    if not rep_cap.empty:
+        for lid, grp in rep_cap.groupby("line_or_family_id"):
             val = float(grp["effective_cap_ratio"].mean())
             line_eff_map[str(lid)] = round(max(0.35, min(1.0, val)), 4)
 

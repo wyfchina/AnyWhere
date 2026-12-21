@@ -1,0 +1,33 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.0, pytest-9.0.2, pluggy-1.6.0 -- C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\python.exe
+rootdir: C:\AI\GPT\Anylo
+configfile: pyproject.toml
+plugins: anyio-4.13.0
+collecting ... collected 10 items
+
+tests/test_blackbox_invariants.py::test_sop_closed_form_hand_calculated_optimum PASSED [ 10%]
+tests/test_blackbox_invariants.py::test_sop_material_and_capacity_conservation PASSED [ 20%]
+tests/test_blackbox_invariants.py::test_sop_monotonicity_cost_spike_switches_route PASSED [ 30%]
+tests/test_blackbox_invariants.py::test_sop_monotonicity_capacity_halving_and_diagnostics PASSED [ 40%]
+tests/test_blackbox_invariants.py::test_fast_loop_conservation_and_safety_stock_monotonicity PASSED [ 50%]
+tests/test_blackbox_invariants.py::test_online_table_editor_api_validation_persistence_and_sync_protection PASSED [ 60%]
+tests/test_project_templates.py::test_project_templates_create_run_and_safe_cleanup PASSED [ 70%]
+tests/test_routing_and_gfa.py::test_routing_providers_graphhopper_osrm_and_sqlite_cache PASSED [ 80%]
+tests/test_routing_and_gfa.py::test_gfa_closed_form_two_cluster_and_service_radius PASSED [ 90%]
+tests/test_des_engine.py::test_des_api_and_db_persistence_integration PASSED [100%]
+
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================== 10 passed, 6 warnings in 98.96s (0:01:38) ==================

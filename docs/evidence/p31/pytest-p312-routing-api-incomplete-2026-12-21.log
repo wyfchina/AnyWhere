@@ -1,0 +1,7 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.0, pytest-9.0.2, pluggy-1.6.0 -- C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\python.exe
+rootdir: C:\AI\GPT\Anylo
+configfile: pyproject.toml
+plugins: anyio-4.13.0
+collecting ... collected 1 item
+

@@ -1,0 +1,250 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.0, pytest-9.0.2, pluggy-1.6.0 -- C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\吴一帆\AppData\Local\Temp\anylo_head_old
+configfile: pyproject.toml
+plugins: anyio-4.13.0
+collecting ... collected 32 items / 28 deselected / 4 selected
+
+tests/test_p31_input_validation.py::test_csv_write_back_success_clears_marker_and_leaves_no_temp_file FAILED [ 25%]
+tests/test_p31_input_validation.py::test_commit_failure_leaves_csv_and_db_untouched FAILED [ 50%]
+tests/test_p31_input_validation.py::test_csv_write_failure_keeps_db_saved_and_marker_pending FAILED [ 75%]
+tests/test_p31_input_validation.py::test_mid_write_crash_does_not_truncate_existing_csv FAILED [100%]
+
+================================== FAILURES ===================================
+______ test_csv_write_back_success_clears_marker_and_leaves_no_temp_file ______
+
+studio_client = (<starlette.testclient.TestClient object at 0x000002F2EE509AC0>, 'Anylo_Sandbox_24W_SIM', WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-698/test_csv_write_back_success_cl0/project.sqlite'))
+
+    def test_csv_write_back_success_clears_marker_and_leaves_no_temp_file(studio_client) -> None:
+        """成功路径：CSV 原子落盘、待同步标记清除、无临时文件残留。"""
+        client, scenario_id, db_path = studio_client
+        url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+        rows = client.get(f"{url}?limit=5000").json()["rows"]
+        csv_file = _demand_orders_csv(client)
+    
+        rows[0]["order_qty"] = float(rows[0]["order_qty"]) + 1.0
+        saved = client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+        assert saved.status_code == 200, saved.text
+        body = saved.json()
+        assert body["saved"] is True
+        assert body["written_csv_path"]
+        assert body["locally_edited"] is False
+>       assert body["csv_sync_pending"] is False
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'csv_sync_pending'
+
+tests\test_p31_input_validation.py:883: KeyError
+_______________ test_commit_failure_leaves_csv_and_db_untouched _______________
+
+studio_client = (<starlette.testclient.TestClient object at 0x000002F2EEA41940>, 'Anylo_Sandbox_24W_SIM', WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-698/test_commit_failure_leaves_csv0/project.sqlite'))
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002F2EEBA33E0>
+
+    def test_commit_failure_leaves_csv_and_db_untouched(studio_client, monkeypatch) -> None:
+        """提交失败注入：CSV 与工程库均不得变化，且不得残留临时文件（评审 P1）。"""
+        client, scenario_id, _ = studio_client
+        url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+        rows_before = client.get(f"{url}?limit=5000").json()["rows"]
+        rows = copy.deepcopy(rows_before)
+        csv_file = _demand_orders_csv(client)
+        csv_before = csv_file.read_bytes()
+        rows[0]["order_qty"] = float(rows[0]["order_qty"]) + 1.0
+    
+        def _boom(self) -> None:  # noqa: ANN001 - 注入提交失败
+            raise RuntimeError("injected commit failure")
+    
+        monkeypatch.setattr(Session, "commit", _boom)
+        with pytest.raises(RuntimeError, match="injected commit failure"):
+            client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+        monkeypatch.undo()
+    
+>       assert csv_file.read_bytes() == csv_before  # 旧实现会在提交前覆盖 CSV
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: assert b'trace_id,cu...00,NORMAL\r\n' == b'\xef\xbb\xb...00,NORMAL\r\n'
+E         
+E         At index 0 diff: b't' != b'\xef'
+E         
+E         Full diff:
+E         - (b'\xef\xbb\xbftrace_id,customer_id,sku_id,order_qty,order_created_at,custom'
+E         ?    ------------
+E         + (b'trace_id,customer_id,sku_id,order_qty,order_created_at,customer_due_at,deman'...
+E         
+E         ...Full output truncated (1547 lines hidden), use '-vv' to show
+
+tests\test_p31_input_validation.py:907: AssertionError
+__________ test_csv_write_failure_keeps_db_saved_and_marker_pending ___________
+
+studio_client = (<starlette.testclient.TestClient object at 0x000002F2EEE6E360>, 'Anylo_Sandbox_24W_SIM', WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-698/test_csv_write_failure_keeps_d0/project.sqlite'))
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002F2EE97FC80>
+
+    def test_csv_write_failure_keeps_db_saved_and_marker_pending(studio_client, monkeypatch) -> None:
+        """写盘失败注入：工程库已保存、CSV 未变、标记保留、无临时文件；再次保存即可恢复。"""
+        client, scenario_id, db_path = studio_client
+        url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+        rows_before = client.get(f"{url}?limit=5000").json()["rows"]
+        rows = copy.deepcopy(rows_before)
+        csv_file = _demand_orders_csv(client)
+        csv_before = csv_file.read_bytes()
+        new_qty = float(rows[0]["order_qty"]) + 1.0
+        rows[0]["order_qty"] = new_qty
+    
+        def _boom(src, dst) -> None:  # noqa: ANN001 - 注入原子替换失败
+            raise OSError("injected replace failure")
+    
+        monkeypatch.setattr(os, "replace", _boom)
+        resp = client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+        monkeypatch.undo()
+    
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["saved"] is True
+>       assert body["written_csv_path"] is None
+E       AssertionError: assert 'C:\\Users\\吴一帆\\AppData\\Local\\Temp\\pytest-of-吴一帆\\pytest-698\\test_csv_write_failure_keeps_d0\\sandbox_24w\\base\\customer_demand_orders.csv' is None
+
+tests\test_p31_input_validation.py:933: AssertionError
+_____________ test_mid_write_crash_does_not_truncate_existing_csv _____________
+
+studio_client = (<starlette.testclient.TestClient object at 0x000002F2EEA78920>, 'Anylo_Sandbox_24W_SIM', WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-698/test_mid_write_crash_does_not_0/project.sqlite'))
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002F2EF2ABD10>
+
+    def test_mid_write_crash_does_not_truncate_existing_csv(studio_client, monkeypatch) -> None:
+        """写入中途崩溃注入：原 CSV 不得被截断（临时文件 + 原子替换）。"""
+        client, scenario_id, _ = studio_client
+        url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+        rows = client.get(f"{url}?limit=5000").json()["rows"]
+        csv_file = _demand_orders_csv(client)
+        csv_before = csv_file.read_bytes()
+    
+        def _partial(self, path_or_buf=None, *args, **kwargs) -> None:  # noqa: ANN001 - 注入半截写入后崩溃
+            Path(path_or_buf).write_text("trace_id,order_qty\nTRC-01-0001", encoding="utf-8")
+            raise RuntimeError("injected mid-write crash")
+    
+        monkeypatch.setattr(pd.DataFrame, "to_csv", _partial)
+>       resp = client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_p31_input_validation.py:969: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\testclient.py:577: in put
+    return super().put(
+..\..\Programs\Python\Python312\Lib\site-packages\httpx\_client.py:1181: in put
+    return self.request(
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\testclient.py:445: in request
+    return super().request(
+..\..\Programs\Python\Python312\Lib\site-packages\httpx\_client.py:825: in request
+    return self.send(request, auth=auth, follow_redirects=follow_redirects)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\Programs\Python\Python312\Lib\site-packages\httpx\_client.py:914: in send
+    response = self._send_handling_auth(
+..\..\Programs\Python\Python312\Lib\site-packages\httpx\_client.py:942: in _send_handling_auth
+    response = self._send_handling_redirects(
+..\..\Programs\Python\Python312\Lib\site-packages\httpx\_client.py:979: in _send_handling_redirects
+    response = self._send_single_request(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\Programs\Python\Python312\Lib\site-packages\httpx\_client.py:1014: in _send_single_request
+    response = transport.handle_request(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\testclient.py:348: in handle_request
+    raise exc
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\testclient.py:345: in handle_request
+    portal.call(self.app, scope, receive, send)
+..\..\Programs\Python\Python312\Lib\site-packages\anyio\from_thread.py:334: in call
+    return cast(T_Retval, self.start_task_soon(func, *args).result())
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\Programs\Python\Python312\Lib\concurrent\futures\_base.py:456: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+..\..\Programs\Python\Python312\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+..\..\Programs\Python\Python312\Lib\site-packages\anyio\from_thread.py:259: in _call_func
+    retval = await retval_or_awaitable
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\Programs\Python\Python312\Lib\site-packages\fastapi\applications.py:1159: in __call__
+    await super().__call__(scope, receive, send)
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\applications.py:90: in __call__
+    await self.middleware_stack(scope, receive, send)
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\middleware\errors.py:186: in __call__
+    raise exc
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\middleware\errors.py:164: in __call__
+    await self.app(scope, receive, _send)
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\middleware\cors.py:88: in __call__
+    await self.app(scope, receive, send)
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\middleware\exceptions.py:63: in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\_exception_handler.py:53: in wrapped_app
+    raise exc
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\_exception_handler.py:42: in wrapped_app
+    await app(scope, receive, sender)
+..\..\Programs\Python\Python312\Lib\site-packages\fastapi\middleware\asyncexitstack.py:18: in __call__
+    await self.app(scope, receive, send)
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\routing.py:660: in __call__
+    await self.middleware_stack(scope, receive, send)
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\routing.py:680: in app
+    await route.handle(scope, receive, send)
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\routing.py:276: in handle
+    await self.app(scope, receive, send)
+..\..\Programs\Python\Python312\Lib\site-packages\fastapi\routing.py:134: in app
+    await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\_exception_handler.py:53: in wrapped_app
+    raise exc
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\_exception_handler.py:42: in wrapped_app
+    await app(scope, receive, sender)
+..\..\Programs\Python\Python312\Lib\site-packages\fastapi\routing.py:120: in app
+    response = await f(request)
+               ^^^^^^^^^^^^^^^^
+..\..\Programs\Python\Python312\Lib\site-packages\fastapi\routing.py:674: in app
+    raw_response = await run_endpoint_function(
+..\..\Programs\Python\Python312\Lib\site-packages\fastapi\routing.py:330: in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\Programs\Python\Python312\Lib\site-packages\starlette\concurrency.py:32: in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\Programs\Python\Python312\Lib\site-packages\anyio\to_thread.py:63: in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+..\..\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py:2518: in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+..\..\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py:1002: in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+web\api\routers\projects.py:509: in update_scenario_table
+    res = update_scenario_table_in_db(
+engine\storage\repository.py:842: in update_scenario_table_in_db
+    out_df.to_csv(target_csv, index=False, encoding="utf-8")
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self =         trace_id customer_id  ...            customer_due_at  demand_wave
+0    TRC-01-0001  CUST_SH_01  ...  2027-01-0...00+08:00       NORMAL
+359  TRC-24-0360  CUST_WH_01  ...  2027-06-19T01:00:00+08:00       NORMAL
+
+[360 rows x 7 columns]
+path_or_buf = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-698/test_mid_write_crash_does_not_0/sandbox_24w/base/customer_demand_orders.csv')
+args = (), kwargs = {'encoding': 'utf-8', 'index': False}
+
+    def _partial(self, path_or_buf=None, *args, **kwargs) -> None:  # noqa: ANN001 - 注入半截写入后崩溃
+        Path(path_or_buf).write_text("trace_id,order_qty\nTRC-01-0001", encoding="utf-8")
+>       raise RuntimeError("injected mid-write crash")
+E       RuntimeError: injected mid-write crash
+
+tests\test_p31_input_validation.py:966: RuntimeError
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_p31_input_validation.py::test_csv_write_back_success_clears_marker_and_leaves_no_temp_file
+FAILED tests/test_p31_input_validation.py::test_commit_failure_leaves_csv_and_db_untouched
+FAILED tests/test_p31_input_validation.py::test_csv_write_failure_keeps_db_saved_and_marker_pending
+FAILED tests/test_p31_input_validation.py::test_mid_write_crash_does_not_truncate_existing_csv
+================ 4 failed, 28 deselected, 6 warnings in 32.71s ================

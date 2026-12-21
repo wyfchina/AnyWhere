@@ -1,0 +1,11 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.0, pytest-9.0.2, pluggy-1.6.0 -- C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\python.exe
+cachedir: .pytest_cache
+rootdir: C:\AI\GPT\Anylo
+configfile: pyproject.toml
+plugins: anyio-4.13.0
+collecting ... collected 5 items / 2 deselected / 3 selected
+
+tests/test_routing_and_gfa.py::test_gfa_k_sweep_monotonicity_on_sandbox PASSED [ 33%]
+tests/test_routing_and_gfa.py::test_lastmile_vrp_with_routing_service PASSED [ 66%]
+tests/test_routing_and_gfa.py::test_routing_and_gfa_api_endpoints 

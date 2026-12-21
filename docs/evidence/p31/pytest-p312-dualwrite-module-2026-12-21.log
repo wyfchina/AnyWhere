@@ -1,0 +1,56 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.0, pytest-9.0.2, pluggy-1.6.0 -- C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\python.exe
+cachedir: .pytest_cache
+rootdir: C:\AI\GPT\Anylo
+configfile: pyproject.toml
+plugins: anyio-4.13.0
+collecting ... collected 32 items
+
+tests/test_p31_input_validation.py::test_registry_covers_approved_scope_only PASSED [  3%]
+tests/test_p31_input_validation.py::test_products_positive_constraints_follow_data_dictionary PASSED [  6%]
+tests/test_p31_input_validation.py::test_field_rules_produce_stable_codes PASSED [  9%]
+tests/test_p31_input_validation.py::test_unknown_columns_are_info_and_aggregated_per_column PASSED [ 12%]
+tests/test_p31_input_validation.py::test_duplicate_key_rejects_whole_batch PASSED [ 15%]
+tests/test_p31_input_validation.py::test_cross_field_rules_block PASSED  [ 18%]
+tests/test_p31_input_validation.py::test_ftl_zero_capacity_is_blocking_error PASSED [ 21%]
+tests/test_p31_input_validation.py::test_timezone_requires_iana_identifier PASSED [ 25%]
+tests/test_p31_input_validation.py::test_foreign_keys_and_bundle_level_validation PASSED [ 28%]
+tests/test_p31_input_validation.py::test_scenario_overlay_validation PASSED [ 31%]
+tests/test_p31_input_validation.py::test_rebase_maps_frame_rows_back_to_submitted_rows PASSED [ 34%]
+tests/test_p31_input_validation.py::test_pydantic_models_derive_constraints_from_registry PASSED [ 37%]
+tests/test_p31_input_validation.py::test_overlay_model_defaults_and_enums_come_from_registry PASSED [ 40%]
+tests/test_p31_input_validation.py::test_validate_value_executes_single_field_rule PASSED [ 43%]
+tests/test_p31_input_validation.py::test_existing_case_bundles_pass_registry_rules PASSED [ 46%]
+tests/test_p31_input_validation.py::test_preview_returns_registry_metadata_and_reference_options PASSED [ 50%]
+tests/test_p31_input_validation.py::test_save_blocked_with_structured_report_and_db_untouched PASSED [ 53%]
+tests/test_p31_input_validation.py::test_foreign_key_error_reports_submitted_row_index PASSED [ 56%]
+tests/test_p31_input_validation.py::test_cross_table_audit_is_skipped_when_row_errors_exist PASSED [ 59%]
+tests/test_p31_input_validation.py::test_warning_does_not_block_save PASSED [ 62%]
+tests/test_p31_input_validation.py::test_csv_write_back_preserves_unregistered_columns PASSED [ 65%]
+tests/test_p31_input_validation.py::test_csv_write_back_blocked_when_unregistered_columns_cannot_be_aligned PASSED [ 68%]
+tests/test_p31_input_validation.py::test_csv_write_back_aligns_by_key_when_existing_rows_are_reordered PASSED [ 71%]
+tests/test_p31_input_validation.py::test_csv_write_back_blocked_when_primary_key_column_missing PASSED [ 75%]
+tests/test_p31_input_validation.py::test_csv_write_back_blocked_when_existing_primary_key_blank PASSED [ 78%]
+tests/test_p31_input_validation.py::test_merge_unregistered_columns_guards PASSED [ 81%]
+tests/test_p31_input_validation.py::test_scenario_overlay_validation_rejects_loader_incompatible_empty_values PASSED [ 84%]
+tests/test_p31_input_validation.py::test_scenario_overlay_validation_matches_loader_contract PASSED [ 87%]
+tests/test_p31_input_validation.py::test_csv_write_back_success_clears_marker_and_leaves_no_temp_file PASSED [ 90%]
+tests/test_p31_input_validation.py::test_commit_failure_leaves_csv_and_db_untouched PASSED [ 93%]
+tests/test_p31_input_validation.py::test_csv_write_failure_keeps_db_saved_and_marker_pending PASSED [ 96%]
+tests/test_p31_input_validation.py::test_mid_write_crash_does_not_truncate_existing_csv PASSED [100%]
+
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 32 passed, 6 warnings in 46.14s =======================

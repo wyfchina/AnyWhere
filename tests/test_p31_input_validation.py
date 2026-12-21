@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -18,11 +19,12 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from engine import schema_registry as reg
 from engine.contracts import ProductRecord, SiteRecord
 from engine.scenario_loader import EventSpec, FacilityExpenseSpec, InventoryScaleRule, ScenarioOverlay
-from engine.storage.repository import load_bundle_from_db, sync_case_to_db
+from engine.storage.repository import get_locally_edited_tables, load_bundle_from_db, sync_case_to_db
 from engine.validation_service import (
     coerce_rows,
     rebase_table_issues,
@@ -855,4 +857,120 @@ def test_scenario_overlay_validation_matches_loader_contract() -> None:
     report = validate_scenario_overlay({"scenario_id": "SC_1", "events": [{"event_id": "E2", "name": "缺类型"}]})
     keys = [(i.table, i.row_id, i.field) for i in report.errors]
     assert len(keys) == len(set(keys))
+
+
+# ---------------------------------------------------------------------------
+# 11. 评审 P1（跨存储一致性）：数据库提交是唯一真相点，CSV 提交后原子写盘
+# ---------------------------------------------------------------------------
+def _tmp_leftovers(csv_file: Path) -> list[str]:
+    return sorted(p.name for p in csv_file.parent.iterdir() if p.name.endswith(".tmp"))
+
+
+def test_csv_write_back_success_clears_marker_and_leaves_no_temp_file(studio_client) -> None:
+    """成功路径：CSV 原子落盘、待同步标记清除、无临时文件残留。"""
+    client, scenario_id, db_path = studio_client
+    url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+    rows = client.get(f"{url}?limit=5000").json()["rows"]
+    csv_file = _demand_orders_csv(client)
+
+    rows[0]["order_qty"] = float(rows[0]["order_qty"]) + 1.0
+    saved = client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+    assert saved.status_code == 200, saved.text
+    body = saved.json()
+    assert body["saved"] is True
+    assert body["written_csv_path"]
+    assert body["locally_edited"] is False
+    assert body["csv_sync_pending"] is False
+    assert body["csv_sync_error"] is None
+    assert "demand_orders" not in get_locally_edited_tables(db_path, "sandbox_24w", scenario_id)
+    assert _tmp_leftovers(csv_file) == []
+
+
+def test_commit_failure_leaves_csv_and_db_untouched(studio_client, monkeypatch) -> None:
+    """提交失败注入：CSV 与工程库均不得变化，且不得残留临时文件（评审 P1）。"""
+    client, scenario_id, _ = studio_client
+    url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+    rows_before = client.get(f"{url}?limit=5000").json()["rows"]
+    rows = copy.deepcopy(rows_before)
+    csv_file = _demand_orders_csv(client)
+    csv_before = csv_file.read_bytes()
+    rows[0]["order_qty"] = float(rows[0]["order_qty"]) + 1.0
+
+    def _boom(self) -> None:  # noqa: ANN001 - 注入提交失败
+        raise RuntimeError("injected commit failure")
+
+    monkeypatch.setattr(Session, "commit", _boom)
+    with pytest.raises(RuntimeError, match="injected commit failure"):
+        client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+    monkeypatch.undo()
+
+    assert csv_file.read_bytes() == csv_before  # 旧实现会在提交前覆盖 CSV
+    assert client.get(f"{url}?limit=5000").json()["rows"] == rows_before  # 工程库未变
+    assert _tmp_leftovers(csv_file) == []
+
+
+def test_csv_write_failure_keeps_db_saved_and_marker_pending(studio_client, monkeypatch) -> None:
+    """写盘失败注入：工程库已保存、CSV 未变、标记保留、无临时文件；再次保存即可恢复。"""
+    client, scenario_id, db_path = studio_client
+    url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+    rows_before = client.get(f"{url}?limit=5000").json()["rows"]
+    rows = copy.deepcopy(rows_before)
+    csv_file = _demand_orders_csv(client)
+    csv_before = csv_file.read_bytes()
+    new_qty = float(rows[0]["order_qty"]) + 1.0
+    rows[0]["order_qty"] = new_qty
+
+    def _boom(src, dst) -> None:  # noqa: ANN001 - 注入原子替换失败
+        raise OSError("injected replace failure")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    resp = client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+    monkeypatch.undo()
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["saved"] is True
+    assert body["written_csv_path"] is None
+    assert body["locally_edited"] is True
+    assert body["csv_sync_pending"] is True
+    assert body["csv_sync_error"] and "CSV 待同步" in body["csv_sync_error"]
+    assert any("CSV 待同步" in w for w in body["warnings"])
+
+    after_rows = client.get(f"{url}?limit=5000").json()["rows"]
+    assert float(after_rows[0]["order_qty"]) == pytest.approx(new_qty)  # 库已提交
+    assert csv_file.read_bytes() == csv_before  # CSV 保持旧内容
+    assert "demand_orders" in get_locally_edited_tables(db_path, "sandbox_24w", scenario_id)  # 标记保留
+    assert _tmp_leftovers(csv_file) == []
+
+    # 重放恢复：再次保存并回写即回到一致状态
+    replay = client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["csv_sync_pending"] is False
+    assert replay.json()["locally_edited"] is False
+    assert "demand_orders" not in get_locally_edited_tables(db_path, "sandbox_24w", scenario_id)
+    after_csv = pd.read_csv(csv_file, dtype=str, keep_default_na=False)
+    edited = after_csv[after_csv["trace_id"] == rows[0]["trace_id"]]
+    assert float(edited["order_qty"].iloc[0]) == pytest.approx(new_qty)
+
+
+def test_mid_write_crash_does_not_truncate_existing_csv(studio_client, monkeypatch) -> None:
+    """写入中途崩溃注入：原 CSV 不得被截断（临时文件 + 原子替换）。"""
+    client, scenario_id, _ = studio_client
+    url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+    rows = client.get(f"{url}?limit=5000").json()["rows"]
+    csv_file = _demand_orders_csv(client)
+    csv_before = csv_file.read_bytes()
+
+    def _partial(self, path_or_buf=None, *args, **kwargs) -> None:  # noqa: ANN001 - 注入半截写入后崩溃
+        Path(path_or_buf).write_text("trace_id,order_qty\nTRC-01-0001", encoding="utf-8")
+        raise RuntimeError("injected mid-write crash")
+
+    monkeypatch.setattr(pd.DataFrame, "to_csv", _partial)
+    resp = client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+    monkeypatch.undo()
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["csv_sync_pending"] is True
+    assert csv_file.read_bytes() == csv_before  # 原文件完整未变
+    assert _tmp_leftovers(csv_file) == []
 

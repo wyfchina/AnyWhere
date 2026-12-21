@@ -223,11 +223,13 @@ def run_erp_circuit_breaker(
             else {}
         )
         shift_df = pkg.production_shift_tiers
-        shift_info = (
-            {str(r["line_id"]): r for _, r in shift_df.iterrows()}
-            if not shift_df.empty
-            else {}
-        )
+        shift_info = {}
+        if not shift_df.empty:
+            for _, r in shift_df.iterrows():
+                lid_k = str(r["line_id"])
+                pid_k = str(r.get("period_id", "") or "").strip()
+                if lid_k not in shift_info or pid_k in ("", "DEFAULT"):
+                    shift_info[lid_k] = r
 
         # 按 (line_id, period_id) 聚合已锁工单工时
         agg_hours: dict[tuple[str, str], float] = {}

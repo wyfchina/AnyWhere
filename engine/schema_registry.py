@@ -522,6 +522,146 @@ SCENARIO_OVERLAY_FACILITY_EXPENSE_SPEC = TableRule(
 )
 
 
+PRODUCTION_SHIFT_TIERS = TableRule(
+    name="production_shift_tiers",
+    display_name="产线班次阶梯与有效产能",
+    entity="产线班次阶梯",
+    key_fields=("line_id", "period_id"),
+    source="S&OP 增量表；Q8-A 迁移登记（2026-12-22）",
+    description=(
+        "按产线与期间登记班次阶梯、代表周标定后的有效产能系数、加班与委外契约；"
+        "period_id 留空或为 DEFAULT 表示产线默认行，某期间无专属行时回退到默认行"
+    ),
+    fields=(
+        FieldRule("line_id", "产线编码", description="产线唯一编码", key=True),
+        FieldRule(
+            "period_id",
+            "期间",
+            description="月度期间（如 2027-01）；留空或 DEFAULT 表示产线默认行",
+            key=True,
+            required=False,
+            default="DEFAULT",
+            has_default=True,
+        ),
+        FieldRule(
+            "season_code",
+            "季节",
+            description="标定抽样与报表分组：PEAK 旺季 / NORMAL 平常 / LOW 淡季 / NEW_PRODUCT 新品季",
+            enum=("PEAK", "NORMAL", "LOW", "NEW_PRODUCT"),
+            required=False,
+        ),
+        FieldRule(
+            "base_shifts",
+            "基础班次数",
+            dtype="int",
+            ge=1,
+            le=3,
+            default=2,
+            has_default=True,
+            description="日常开班数",
+        ),
+        FieldRule(
+            "max_shifts",
+            "最大班次数",
+            dtype="int",
+            ge=1,
+            le=3,
+            default=3,
+            has_default=True,
+            description="加班可开到的班次数",
+        ),
+        FieldRule(
+            "hours_per_shift_month",
+            "每班月工时",
+            dtype="float",
+            gt=0.0,
+            unit="h",
+            default=192.0,
+            has_default=True,
+            description="单班月度名义工时",
+        ),
+        FieldRule(
+            "calibrated_effective_cap_ratio",
+            "有效产能系数",
+            dtype="float",
+            gt=0.0,
+            le=1.0,
+            default=0.94,
+            has_default=True,
+            description="代表周标定后的有效产能占名义产能比例",
+        ),
+        FieldRule(
+            "calibration_source",
+            "系数来源",
+            description="MEASURED 单代表周实测 / BLENDED 多代表周加权融合 / DEFAULT 未标定缺省",
+            enum=("MEASURED", "BLENDED", "DEFAULT"),
+            required=False,
+        ),
+        FieldRule(
+            "representative_weeks",
+            "代表周数量",
+            dtype="int",
+            ge=0,
+            required=False,
+            description="该系数由多少个代表周标定得到",
+        ),
+        FieldRule(
+            "extra_shift_fixed_cost_cny_per_month",
+            "加开班次月固定费",
+            dtype="float",
+            ge=0.0,
+            unit="CNY/月",
+            default=28000.0,
+            has_default=True,
+        ),
+        FieldRule(
+            "max_overtime_hours_per_month",
+            "月最大加班工时",
+            dtype="float",
+            ge=0.0,
+            unit="h/月",
+            default=60.0,
+            has_default=True,
+        ),
+        FieldRule(
+            "overtime_cost_cny_per_hour",
+            "加班小时成本",
+            dtype="float",
+            ge=0.0,
+            unit="CNY/h",
+            default=180.0,
+            has_default=True,
+        ),
+        FieldRule(
+            "subcontract_allowed",
+            "允许委外",
+            required=False,
+            default=True,
+            has_default=True,
+            description="是否允许委外补产能",
+        ),
+        FieldRule(
+            "subcontract_max_units_per_month",
+            "月委外上限",
+            dtype="float",
+            ge=0.0,
+            unit="件/月",
+            default=0.0,
+            has_default=True,
+        ),
+        FieldRule(
+            "subcontract_premium_cny_per_unit",
+            "委外单件溢价",
+            dtype="float",
+            ge=0.0,
+            unit="CNY/件",
+            default=30.0,
+            has_default=True,
+        ),
+    ),
+)
+
+
 TABLES: dict[str, TableRule] = {
     t.name: t
     for t in (
@@ -530,6 +670,7 @@ TABLES: dict[str, TableRule] = {
         TRANSPORT_LANES,
         INVENTORY_POLICIES,
         DEMAND_ORDERS,
+        PRODUCTION_SHIFT_TIERS,
         SCENARIO_OVERLAY,
         SCENARIO_OVERLAY_INVENTORY_SCALE_RULE,
         SCENARIO_OVERLAY_EVENT_SPEC,
@@ -560,7 +701,6 @@ DEFERRED_ENTITIES: dict[str, str] = {
     "facility_expenses": "低频表，第二批（情景参数内的费用项已纳入 scenario_overlay）",
     "events": "低频表，第二批（情景参数内的事件项已纳入 scenario_overlay）",
     "warehouse_capacities": "S&OP 增量表，Q2-A 不纳入首期",
-    "production_shift_tiers": "S&OP 增量表，Q2-A 不纳入首期",
     "transport_capacity_pools": "S&OP 增量表，Q2-A 不纳入首期",
     "monthly_demand_plan": "S&OP 增量表，Q2-A 不纳入首期",
 }

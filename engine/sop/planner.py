@@ -402,10 +402,22 @@ def solve_sop_plan(
             if rm not in min_rm_cost or uc < min_rm_cost[rm]:
                 min_rm_cost[rm] = uc
 
-    # 产线与班次参数
-    shift_by_line = {
-        str(r["line_id"]): r for _, r in pkg.production_shift_tiers.iterrows()
-    }
+    # 产线与班次参数：默认行按产线取值，期间专属行按 (产线, 期间) 覆盖有效产能系数
+    shift_tiers_df = pkg.production_shift_tiers
+    shift_by_line = {}
+    for _, r in shift_tiers_df.iterrows():
+        lid_k = str(r["line_id"])
+        pid_k = str(r.get("period_id", "") or "").strip()
+        if lid_k not in shift_by_line or pid_k in ("", "DEFAULT"):
+            shift_by_line[lid_k] = r
+    eff_ratio_by_line_month: dict[str, dict[str, float]] = {}
+    for _, r in shift_tiers_df.iterrows():
+        pid_k = str(r.get("period_id", "") or "").strip()
+        if pid_k in ("", "DEFAULT"):
+            continue
+        eff_ratio_by_line_month.setdefault(str(r["line_id"]), {})[pid_k] = float(
+            r.get("calibrated_effective_cap_ratio", 0.94) or 0.94
+        )
     lines_info: list[dict[str, Any]] = []
     for _, lr in bundle.production_lines.iterrows():
         lid = str(lr["line_id"])
@@ -936,8 +948,9 @@ def solve_sop_plan(
         for li in lines_info:
             lid = li["line_id"]
             av = li["avail"][t_idx]
-            h_base = li["base_shifts"] * sc * li["hours_per_shift_month"] * li["effective_cap_ratio"] * av
-            es_coef = sc * li["hours_per_shift_month"] * li["effective_cap_ratio"] * av
+            eff_t = eff_ratio_by_line_month.get(lid, {}).get(mid, li["effective_cap_ratio"])
+            h_base = li["base_shifts"] * sc * li["hours_per_shift_month"] * eff_t * av
+            es_coef = sc * li["hours_per_shift_month"] * eff_t * av
             cslk = solver.NumVar(0.0, 0.0 if cfg.strict_hard_constraints else inf, f"CSLK_{lid}_{t_idx}")
             obj.SetCoefficient(cslk, 1_000_000.0)
             cap_slack_var[(lid, t_idx)] = cslk
@@ -1536,14 +1549,19 @@ def solve_sop_plan(
             for t_idx in t_list:
                 sc = buckets[t_idx].capacity_scale
                 av = li["avail"][t_idx]
-                base_cap_h += li["base_shifts"] * sc * li["hours_per_shift_month"] * li["effective_cap_ratio"] * av
+                eff_m = eff_ratio_by_line_month.get(li["line_id"], {}).get(
+                    m.month_id, li["effective_cap_ratio"]
+                )
+                base_cap_h += li["base_shifts"] * sc * li["hours_per_shift_month"] * eff_m * av
                 ot_h += ot_var[(lid, t_idx)].solution_value()
                 for sku in li["compat_fg"]:
                     used_h += prod_var[(lid, sku, t_idx)].solution_value() / mfg_edge_meta[(lid, sku)]["rate"]
                 for sku in fg_skus:
                     sub_q += sub_var[(fid, sku, t_idx)].solution_value() / max(1, len([x for x in lines_info if x["factory_id"] == fid]))
             es_val = extra_shift_var[(lid, m.month_id)].solution_value()
-            eff_cap_total = base_cap_h + es_val * li["hours_per_shift_month"] * li["effective_cap_ratio"]
+            eff_cap_total = base_cap_h + es_val * li["hours_per_shift_month"] * eff_ratio_by_line_month.get(
+                li["line_id"], {}
+            ).get(m.month_id, li["effective_cap_ratio"])
             util = round((used_h / max(1e-6, base_cap_h)), 4)
             lvl = _classify_load_level(util, overflow_used=(es_val > 0.01 or ot_h > 0.1 or sub_q > 0.1))
             prod_rows.append(

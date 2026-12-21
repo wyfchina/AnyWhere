@@ -116,7 +116,7 @@ def _codes(report) -> list[str]:
 # 1. 规范字段模型：覆盖范围与元数据
 # ---------------------------------------------------------------------------
 def test_registry_covers_approved_scope_only() -> None:
-    """首期只覆盖 Q1-A 批准的实体；S&OP 四表（Q2-A）仅登记映射，不建字段模型。"""
+    """首期只覆盖 Q1-A 批准的实体；S&OP 表中仅产线班次阶梯已按 Q8-A 登记字段模型。"""
     assert set(reg.APPROVED_TABLE_NAMES) == {
         "sites",
         "products",
@@ -126,12 +126,20 @@ def test_registry_covers_approved_scope_only() -> None:
     }
     for sop_table in (
         "warehouse_capacities",
-        "production_shift_tiers",
         "transport_capacity_pools",
         "monthly_demand_plan",
     ):
         assert sop_table in reg.DEFERRED_ENTITIES
         assert not reg.has_table(sop_table)
+
+    # Q8-A 迁移：产线班次阶梯已登记规范字段模型，主键为（产线, 期间）
+    assert reg.has_table("production_shift_tiers")
+    assert not reg.is_deferred("production_shift_tiers")
+    assert reg.get_table("production_shift_tiers").key_fields == ("line_id", "period_id")
+    tier_cols = {c["name"]: c for c in reg.describe_table("production_shift_tiers")}
+    assert tier_cols["season_code"]["enum"] == ["PEAK", "NORMAL", "LOW", "NEW_PRODUCT"]
+    assert tier_cols["calibration_source"]["enum"] == ["MEASURED", "BLENDED", "DEFAULT"]
+    assert tier_cols["representative_weeks"]["nullable"] is True
 
     assert reg.get_table("scenario_overlay").kind == "object"
     assert reg.has_table("scenario_overlay.event_spec")

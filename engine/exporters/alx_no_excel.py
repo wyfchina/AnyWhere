@@ -235,7 +235,12 @@ def export_sop_to_alx_no_excel(
     _replace_sheet_rows(wb, "Sale Batch", sale_batch_rows)
 
     # 8. Production（严格按 manufacturing_edges 为有资质的工厂×成品汇总兼容产线月度产能）
-    shift_map = {str(r["line_id"]): r for _, r in pkg.production_shift_tiers.iterrows()}
+    shift_map: dict[str, Any] = {}
+    for _, r in pkg.production_shift_tiers.iterrows():
+        lid_k = str(r["line_id"])
+        pid_k = str(r.get("period_id", "") or "").strip()
+        if lid_k not in shift_map or pid_k in ("", "DEFAULT"):
+            shift_map[lid_k] = r
     prod_cap_rows: list[list[Any]] = []
     p_idx = 1
     for fid in fac_ids:

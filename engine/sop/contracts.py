@@ -55,13 +55,20 @@ class WarehouseCapacityRecord(BaseModel):
 
 
 class ProductionShiftTierRecord(BaseModel):
-    """产线班次阶梯、代表周标定有效产能系数、加班与委外契约。"""
+    """产线班次阶梯、代表周标定有效产能系数、加班与委外契约（可按期间登记）。
+
+    ``period_id`` 留空或为 ``DEFAULT`` 时表示产线默认行；某期间没有专属行时回退到默认行。
+    """
 
     line_id: str = Field(min_length=1)
+    period_id: str = Field(default="DEFAULT", min_length=1)
+    season_code: Literal["PEAK", "NORMAL", "LOW", "NEW_PRODUCT"] | None = None
     base_shifts: int = Field(default=2, ge=1, le=3)
     max_shifts: int = Field(default=3, ge=1, le=3)
     hours_per_shift_month: float = Field(default=192.0, gt=0.0)
     calibrated_effective_cap_ratio: float = Field(default=0.94, gt=0.0, le=1.0)
+    calibration_source: Literal["MEASURED", "BLENDED", "DEFAULT"] | None = None
+    representative_weeks: int | None = Field(default=None, ge=0)
     extra_shift_fixed_cost_cny_per_month: float = Field(default=28000.0, ge=0.0)
     max_overtime_hours_per_month: float = Field(default=60.0, ge=0.0)
     overtime_cost_cny_per_hour: float = Field(default=180.0, ge=0.0)
@@ -370,10 +377,14 @@ def _derive_production_shift_tiers(bundle: CaseBundle) -> pd.DataFrame:
         rows.append(
             {
                 "line_id": lid,
+                "period_id": "DEFAULT",
+                "season_code": None,
                 "base_shifts": base_shifts,
                 "max_shifts": max_shifts,
                 "hours_per_shift_month": h_per_shift_m,
                 "calibrated_effective_cap_ratio": 0.94,
+                "calibration_source": "DEFAULT",
+                "representative_weeks": 0,
                 "extra_shift_fixed_cost_cny_per_month": 28000.0,
                 "max_overtime_hours_per_month": round(h_per_shift_m * 0.35, 1),
                 "overtime_cost_cny_per_hour": 180.0,
@@ -590,3 +601,39 @@ def build_sop_data_package(
         available_demand_versions=available_versions,
         derived_tables=derived_tables,
     )
+
+
+def shift_tier_default_rows(shift_df: pd.DataFrame) -> dict[str, dict[str, object]]:
+    """按产线取班次阶梯默认行（``period_id`` 为空或 ``DEFAULT``），缺失时退回该产线首行。
+
+    供只按产线取值的消费方使用，避免在存在期间专属行时误取到某个期间的系数。
+    """
+    out: dict[str, dict[str, object]] = {}
+    first: dict[str, dict[str, object]] = {}
+    for _, r in shift_df.iterrows():
+        rec = dict(r)
+        lid = str(rec.get("line_id", ""))
+        first.setdefault(lid, rec)
+        pid = str(rec.get("period_id", "") or "").strip()
+        if pid in ("", "DEFAULT"):
+            out.setdefault(lid, rec)
+    for lid, rec in first.items():
+        out.setdefault(lid, rec)
+    return out
+
+
+def shift_tier_row_for_period(
+    shift_df: pd.DataFrame,
+    line_id: str,
+    period_id: str | None,
+) -> dict[str, object]:
+    """按 (产线, 期间) 取班次阶梯行；该期间没有专属行时回退到产线默认行。"""
+    if period_id:
+        for _, r in shift_df.iterrows():
+            rec = dict(r)
+            if (
+                str(rec.get("line_id", "")) == line_id
+                and str(rec.get("period_id", "") or "").strip() == str(period_id)
+            ):
+                return rec
+    return shift_tier_default_rows(shift_df).get(line_id, {})

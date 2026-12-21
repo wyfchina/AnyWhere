@@ -660,8 +660,101 @@ def validate_bundle(frames: Mapping[str, pd.DataFrame]) -> InputValidationReport
 # ---------------------------------------------------------------------------
 # 对外接口：情景参数对象（ScenarioOverlay）
 # ---------------------------------------------------------------------------
+def _overlay_field_rule(rule: reg.TableRule, name: str) -> reg.FieldRule | None:
+    for f in rule.fields:
+        if f.name == name:
+            return f
+    return None
+
+
+def _loader_error_code(err_type: str) -> str:
+    """把 Pydantic 加载契约的错误类型映射到规范字段模型已登记的稳定错误码。"""
+    if err_type in {"missing", "string_too_short"}:
+        return "E_REQUIRED"
+    if err_type.startswith(("greater_than", "less_than", "multiple_of")):
+        return "E_RANGE"
+    if err_type in {"enum", "literal_error"}:
+        return "E_ENUM"
+    return "E_TYPE"
+
+
+def _loader_contract_issues(
+    payload: Any,
+    *,
+    rule: reg.TableRule,
+    row_id: str,
+    report: InputValidationReport,
+) -> None:
+    """用派生自规范字段模型的 Pydantic 契约复核结构/类型口径（评审 P1-02）。
+
+    规则**定义**仍只在规范字段模型；``engine/scenario_loader`` 的 Pydantic 模型是映射载体，
+    本步骤不新增任何业务规则，只保证“统一校验不阻断 ⇔ 情景可被加载”：
+
+    - 统一校验原先把显式 ``null``、空字符串、非对象列表元素、非字符串映射键等一律当作
+      “空值跳过”，而加载器会拒绝这些输入，于是出现“校验通过、运行时报错”；
+    - 这里把加载器拒绝的输入同样登记为 ``ERROR``，并按规范字段模型的口径定位到
+      ``(table, row_id, field)``；
+    - 若规范字段模型规则已就同一 ``(table, row_id, field)`` 产出 ``ERROR``，则不再重复计数。
+    """
+    from pydantic import ValidationError
+
+    # 延迟导入：engine.contracts 依赖本模块，engine.scenario_loader 又依赖 engine.contracts
+    from engine.scenario_loader import ScenarioOverlay
+
+    try:
+        ScenarioOverlay.model_validate(payload)
+    except ValidationError as exc:
+        errors = exc.errors()
+    else:
+        return
+
+    covered = {(i.table, i.row_id, i.field) for i in report.errors}
+    for err in errors:
+        loc = tuple(str(part) for part in err.get("loc", ()))
+        top = loc[0] if loc else ""
+        field_rule = _overlay_field_rule(rule, top)
+        code = _loader_error_code(str(err.get("type", "")))
+
+        table = rule.name
+        rid = row_id
+        row_index = 0
+        field_name: str | None = ".".join(loc) if loc else None
+        if field_rule is not None and field_rule.dtype == "object_list" and len(loc) >= 3:
+            item_rule = reg.get_table(field_rule.item_table) if field_rule.item_table else None
+            if item_rule is not None:
+                table = item_rule.name
+                rid = f"{top}[{loc[1]}]"
+                row_index = int(loc[1]) if loc[1].isdigit() else 0
+                field_name = ".".join(loc[2:])
+        elif field_rule is not None and field_rule.dtype == "number_map" and len(loc) >= 2:
+            rid = f"{row_id} {top}[{loc[1]}]"
+            field_name = top
+
+        if (table, rid, field_name) in covered:
+            continue  # 规范字段模型规则已覆盖同一问题，避免重复计数
+
+        report.add(
+            table=table,
+            row_id=rid,
+            field_name=field_name,
+            severity=_ERROR,
+            code=code,
+            message=(
+                f"{field_name or rule.display_name} 不符合情景参数加载契约："
+                f"{err.get('msg', '')}（{err.get('type', '')}）；"
+                "统一校验与情景加载口径必须一致，显式空值/空字符串不会被静默接受"
+            ),
+            hint=_code_spec(code).hint,
+            row_index=row_index,
+        )
+
+
 def validate_scenario_overlay(payload: Mapping[str, Any]) -> InputValidationReport:
-    """校验情景参数对象及其嵌套列表项（规则全部来自规范字段模型）。"""
+    """校验情景参数对象及其嵌套列表项（规则全部来自规范字段模型）。
+
+    末尾追加一次**加载契约一致性复核**（见 :func:`_loader_contract_issues`）：
+    统一校验不得出现“校验通过但 ``ScenarioOverlay`` 无法加载”的口径缺口。
+    """
     rule = reg.get_table("scenario_overlay")
     report = InputValidationReport()
     record = dict(payload) if isinstance(payload, Mapping) else {}
@@ -748,6 +841,8 @@ def validate_scenario_overlay(payload: Mapping[str, Any]) -> InputValidationRepo
                     report=report,
                     apply_defaults=True,
                 )
+    # 加载契约一致性复核：统一校验不阻断 ⇔ ScenarioOverlay 可加载（评审 P1-02）
+    _loader_contract_issues(payload, rule=rule, row_id=row_id, report=report)
     _ = values
     return report
 

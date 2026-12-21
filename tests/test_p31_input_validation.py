@@ -663,3 +663,196 @@ def test_csv_write_back_blocked_when_unregistered_columns_cannot_be_aligned(stud
     after_rows = client.get(f"{url}?limit=5000").json()["rows"]
     assert after_rows == rows
 
+
+# ---------------------------------------------------------------------------
+# 9.1 评审 P1-01：未登记列只允许按主键对齐，禁止退化为按行位置匹配
+# ---------------------------------------------------------------------------
+def test_csv_write_back_aligns_by_key_when_existing_rows_are_reordered(studio_client) -> None:
+    """等行数 + 乱序：未登记列必须按主键对齐，需求波次不得串行。"""
+    client, scenario_id, _ = studio_client
+    url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+    rows = client.get(f"{url}?limit=5000").json()["rows"]
+    assert len(rows) >= 2
+
+    csv_file = _demand_orders_csv(client)
+    before = pd.read_csv(csv_file, dtype=str, keep_default_na=False)
+    wave_before = dict(zip(before["trace_id"], before["demand_wave"]))
+    assert len(set(wave_before.values())) >= 2, "案例需至少包含两种需求波次才能验证错配"
+
+    # 磁盘 CSV 行序整体反转（行数不变），仅提交侧第一行改数量
+    shuffled = before.iloc[::-1].reset_index(drop=True)
+    shuffled.to_csv(csv_file, index=False, encoding="utf-8")
+    rows[0]["order_qty"] = float(rows[0]["order_qty"]) + 1.0
+
+    resp = client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+    assert resp.status_code == 200, resp.text
+
+    after = pd.read_csv(csv_file, dtype=str, keep_default_na=False)
+    assert len(after) == len(before)  # 等行数
+    assert dict(zip(after["trace_id"], after["demand_wave"])) == wave_before  # 按主键对齐，未串行
+
+
+def test_csv_write_back_blocked_when_primary_key_column_missing(studio_client) -> None:
+    """评审实测场景：等行数 + 乱序 + 现有 CSV 缺主键列 → 必须 400，且 CSV 与工程库均不变。"""
+    client, scenario_id, _ = studio_client
+    url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+    rows = client.get(f"{url}?limit=5000").json()["rows"]
+    csv_file = _demand_orders_csv(client)
+
+    broken = pd.read_csv(csv_file, dtype=str, keep_default_na=False)
+    broken = broken.drop(columns=["trace_id"]).iloc[::-1].reset_index(drop=True)  # 缺主键 + 乱序
+    broken.to_csv(csv_file, index=False, encoding="utf-8")
+    broken_text = csv_file.read_text(encoding="utf-8")
+
+    resp = client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+    assert resp.status_code == 400
+    detail = resp.json()["detail"]
+    assert "未登记列" in detail and "主键" in detail and "禁止按行位置匹配" in detail
+    assert csv_file.read_text(encoding="utf-8") == broken_text  # 磁盘文件未被改写
+
+    after_rows = client.get(f"{url}?limit=5000").json()["rows"]
+    assert after_rows == rows  # 工程库未被写入
+
+
+def test_csv_write_back_blocked_when_existing_primary_key_blank(studio_client) -> None:
+    """现有 CSV 存在空主键时无法安全对齐未登记列 → 必须 400，且 CSV 与工程库均不变。"""
+    client, scenario_id, _ = studio_client
+    url = f"/api/projects/sandbox_24w/scenarios/{scenario_id}/tables/demand_orders"
+    rows = client.get(f"{url}?limit=5000").json()["rows"]
+    csv_file = _demand_orders_csv(client)
+
+    broken = pd.read_csv(csv_file, dtype=str, keep_default_na=False)
+    broken.loc[0, "trace_id"] = ""  # 空主键
+    broken.to_csv(csv_file, index=False, encoding="utf-8")
+    broken_text = csv_file.read_text(encoding="utf-8")
+
+    resp = client.put(url, json={"rows": rows, "dry_run": False, "write_back_csv": True})
+    assert resp.status_code == 400
+    assert "空主键" in resp.json()["detail"]
+    assert csv_file.read_text(encoding="utf-8") == broken_text
+    assert client.get(f"{url}?limit=5000").json()["rows"] == rows
+
+
+def test_merge_unregistered_columns_guards(tmp_path: Path) -> None:
+    """合并函数自身的守卫：提交侧空/重复主键、以及未纳入规范字段模型的表一律阻断。"""
+    from engine.storage.repository import _merge_unregistered_csv_columns
+
+    csv_file = tmp_path / "customer_demand_orders.csv"
+    pd.DataFrame(
+        {
+            "trace_id": ["T1", "T2"],
+            "order_qty": ["10", "20"],
+            "demand_wave": ["W12_EAST_SURGE", "NORMAL"],
+        }
+    ).to_csv(csv_file, index=False, encoding="utf-8")
+
+    coerced = pd.DataFrame({"trace_id": ["T1", "T2"], "order_qty": [11.0, 20.0]})
+    merged = _merge_unregistered_csv_columns(csv_file, coerced, "demand_orders")
+    assert list(merged.columns) == ["trace_id", "order_qty", "demand_wave"]
+    assert list(merged["demand_wave"]) == ["W12_EAST_SURGE", "NORMAL"]
+
+    # 提交侧空主键 / 重复主键：无法安全对齐，阻断
+    with pytest.raises(ValueError, match="空主键"):
+        _merge_unregistered_csv_columns(
+            csv_file, pd.DataFrame({"trace_id": ["", "T2"], "order_qty": [1.0, 2.0]}), "demand_orders"
+        )
+    with pytest.raises(ValueError, match="重复主键"):
+        _merge_unregistered_csv_columns(
+            csv_file, pd.DataFrame({"trace_id": ["T1", "T1"], "order_qty": [1.0, 2.0]}), "demand_orders"
+        )
+
+    # 未纳入规范字段模型的表没有可用主键：存在未登记列时一律阻断（不再按行位置匹配）
+    legacy_csv = tmp_path / "bom.csv"
+    pd.DataFrame({"bom_id": ["B1"], "sku_id": ["SKU_1"], "legacy_note": ["x"]}).to_csv(
+        legacy_csv, index=False, encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="未纳入规范字段模型"):
+        _merge_unregistered_csv_columns(
+            legacy_csv, pd.DataFrame({"bom_id": ["B1"], "sku_id": ["SKU_1"]}), "bom"
+        )
+
+    # 没有未登记列时行为不变（直接返回提交数据）
+    plain_csv = tmp_path / "plain.csv"
+    pd.DataFrame({"trace_id": ["T1"], "order_qty": ["10"]}).to_csv(plain_csv, index=False, encoding="utf-8")
+    out = _merge_unregistered_csv_columns(plain_csv, pd.DataFrame({"trace_id": ["T1"], "order_qty": [12.0]}), "demand_orders")
+    assert list(out.columns) == ["trace_id", "order_qty"]
+
+
+# ---------------------------------------------------------------------------
+# 10. 评审 P1-02：统一校验与情景加载器口径必须一致
+# ---------------------------------------------------------------------------
+def test_scenario_overlay_validation_rejects_loader_incompatible_empty_values() -> None:
+    """评审实测三例：统一校验必须与加载器同样阻断，不得出现“校验通过、加载失败”。"""
+    for payload, field in (
+        ({"scenario_id": "SC_1", "period_demand_multipliers": {"W1": None}}, "period_demand_multipliers"),
+        ({"scenario_id": "SC_1", "events": None}, "events"),
+        ({"scenario_id": "SC_1", "changeover_time_multiplier": ""}, "changeover_time_multiplier"),
+    ):
+        report = validate_scenario_overlay(payload)
+        assert report.blocking is True, payload
+        assert any(i.field == field for i in report.errors), (payload, [(i.field, i.code) for i in report.errors])
+        with pytest.raises(ValueError):
+            ScenarioOverlay.model_validate(payload)
+
+
+def test_scenario_overlay_validation_matches_loader_contract() -> None:
+    """一致性矩阵：统一校验是否阻断 ⇔ ScenarioOverlay 是否可加载（双向）。"""
+    event_ok = {
+        "event_id": "E1",
+        "name": "产线停机",
+        "event_type": "FacilityStateChange",
+        "target_kind": "Facility",
+        "target_object": "PLT_SH",
+    }
+    base = {"scenario_id": "SC_1"}
+    cases: list[dict] = [
+        {},  # 缺必填
+        base,
+        {**base, "description": "说明"},
+        {**base, "description": None},  # 显式空值
+        {**base, "period_demand_multipliers": {}},
+        {**base, "period_demand_multipliers": {"W1": 1.2}},
+        {**base, "period_demand_multipliers": {"W1": None}},  # 评审实测
+        {**base, "period_demand_multipliers": {"W1": ""}},
+        {**base, "period_demand_multipliers": {"W1": "abc"}},
+        {**base, "period_demand_multipliers": None},
+        {**base, "period_demand_multipliers": [1.0]},
+        {**base, "events": None},  # 评审实测
+        {**base, "events": []},
+        {**base, "events": [event_ok]},
+        {**base, "events": ["not-an-object"]},
+        {**base, "events": [{**event_ok, "occurrence_at": ""}]},
+        {**base, "events": [{**event_ok, "probability": 1.5}]},
+        {**base, "events": [{"event_id": "E2", "name": "缺类型", "target_kind": "Facility", "target_object": "PLT_SH"}]},
+        {**base, "changeover_time_multiplier": ""},  # 评审实测
+        {**base, "changeover_time_multiplier": None},
+        {**base, "changeover_time_multiplier": 0.0},
+        {**base, "changeover_time_multiplier": -1.0},
+        {**base, "changeover_time_multiplier": "abc"},
+        {**base, "facility_expenses_mode": "merge"},
+        {**base, "facility_expenses_mode": None},
+        {**base, "inventory_multipliers": [{"site_type": "DC", "safety_stock_multiplier": ""}]},
+        {**base, "inventory_multipliers": [None]},
+        {**base, "facility_expenses": [{"facility_id": "DC_BJ", "expense_type": "carryingCost", "value_cny": 1.0}]},
+        {**base, "path_co2_per_unit": {"A->B": 0.5}},
+        {**base, "path_co2_per_unit": {"A->B": None}},
+        {**base, "unknown_key": 1},  # 未登记字段：仅提示，不阻断
+    ]
+
+    mismatches: list[tuple[dict, bool, bool]] = []
+    for payload in cases:
+        report = validate_scenario_overlay(payload)
+        try:
+            ScenarioOverlay.model_validate(payload)
+            loader_ok = True
+        except Exception:  # noqa: BLE001 - 契约拒绝即视为加载失败
+            loader_ok = False
+        if report.blocking is loader_ok:  # 期望：blocking == not loader_ok
+            mismatches.append((payload, report.blocking, loader_ok))
+    assert not mismatches, mismatches
+
+    # 阻断时不得出现重复计数：同一 (table,row_id,field) 至多一条 ERROR
+    report = validate_scenario_overlay({"scenario_id": "SC_1", "events": [{"event_id": "E2", "name": "缺类型"}]})
+    keys = [(i.table, i.row_id, i.field) for i in report.errors]
+    assert len(keys) == len(set(keys))
+

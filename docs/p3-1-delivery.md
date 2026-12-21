@@ -1,10 +1,10 @@
 # P3.1 交付说明 · 规范字段模型 + 统一校验服务
 
-- 日期：2026-12-20（2026-12-21 规则修订，见 §0）
+- 日期：2026-12-20（2026-12-21 规则修订，见 §0；2026-12-21 独立验收返修 P3.1.1，见 §0.5）
 - 仓库 / 分支 / 基线：`C:\AI\GPT\Anylo` · `codex/continued-development` · 基线提交 `14fa3e1`（2026-12-20 22:06，P3.1 工作树基线）；修订前基线 `1652c58`
 - 决策依据：Q1-A（六类实体）、Q2-A（S&OP 四表不纳入首期）、Q6-A（落点 `engine/schema_registry.py`）、Q8-A（零破坏迁移）；评审定稿的运行门禁硬阻断、严重级别语义与冲突整批拒绝
-- 状态：**已实现、待独立验收**（2026-12-20 交付；2026-12-21 规则修订与回写保护已随本次提交纳入仓库）
-- 证据目录：`docs/evidence/p31/`（12 张浏览器截图 + 3 份断言 JSON + 数据体检 JSON + 全量复跑日志）
+- 状态：**已实现、独立验收主体通过；P3.1.1 两项返修已完成并局部回归（2026-12-21），待复核**；复核通过后关闭 P3.1、进入 P3.2
+- 证据目录：`docs/evidence/p31/`（12 张浏览器截图 + 3 份断言 JSON + 数据体检 JSON + 全量复跑日志 + P3.1.1 回归与反向验证日志）
 
 ---
 
@@ -30,7 +30,9 @@
 
 `customer_demand_orders.csv` 含 `demand_wave` 列，但规范字段模型与 ORM 的 `demand_orders` 只有 6 列；原实现回写时用只含 registry 列的规范化数据框覆盖 CSV，会静默删除该列。
 
-裁决（用户 2026-12-21 确认，方案 A）：`engine/storage/repository.py` 新增 `_merge_unregistered_csv_columns()`，回写 `base/*.csv` 时把未登记列按主键对齐原样带回，新增行该列留空；未登记列只读、不接受提交行覆盖（与 `I_UNKNOWN_FIELD`“未登记字段已忽略”口径一致）；列顺序保持原 CSV 顺序；无法安全对齐（现有 CSV 缺主键且行数不一致，或主键重复）时抛 `ValueError` → API 400，且不改动磁盘文件、不写入工程库。不改 schema、无迁移（符合 Q8-A）。回归测试 2 项见 §5.2。
+裁决（用户 2026-12-21 确认，方案 A）：`engine/storage/repository.py` 新增 `_merge_unregistered_csv_columns()`，回写 `base/*.csv` 时把未登记列按主键对齐原样带回，新增行该列留空；未登记列只读、不接受提交行覆盖（与 `I_UNKNOWN_FIELD`“未登记字段已忽略”口径一致）；列顺序保持原 CSV 顺序；无法安全对齐时抛 `ValueError` → API 400，且不改动磁盘文件、不写入工程库。不改 schema、无迁移（符合 Q8-A）。回归测试 2 项见 §5.2。
+
+> 2026-12-21 独立验收（P1-01）发现该实现仍保留「现有 CSV 缺主键但行数相同时按行位置匹配」的回退分支，会造成未登记列错配且不报错；已在 P3.1.1 中删除该分支并补齐守卫，**现行口径以 §0.5 为准**。
 
 ### 0.4 评审意见处理
 
@@ -46,6 +48,19 @@
 | P2 候选数量证据过时（1140 / 608） | 已用最终代码重采，见 §6.3 |
 | P2 基线失败证据不可复核 | 结论限定为“本次复跑观察结果”，并保存复跑日志（§5.5） |
 
+### 0.5 P3.1.1 · 独立验收返修（2026-12-21）
+
+独立验收结论：**主体功能通过**（六类实体规范字段模型、统一校验服务、产品约束、IANA 时区、FTL 零载重阻断、主键冲突整批拒绝、Excel 导入兼容性、OTIF 断言修复、提交 `7007d80` 与工作树干净均通过；独立复跑 33 项全通过），但发现两项新的实质性问题，要求作为 **P3.1.1 收尾任务**修复并补充回归测试与交付记录，**无需再跑耗时的 GraphHopper 全量集成测试**。
+
+| 验收项 | 结论 | 本轮处理 |
+|---|---|---|
+| P1-01 CSV 回写可能造成订单波次错配（缺主键 + 等行数时退化为按行位置匹配，实测 TRC-12-0166 / TRC-01-0001 波次互换且不报错） | 缺陷 | **已修复**：删除位置匹配分支；现有 CSV / 提交数据缺主键列、空主键、重复主键一律阻断；未纳入规范字段模型的表存在未登记列一律阻断；阻断时 CSV 与工程库均不变。新增 4 项回归用例 |
+| P1-02 统一校验通过但情景加载失败（需求乘子 `{"W1": null}`、事件列表 `null`、换型时间乘子 `""` 三例均“校验通过、加载失败”） | 缺陷 | **已修复**：`validate_scenario_overlay()` 末尾追加加载契约一致性复核，用派生自规范字段模型的 `ScenarioOverlay` 复核并登记 `ERROR`（不新增业务规则、不维护第二份定义）；新增 2 项回归用例（含 31 组输入的双向一致性矩阵） |
+
+详细现象、根因、修复、测试与证据见 **`docs/p3-1-1-review-fixes.md`**；回归结果见 §5.6。
+
+> 口径说明：验收方认可组合回归结论，但指出其**不等同于重新全量通过**；本轮按其要求不重跑 GraphHopper 全量，因此不写“单次全量 N/N”。
+
 ---
 
 ## 1. 变更清单
@@ -53,7 +68,7 @@
 | # | 文件 | 类型 | 关键内容 |
 |---|---|---|---|
 | 1 | `engine/schema_registry.py` | 新建 | 唯一业务规则定义来源（仅标准库）。严重级别 `ERROR/WARNING/INFO`；11 个稳定错误码；`FieldRule`/`CrossFieldRule`/`ConditionalRule`/`TableRule`；`TABLES` 共 9 条规则（5 张实体表 + 情景参数对象 + 3 个对象子项）；`APPROVED_TABLE_NAMES`（5 表）、`DEFERRED_ENTITIES`（15 项，含 S&OP 四表）；访问器 `has_table/get_table/get_field/list_table_names/is_deferred`；`describe_table`/`describe_table_meta`；`enum_values()`、`pydantic_field_kwargs()`（供 Pydantic 派生约束） |
-| 2 | `engine/validation_service.py` | 新建 | 规则**执行者**。`ValidationIssue`（含 0 基 `row_index`）；`InputValidationReport`（`row_index_map`、`add/extend/by_severity/errors/warnings/infos/blocking/counts/messages/error_messages/warning_messages/to_dict/log_warnings`）；`ROW_LEVEL_CODES`；`coerce_rows`、`validate_frame`、`validate_bundle`、`validate_scenario_overlay`、`validate_value`（供 Pydantic 复用）、`rebase_table_issues`（行号回映射 + 按码去重） |
+| 2 | `engine/validation_service.py` | 新建 | 规则**执行者**。`ValidationIssue`（含 0 基 `row_index`）；`InputValidationReport`（`row_index_map`、`add/extend/by_severity/errors/warnings/infos/blocking/counts/messages/error_messages/warning_messages/to_dict/log_warnings`）；`ROW_LEVEL_CODES`；`coerce_rows`、`validate_frame`、`validate_bundle`、`validate_scenario_overlay`、`validate_value`（供 Pydantic 复用）、`rebase_table_issues`（行号回映射 + 按码去重）；P3.1.1 起 `validate_scenario_overlay` 追加加载契约一致性复核（`_loader_contract_issues`，见 §0.5） |
 | 3 | `engine/storage/repository.py` | 修改 | `get_scenario_table_schema`（registry 表返回 registry 元数据，其余 ORM 推导并标 `in_registry: False`）；`_coerce_table_rows_with_report`（`_coerce_table_rows` 保持兼容）；`_audit_deferred_tables`（遗留口径归集为 `E_LEGACY_RULE`）；`audit_case_bundle_report`（`audit_case_bundle` 兼容）；`update_scenario_table_in_db`（以 `report.blocking` 判定，三个返回分支均带 `warnings` 与 `report`；跨表报告按 `ROW_LEVEL_CODES` 去重并回映射提交行号） |
 | 4 | `engine/storage/__init__.py` | 修改 | 导出 `audit_case_bundle_report` |
 | 5 | `engine/excel_onboarding.py` | 修改 | sheet 报告结构化（新增 `warnings`/`issues`）；返回体新增 `cross_table_warnings`/`cross_table_issues`；逐表 `rebase_table_issues` + `ROW_LEVEL_CODES` 去重；删除硬编码的“订单交期不得早于下单时间”（已由 registry 跨字段规则覆盖） |
@@ -78,7 +93,7 @@
 | 16 | `engine/schema_registry.py` | 修改 | `FieldRule.validator`（声明式校验器标识）；`sites.timezone` 声明 `validator="iana_timezone"`；FTL 条件规则 `severity=ERROR`；新增稳定错误码 `E_TIMEZONE`；`describe_table` 输出 `validator` |
 | 17 | `engine/validation_service.py` | 修改 | `_iana_timezones()` / `_exec_iana_timezone()` / `_VALIDATORS` / 导入期 `_assert_declared_validators_implemented()`；`_validate_record` 在 pattern 之后执行字段级 `validator`；`ROW_LEVEL_CODES` 含 `E_TIMEZONE` |
 | 18 | `engine/contracts.py` | 修改 | `SiteRecord` 新增 `timezone` 的 `field_validator(mode="before")`，只委托 `_validate_value("sites","timezone",…)` |
-| 19 | `engine/storage/repository.py` | 修改 | 新增 `_merge_unregistered_csv_columns()`；`update_scenario_table_in_db` 回写 CSV 时改为写出“登记列 + 按主键对齐的未登记列”，无法对齐时抛 `ValueError` 阻止回写（见 §0.3） |
+| 19 | `engine/storage/repository.py` | 修改 | 新增 `_merge_unregistered_csv_columns()`；`update_scenario_table_in_db` 回写 CSV 时改为写出“登记列 + 按主键对齐的未登记列”，无法对齐时抛 `ValueError` 阻止回写（见 §0.3）；P3.1.1 起**禁止按行位置匹配**并补齐缺主键列/空主键/重复主键/遗留表守卫（见 §0.5） |
 | 20 | `pyproject.toml` | 修改 | 依赖增加 `tzdata>=2024.1`（IANA 时区库） |
 | 21 | `web/ui/src/api/types.ts` | 修改 | `TableColumnSchema` 增加 `validator?: string \| null` |
 | 22 | `tests/test_p31_input_validation.py` | 修改 | 由 19 项增至 **22 项**：新增 `test_ftl_zero_capacity_is_blocking_error`、`test_timezone_requires_iana_identifier`、`test_csv_write_back_preserves_unregistered_columns`、`test_csv_write_back_blocked_when_unregistered_columns_cannot_be_aligned`；`test_conditional_rule_is_warning_only` 改为 `test_warning_does_not_block_save`（用 `monkeypatch` 临时降级 FTL 规则验证 WARNING 不阻断）；`test_validate_value_executes_single_field_rule` 增补 timezone 断言 |
@@ -209,6 +224,7 @@ registry 字段与 ORM 列在 5 张首期表上**一一对应（双向差集为�
 - 声明式校验器：规则**定义**在规范字段模型（`FieldRule.validator`），统一校验服务只维护“标识 → 执行函数”实现表（当前仅 `iana_timezone`）；声明了未实现的校验器时在导入期失败，避免规则被静默跳过。
 - 报告结构：`{table, row_id, field, severity, code, message, hint}` + 0 基 `row_index`（提交顺序），前端据此做单元格定位。
 - 主键/唯一键冲突：首期整批拒绝。
+- 情景参数（`scenario_overlay`）：在规范字段模型规则执行完毕后，追加一次**加载契约一致性复核**（`ScenarioOverlay.model_validate`，Pydantic 错误类型映射到 `E_REQUIRED` / `E_RANGE` / `E_ENUM` / `E_TYPE`，并按 `(table,row_id,field)` 与已有 ERROR 去重），保证**统一校验不阻断 ⇔ 情景可加载**；规则定义仍只在规范字段模型，校验器与 Pydantic 契约都不维护第二份定义（见 §0.5）。
 - 运行门禁：P3.1 不实现运行入口；P3.3 硬阻断，无“仍要运行”开关。
 
 ---
@@ -231,6 +247,13 @@ registry 字段与 ORM 列在 5 张首期表上**一一对应（双向差集为�
 ```
 
 结果（2026-12-21，最终代码）：**22 passed**。较 2026-12-20 的 19 项净增 3 项：新增 `test_ftl_zero_capacity_is_blocking_error`、`test_timezone_requires_iana_identifier`、`test_csv_write_back_preserves_unregistered_columns`、`test_csv_write_back_blocked_when_unregistered_columns_cannot_be_aligned`；原 `test_conditional_rule_is_warning_only` 改写为 `test_warning_does_not_block_save`（首期已无 WARNING 级业务规则，用 `monkeypatch` 临时降级 FTL 条件规则验证语义）。
+
+**P3.1.1 之后（2026-12-21，独立验收返修）：28 passed**（22 → 28，净增 6 项）：
+
+- P1-01：`test_csv_write_back_aligns_by_key_when_existing_rows_are_reordered`、`test_csv_write_back_blocked_when_primary_key_column_missing`、`test_csv_write_back_blocked_when_existing_primary_key_blank`、`test_merge_unregistered_columns_guards`；
+- P1-02：`test_scenario_overlay_validation_rejects_loader_incompatible_empty_values`、`test_scenario_overlay_validation_matches_loader_contract`（31 组输入双向一致性矩阵）。
+
+回归与反向验证见 §5.6 与 `docs/p3-1-1-review-fixes.md`。
 
 回写相关回归（与既有回写用例一起复跑）：
 
@@ -361,6 +384,25 @@ httpcore/_backends/sync.py:128   read             ← 等待 HTTP 响应
   - 未处置用户环境：未停止或改动 Docker / WSL 相关进程。
 - `test_pure_distribution_pipelines.py::test_pure_distribution_network_all_pipelines` 的失败与路由无关：断言 `des_data["service_level_summary"]["otif"]` 触发 `KeyError: 'otif'`（`tests/test_pure_distribution_pipelines.py:70`），在模拟基线环境下同样失败；改动前基线即为既有失败。
 
+### 5.6 P3.1.1 收尾回归（2026-12-21，独立验收返修后）
+
+按验收方要求**不重跑 GraphHopper 全量**，只做局部回归：
+
+```powershell
+& "C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\python.exe" -u -m pytest `
+  "C:\AI\GPT\Anylo\tests\test_p31_input_validation.py" `
+  "C:\AI\GPT\Anylo\tests\test_excel_onboarding.py" `
+  "C:\AI\GPT\Anylo\tests\test_blackbox_invariants.py" `
+  "C:\AI\GPT\Anylo\tests\test_engine_decoupling.py" `
+  "C:\AI\GPT\Anylo\tests\test_project_templates.py" `
+  "C:\AI\GPT\Anylo\tests\test_contracts.py" `
+  -o addopts="" -v -p no:cacheprovider --no-header --durations=10
+```
+
+- 结果：**48 passed, 15 warnings in 46.10s**（分文件 28 + 1 + 6 + 4 + 1 + 8）。证据：`docs/evidence/p31/pytest-p311-regression-2026-12-21.log`。
+- 反向验证（证明新增用例能捕获缺陷）：把两个源文件临时还原为修复前版本后仅跑 6 项新增用例 → **5 failed, 1 passed**（唯一通过的是“乱序必须按主键对齐”用例，用于锁定既有正确行为）；随后恢复修复版本并复跑 48 项全通过。证据：`docs/evidence/p31/pytest-p311-prefix-sensitivity-2026-12-21.log`。
+- 口径：全量收集项数由 136 变为 **142**（新增 6 项），但本轮**未重跑全量**，因此不写“单次全量 142/142”。
+
 ---
 
 ## 6. UI 验证证据
@@ -426,6 +468,8 @@ httpcore/_backends/sync.py:128   read             ← 等待 HTTP 响应
 **未验证（不得视为 PASS）**
 
 - 全量复跑中的 2 项失败均已消除，**无剩余未通过项**：Simio 实连门禁在 MCP 启动后局部补跑通过（§5.5.1.1）；纯分销全管线的 `otif` KeyError 为测试断言键名错误，按方案 A 修复后局部补跑通过（§5.5.1.2）。**未重跑全量**，因此不写"单次全量 136/136"；改动前基线日志未保存，仍**不能**把任何一项断言为"既有失败"。
+- P3.1.1 两项返修后**同样未重跑全量**（验收方明确无需重跑 GraphHopper 全量），只做 48 项局部回归与反向验证（§5.6）；全量收集项数现为 **142**（136 + 新增 6 项），本轮**不写**“单次全量 142/142”。
+- P3.1.1 两项修复的**浏览器实测**未做（本轮为后端行为修复，前端未改动；UI 证据沿用 §6.3 第三轮结果）。
 - 路由相关测试已全部通过（真实 GraphHopper 环境），**不再存在 BLOCKED 项**；2026-12-20 的阻塞记录保留在 §5.5.2，仅作历史背景。
 - Excel 导入弹窗（`ImportExcelProjectModal`）与 Excel 模板下载的**浏览器实测**未做（本轮仅 API 层测试 + 数据工坊页面实测）。
 - 主键/唯一键冲突“整批拒绝”的**浏览器实测**未做（仅测试与 API 层验证）。
@@ -441,7 +485,8 @@ httpcore/_backends/sync.py:128   read             ← 等待 HTTP 响应
 - `timezone` 的 IANA 校验依赖 `tzdata`（已加入 `pyproject.toml` 依赖；本机为 2025.3，598 个时区）；缺失时校验服务在导入期显式报错，不静默跳过规则。
 - `WARNING` 级业务规则当前为空（FTL 零载重已升级为 `ERROR`）；严重级别语义保留，`WARNING` 不阻断路径由测试以临时降级方式验证。
 - 未纳入首期实体仍走遗留校验器（`E_LEGACY_RULE`）；`engine/sop/contracts.py`、`engine/des/contracts.py` 与 `CaseManifest` 未改为 registry 派生。
-- 回写 CSV 时未登记列（如 `demand_wave`）**只读保留**：按主键从磁盘现有 CSV 取值，不接受提交行覆盖；新增行该列留空；无法安全对齐（缺主键且行数不一致，或现有 CSV 主键重复）时抛 `ValueError` → API 400，磁盘文件与工程库均不改动（见 §0.3）。未登记列仍未纳入规范字段模型，UI 不展示、不可编辑。
+- 回写 CSV 时未登记列（如 `demand_wave`）**只读保留**：**只允许按主键对齐，禁止按行位置匹配**（P3.1.1）；按主键从磁盘现有 CSV 取值，不接受提交行覆盖；新增行该列留空；现有 CSV 或提交数据缺主键列、存在空主键或重复主键，以及未纳入规范字段模型的表存在未登记列时，一律抛 `ValueError` → API 400，磁盘文件与工程库均不改动（见 §0.3、§0.5）。未登记列仍未纳入规范字段模型，UI 不展示、不可编辑。
+- 遗留表 `benchmarks/bm_t7_lmo_vrp/base/fleets.csv` 含未登记列 `fleet_id`（`fleets` 未纳入首期、无主键）：**回写该表会被 400 阻断**，需先在规范字段模型登记该列或移除未登记列。
 - P3.1 未新增任何表/列，schema 版本标记未落地（Q8-A）。
 - 内置浏览器截图能力在本机不可用（环境限制）。
 - 2026-12-21 起 `anylo-graphhopper` 容器由用户启动并保持 healthy（8989，`/health=OK`、profiles `car/truck`、GraphHopper 9.0）；路由相关测试因此走真实算路（truck 无 CH，需 `ch.disable=true`，单次长距离 `/route` 可达数秒），耗时显著高于路由不可达时的 Haversine 回退环境（见 §5.5.1）。
@@ -463,3 +508,5 @@ httpcore/_backends/sync.py:128   read             ← 等待 HTTP 响应
 5. ~~2026-12-21 规则修订是否单独提交？~~ **已关闭（2026-12-21）**：本轮规则修订、回写保护、体检脚本与证据已随本次提交纳入仓库。
 6. `demand_wave` 是否在 P3.2 正式登记为规范字段（含枚举/校验与 ORM 列）？当前按“未登记列只读保留”处理，登记需走 Q8-A 迁移流程（新增列 + 旧库升级/回滚/重建验证）。
 7. 回写无法对齐未登记列时的 400 提示是否需要前端专门文案（当前直接展示后端 `detail`）？
+8. P3.1.1 两项修复（CSV 回写对齐 P1-01、情景参数校验一致性 P1-02）已实现并完成局部回归与反向验证（§0.5、§5.6、`docs/p3-1-1-review-fixes.md`），**待复核**；复核通过后正式关闭 P3.1、进入 P3.2。
+9. 遗留表 `fleets`（`benchmarks/bm_t7_lmo_vrp`）的未登记列 `fleet_id` 如何处理：登记为规范字段（需走 Q8-A 迁移流程），还是从案例 CSV 移除？当前回写该表会被 400 阻断（P3.1.1 起）。

@@ -671,9 +671,12 @@ def _merge_unregistered_csv_columns(
 
     - 未登记列（如 ``demand_wave``）以磁盘现有 CSV 的原始文本为准，只读、不接受提交行覆盖，
       与行级 ``I_UNKNOWN_FIELD``（“未登记字段已忽略”）口径一致；
+    - **只允许按主键对齐，任何情况下都不得退化为按行位置匹配**：行序一旦变化，按位置匹配会把
+      未登记列错配到其他行且不会报错（评审 P1-01）；
     - 已纳入规范字段模型的表按 ``key_fields`` 对齐，新增行该列留空；
-    - 未纳入首期的表在行数一致时按位置对齐；
-    - 无法安全对齐时抛出 ``ValueError`` 阻止回写（宁可不写，也不删列）。
+    - 现有 CSV 缺主键列、存在空主键或重复主键，或提交数据存在空主键/重复主键时，
+      抛出 ``ValueError`` 阻止回写（宁可不写，也不删列、不串行）；
+    - 未纳入规范字段模型的表没有可用主键，存在未登记列时一律阻止回写。
     """
     if not target_csv.is_file():
         return coerced_df
@@ -691,33 +694,56 @@ def _merge_unregistered_csv_columns(
     if registry.has_table(table_name):
         key_fields = tuple(registry.get_table(table_name).key_fields)
 
-    aligned = False
-    if key_fields and all(k in existing.columns and k in coerced_df.columns for k in key_fields):
-        lookup: dict[tuple[str, ...], dict[str, str]] = {}
-        for rec in existing.to_dict("records"):
-            key = tuple(str(rec[f]).strip() for f in key_fields)
-            if key in lookup:
+    if not key_fields:
+        raise ValueError(
+            f"回写 CSV 时无法安全保留未登记列 {extra_cols}：表 {table_name} 未纳入规范字段模型，"
+            f"没有可用于对齐的主键（禁止按行位置匹配），已阻止回写；"
+            f"请先在规范字段模型登记该列，或移除 {target_csv.name} 中的未登记列"
+        )
+
+    missing_existing = [k for k in key_fields if k not in existing.columns]
+    missing_coerced = [k for k in key_fields if k not in coerced_df.columns]
+    if missing_existing or missing_coerced:
+        detail = []
+        if missing_existing:
+            detail.append(f"现有文件 {target_csv.name} 缺主键列 {missing_existing}")
+        if missing_coerced:
+            detail.append(f"提交数据缺主键列 {missing_coerced}")
+        raise ValueError(
+            f"回写 CSV 时无法按主键 {list(key_fields)} 对齐未登记列 {extra_cols}："
+            f"{'；'.join(detail)}（禁止按行位置匹配），已阻止回写"
+        )
+
+    def _keys(df: pd.DataFrame) -> list[tuple[str, ...]]:
+        return [tuple(str(rec[f]).strip() for f in key_fields) for rec in df.to_dict("records")]
+
+    for label, df in (("现有文件 " + target_csv.name, existing), ("提交数据", coerced_df)):
+        keys = _keys(df)
+        blank = [k for k in keys if any(part == "" for part in k)]
+        if blank:
+            raise ValueError(
+                f"回写 CSV 时无法按主键 {list(key_fields)} 对齐未登记列 {extra_cols}："
+                f"{label}存在空主键（{len(blank)} 行），已阻止回写"
+            )
+        seen: set[tuple[str, ...]] = set()
+        for key in keys:
+            if key in seen:
                 raise ValueError(
                     f"回写 CSV 时无法按主键 {list(key_fields)} 对齐未登记列 {extra_cols}："
-                    f"现有文件 {target_csv.name} 存在重复主键 {key}"
+                    f"{label}存在重复主键 {key}"
                 )
-            lookup[key] = {c: rec[c] for c in extra_cols}
-        coerced_records = coerced_df.to_dict("records")
-        for col in extra_cols:
-            out[col] = [
-                lookup.get(tuple(str(rec[f]).strip() for f in key_fields), {}).get(col, "")
-                for rec in coerced_records
-            ]
-        aligned = True
-    elif len(existing) == len(coerced_df):
-        for col in extra_cols:
-            out[col] = existing[col].tolist()
-        aligned = True
+            seen.add(key)
 
-    if not aligned:
-        raise ValueError(
-            f"回写 CSV 时无法安全保留未登记列 {extra_cols}（缺少主键 {list(key_fields)} 且行数不一致），已阻止回写"
-        )
+    lookup: dict[tuple[str, ...], dict[str, str]] = {}
+    for rec in existing.to_dict("records"):
+        key = tuple(str(rec[f]).strip() for f in key_fields)
+        lookup[key] = {c: rec[c] for c in extra_cols}
+    coerced_records = coerced_df.to_dict("records")
+    for col in extra_cols:
+        out[col] = [
+            lookup.get(tuple(str(rec[f]).strip() for f in key_fields), {}).get(col, "")
+            for rec in coerced_records
+        ]
 
     ordered = [c for c in existing.columns if c in out.columns]
     ordered += [c for c in out.columns if c not in existing.columns]

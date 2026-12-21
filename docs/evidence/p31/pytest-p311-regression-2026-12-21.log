@@ -1,0 +1,93 @@
+============================= test session starts =============================
+collecting ... collected 48 items
+
+tests/test_p31_input_validation.py::test_registry_covers_approved_scope_only PASSED [  2%]
+tests/test_p31_input_validation.py::test_products_positive_constraints_follow_data_dictionary PASSED [  4%]
+tests/test_p31_input_validation.py::test_field_rules_produce_stable_codes PASSED [  6%]
+tests/test_p31_input_validation.py::test_unknown_columns_are_info_and_aggregated_per_column PASSED [  8%]
+tests/test_p31_input_validation.py::test_duplicate_key_rejects_whole_batch PASSED [ 10%]
+tests/test_p31_input_validation.py::test_cross_field_rules_block PASSED  [ 12%]
+tests/test_p31_input_validation.py::test_ftl_zero_capacity_is_blocking_error PASSED [ 14%]
+tests/test_p31_input_validation.py::test_timezone_requires_iana_identifier PASSED [ 16%]
+tests/test_p31_input_validation.py::test_foreign_keys_and_bundle_level_validation PASSED [ 18%]
+tests/test_p31_input_validation.py::test_scenario_overlay_validation PASSED [ 20%]
+tests/test_p31_input_validation.py::test_rebase_maps_frame_rows_back_to_submitted_rows PASSED [ 22%]
+tests/test_p31_input_validation.py::test_pydantic_models_derive_constraints_from_registry PASSED [ 25%]
+tests/test_p31_input_validation.py::test_overlay_model_defaults_and_enums_come_from_registry PASSED [ 27%]
+tests/test_p31_input_validation.py::test_validate_value_executes_single_field_rule PASSED [ 29%]
+tests/test_p31_input_validation.py::test_existing_case_bundles_pass_registry_rules PASSED [ 31%]
+tests/test_p31_input_validation.py::test_preview_returns_registry_metadata_and_reference_options PASSED [ 33%]
+tests/test_p31_input_validation.py::test_save_blocked_with_structured_report_and_db_untouched PASSED [ 35%]
+tests/test_p31_input_validation.py::test_foreign_key_error_reports_submitted_row_index PASSED [ 37%]
+tests/test_p31_input_validation.py::test_cross_table_audit_is_skipped_when_row_errors_exist PASSED [ 39%]
+tests/test_p31_input_validation.py::test_warning_does_not_block_save PASSED [ 41%]
+tests/test_p31_input_validation.py::test_csv_write_back_preserves_unregistered_columns PASSED [ 43%]
+tests/test_p31_input_validation.py::test_csv_write_back_blocked_when_unregistered_columns_cannot_be_aligned PASSED [ 45%]
+tests/test_p31_input_validation.py::test_csv_write_back_aligns_by_key_when_existing_rows_are_reordered PASSED [ 47%]
+tests/test_p31_input_validation.py::test_csv_write_back_blocked_when_primary_key_column_missing PASSED [ 50%]
+tests/test_p31_input_validation.py::test_csv_write_back_blocked_when_existing_primary_key_blank PASSED [ 52%]
+tests/test_p31_input_validation.py::test_merge_unregistered_columns_guards PASSED [ 54%]
+tests/test_p31_input_validation.py::test_scenario_overlay_validation_rejects_loader_incompatible_empty_values PASSED [ 56%]
+tests/test_p31_input_validation.py::test_scenario_overlay_validation_matches_loader_contract PASSED [ 58%]
+tests/test_excel_onboarding.py::test_excel_template_validate_commit_and_roundtrip PASSED [ 60%]
+tests/test_blackbox_invariants.py::test_sop_closed_form_hand_calculated_optimum PASSED [ 62%]
+tests/test_blackbox_invariants.py::test_sop_material_and_capacity_conservation PASSED [ 64%]
+tests/test_blackbox_invariants.py::test_sop_monotonicity_cost_spike_switches_route PASSED [ 66%]
+tests/test_blackbox_invariants.py::test_sop_monotonicity_capacity_halving_and_diagnostics PASSED [ 68%]
+tests/test_blackbox_invariants.py::test_fast_loop_conservation_and_safety_stock_monotonicity PASSED [ 70%]
+tests/test_blackbox_invariants.py::test_online_table_editor_api_validation_persistence_and_sync_protection PASSED [ 72%]
+tests/test_engine_decoupling.py::test_engine_has_zero_case_hardcoding PASSED [ 75%]
+tests/test_engine_decoupling.py::test_universal_exporter_works_on_heterogeneous_case PASSED [ 77%]
+tests/test_engine_decoupling.py::test_scenario_overlay_derives_shock_and_mitigation PASSED [ 79%]
+tests/test_engine_decoupling.py::test_parse_real_alx_results_and_compare PASSED [ 81%]
+tests/test_project_templates.py::test_project_templates_create_run_and_safe_cleanup PASSED [ 83%]
+tests/test_contracts.py::test_sandbox_canonical_dataset_passes_and_covers_three_linkages PASSED [ 85%]
+tests/test_contracts.py::test_alx_exchange_excel_has_expected_sheets PASSED [ 87%]
+tests/test_contracts.py::test_alx_exchange_excel_ooxml_compatibility PASSED [ 89%]
+tests/test_contracts.py::test_rejects_orphan_trace_id PASSED             [ 91%]
+tests/test_contracts.py::test_rejects_zero_pallet_conversion_for_ftl PASSED [ 93%]
+tests/test_contracts.py::test_rejects_non_monotonic_wo_timestamps PASSED [ 95%]
+tests/test_contracts.py::test_rejects_inconsistent_missed_cutoff_flag PASSED [ 97%]
+tests/test_contracts.py::test_rejects_shopfloor_vendor_specific_column PASSED [100%]
+
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+tests/test_engine_decoupling.py::test_universal_exporter_works_on_heterogeneous_case
+  C:\AI\GPT\Anylo\tests\test_engine_decoupling.py:171: DeprecationWarning: 案例 hetero_case 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(case_dir, "shock")
+
+tests/test_engine_decoupling.py::test_universal_exporter_works_on_heterogeneous_case
+tests/test_engine_decoupling.py::test_scenario_overlay_derives_shock_and_mitigation
+tests/test_engine_decoupling.py::test_parse_real_alx_results_and_compare
+tests/test_engine_decoupling.py::test_parse_real_alx_results_and_compare
+tests/test_engine_decoupling.py::test_parse_real_alx_results_and_compare
+tests/test_engine_decoupling.py::test_parse_real_alx_results_and_compare
+tests/test_engine_decoupling.py::test_parse_real_alx_results_and_compare
+tests/test_contracts.py::test_alx_exchange_excel_has_expected_sheets
+  C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\openpyxl\styles\stylesheet.py:237: UserWarning: Workbook contains no default style, apply openpyxl's default
+    warn("Workbook contains no default style, apply openpyxl's default")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================ slowest 10 durations =============================
+3.44s call     tests/test_excel_onboarding.py::test_excel_template_validate_commit_and_roundtrip
+3.22s call     tests/test_project_templates.py::test_project_templates_create_run_and_safe_cleanup
+3.04s call     tests/test_blackbox_invariants.py::test_online_table_editor_api_validation_persistence_and_sync_protection
+2.83s call     tests/test_p31_input_validation.py::test_csv_write_back_preserves_unregistered_columns
+2.04s call     tests/test_engine_decoupling.py::test_parse_real_alx_results_and_compare
+1.72s call     tests/test_p31_input_validation.py::test_csv_write_back_blocked_when_unregistered_columns_cannot_be_aligned
+1.54s call     tests/test_engine_decoupling.py::test_scenario_overlay_derives_shock_and_mitigation
+1.39s call     tests/test_engine_decoupling.py::test_universal_exporter_works_on_heterogeneous_case
+1.38s call     tests/test_p31_input_validation.py::test_csv_write_back_blocked_when_existing_primary_key_blank
+1.37s call     tests/test_p31_input_validation.py::test_csv_write_back_blocked_when_primary_key_column_missing
+====================== 48 passed, 15 warnings in 46.10s =======================

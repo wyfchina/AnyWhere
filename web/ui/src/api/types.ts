@@ -688,12 +688,48 @@ export interface TablePreviewResponse {
   table_meta?: TableMeta | null
   /** 外键候选值（字段名 -> 候选编码列表） */
   reference_options?: Record<string, string[]>
+  /** P3.2 Slice B：外键候选项（字段名 -> {value,label,badge}），与 reference_options 同键 */
+  reference_items?: Record<string, ReferenceItem[]>
   locally_edited?: boolean
   csv_file?: string
   total_rows: number
   offset: number
   limit: number
   rows: Array<Record<string, unknown>>
+}
+
+/** P3.2 Slice B：外键候选项，展示为「业务名 · 编码 [角色]」。 */
+export interface ReferenceItem {
+  value: string
+  label: string
+  badge: string | null
+}
+
+/** P3.2 Slice A：tables-summary 单表汇总。 */
+export interface TableSummaryItem {
+  table_name: string
+  row_count: number
+  in_registry: boolean
+  db_editable: boolean
+  locally_edited: boolean
+  /** 汇总口径恒为 false：待同步失败状态不落库，仅存在于最近一次保存响应 */
+  csv_sync_pending: boolean
+  csv_file: string | null
+}
+
+/** P3.2 Slice A：工程拓扑特征。 */
+export interface ScenarioTopology {
+  has_factories: boolean
+  has_production_lines: boolean
+  is_pure_distribution: boolean
+  workdays_per_week: number
+}
+
+export interface TablesSummaryResponse {
+  project_id: string
+  scenario_id: string
+  topology: ScenarioTopology
+  tables: TableSummaryItem[]
 }
 
 export interface UpdateTableResponse {
@@ -708,6 +744,10 @@ export interface UpdateTableResponse {
   row_count: number
   locally_edited?: boolean
   written_csv_path?: string | null
+  /** P3.1.2：工程库已保存、CSV 回写失败待同步 */
+  csv_sync_pending?: boolean
+  /** P3.1.2：CSV 回写失败原因 */
+  csv_sync_error?: string | null
 }
 
 export interface EtlCheckResponse {

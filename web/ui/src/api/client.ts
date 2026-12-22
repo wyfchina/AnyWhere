@@ -58,6 +58,7 @@ import type {
   StageSimioRunResponse,
   StochasticDisruptionSpec,
   TablePreviewResponse,
+  TablesSummaryResponse,
   TimeseriesResponse,
   TraceChainResponse,
   TraceListResponse,
@@ -409,6 +410,11 @@ export const apiClient = {
   getTraceChain: (runId: string, traceId: string) =>
     requestJson<TraceChainResponse>(
       `/api/analytics/traces/${encodeURIComponent(runId)}/${encodeURIComponent(traceId)}`,
+    ),
+
+  getTablesSummary: (projectId: string, scenarioId: string) =>
+    requestJson<TablesSummaryResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/tables-summary`,
     ),
 
   getTablePreview: (

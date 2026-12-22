@@ -70,6 +70,8 @@
 3. **库存策略**：策略库与三级继承、动态面板及单次试算；在 DES 中验证同一次运行混用多种策略和独立 Q，按 ALX 3.4.3 逐策略核对 Excel 映射与结果。界面、引擎、迁移和 ALX 对照分开验收。
 4. **字段驱动的信息架构与原型**：ALX 工作表/字段盘点和业务分类见 `docs/p3-alx-field-inventory.md`、`docs/p3-input-information-architecture.md`；离线可交互原型 v2 为 `web/ui/p3-prototype/Anylo-P3-v2.html`，源文件为 `studio-v2.jsx` / `studio-v2.css`。已验证静态构建成功，因本机浏览器进程启动失败（`CreateProcessWithLogonW failed: 3`）尚未完成浏览器交互与响应式验收。该原型是设计讨论材料，不是生产实现或 P3.2 完成证明。
 
+**Slice A + B 执行基线（2026-12-22）**：按 [P3.2 数据工坊重构规格 v2](p3-2-data-studio-redesign-spec.md) 在分支 `feat/p3-2-data-studio-ab`（基于 `main@3675fd6`）实现 Slice A（导航壳层 + 6 组业务对象树 + 只读汇总接口）与 Slice B（增强主网格、外键搜索下拉、条件抽屉、校验跳转与双写重试），全程零 DDL；验收证据见 `docs/evidence/p32/README.md`。Slice C（库存策略继承、专有矩阵/地图、`production_shift_tiers` Q8-A 入库）与 Slice D（情景向导与双层运行门禁）在 A+B 验收通过后启动。
+
 ## 证据记录
 
 ### P3 字段驱动输入体验重审（2026-12-21）
@@ -341,3 +343,19 @@
 * **验收及边界**：Python 3.12 `pytest tests/test_governance_evaluation.py tests/test_ai_governance.py -q` 为 7 passed；评测命令的 Top-1、Top-3、证据字段覆盖均为 1.0，因果越界数为 0；相关 `ruff check` 与 `web/ui` 下 `npm run build` 通过（有现存 Vite 大 chunk 提示）。此小型合成集指标只用于防回归，不代表生产准确率、置信校准或因果推断能力。扩大事故集前需由业务专家标注脱敏真实事故，并纳入误报、漏报、多重异常、反例和跨案例样本；统计 / 因果分析和 LLM 只读解释需单独评审后再建设。
 
 * 详细实现边界、评测指标及后续责任项见 `docs/p2.2-governance-validation.md`。
+
+### P3.2 Slice A + B 实现与首轮验收（2026-12-22）
+
+* **范围与基线**：分支 `feat/p3-2-data-studio-ab`（基于 `main@3675fd6`），按规格 v2 实现 Slice A（导航壳层 4 组分区、6 组 13 项业务对象树、只读汇总接口）与 Slice B（增强主网格、外键搜索下拉、条件抽屉、校验跳转、双写重试），**全程零 DDL**；只读目录 `docs/pdf/`、`data/raw/`、`data/alx_export_template/` 未改动。
+
+* **后端**：`engine/topology.py::describe_topology`（`is_pure_distribution` / `workdays_per_week`）、新增只读 `GET /api/projects/{pid}/scenarios/{sid}/tables-summary`（21 条）、表预览响应增量追加 `reference_items`（`{value,label,badge}`，保留 `reference_options` 不变）；新增 `tests/test_p32_data_studio_api.py`（15 项）。
+
+* **前端**：`web/ui/src/components/studio/` 拆出 10 个模块（8 个组件 + 2 个工具模块），`DataStudioPage.tsx` 由 1520 行降至 651 行；AppShell 保留 11 个一级页面、按 4 组分区、`studio` 更名「模型数据与校准」并上移至第 1 组、支持 64px 侧栏折叠。
+
+* **自动化验证**：`pytest` 9 个文件 84 项（退出码 0）、`ruff check` 改动文件 `All checks passed!`、`npm run build`（`tsc -b && vite build`）通过；日志 `docs/evidence/p32/pytest-p32-ab-2026-12-22.log`、`docs/evidence/p32/ruff-changed-files-2026-12-22.txt`。
+
+* **UI 逐项证据**：Playwright + Edge headless 三轮采集，最终 **30 PASS / 0 FAIL / 1 INFO**（`consoleErrors=1` 为门槛 ③ 故意触发的 422）。过程中修复两处真实偏差：① 业务视角编辑工具条直接显示 CSV 文件名（改为悬浮提示，工程视角仍显示完整路径）；② 冻结列偏移常量 `OP_WIDTH=56` 与操作列实际宽度 64px 不一致，横向滚动时第 1 个冻结列压住操作列 8px（修正为 64，探针复测 sticky 表头位置恒定）。证据与可复现步骤见 `docs/evidence/p32/README.md`。
+
+* **未验证 / 模拟项（不记 PASS）**：纯分销折叠、多级工艺自产半成品缺料硬阻断、无供给原料 `kpi_publishable=False` 为接口桩 + 草稿改动模拟；`csv_sync_pending` 字段本身未触发（不落库、汇总恒 `false`，「待回写」依据 `locally_edited` 派生）；全量测试与 GraphHopper 集成未跑。
+
+* **进入 Slice C 前待确认**：① `csv_sync_pending` 是否用 Q8-A 持久化；② 汇总接口 `csv_file` 返回裸文件名（规格样例为 `base/...`）是否接受；③ 对象树「情景参数配置」按接口如实显示 🔵（规格表为 🟢，Slice D 才接通）是否接受；④ `production_shift_tiers` Q8-A 新表与 `docs/p3-inventory-policy-spec.md` §3 差异方案。

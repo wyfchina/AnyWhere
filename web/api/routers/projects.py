@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from engine import schema_registry as registry
 from engine.excel_onboarding import (
     build_master_excel_template,
     commit_excel_project,
@@ -25,7 +26,6 @@ from engine.excel_onboarding import (
     parse_and_validate_master_excel,
 )
 from engine.project_templates import create_project_from_template, list_project_templates
-from engine import schema_registry as registry
 from engine.scenario_loader import ScenarioOverlay
 from engine.storage.models import ProjectRow, ScenarioRow, SimulationRunRow, SiteRow
 from engine.storage.repository import (
@@ -38,6 +38,7 @@ from engine.storage.repository import (
     sync_case_to_db,
     update_scenario_table_in_db,
 )
+from engine.topology import describe_topology
 from web.api.bootstrap import (
     import_case_dir_to_db,
     list_available_examples,
@@ -439,6 +440,100 @@ def derive_scenario(
     }
 
 
+#: 外键候选项的「业务名 / 角色」来源列（规格 §5.2）
+_REFERENCE_LABEL_BADGE: dict[str, tuple[str, str]] = {
+    "sites": ("site_name", "site_type"),
+    "products": ("sku_name", "product_family"),
+}
+
+
+def _text(value: Any) -> str:
+    """把单元格值转成去空白的文本；None / NaN 视为空串。"""
+    if value is None:
+        return ""
+    if isinstance(value, float) and math.isnan(value):
+        return ""
+    return str(value).strip()
+
+
+def _build_reference_items(ref_df: pd.DataFrame, ref_field: str, ref_table: str) -> list[dict[str, Any]]:
+    """构造外键候选项 ``{value, label, badge}``（名称/角色列缺失时回退为编码本身）。"""
+    label_col, badge_col = _REFERENCE_LABEL_BADGE.get(ref_table, ("", ""))
+    cols = [ref_field] + [c for c in (label_col, badge_col) if c and c in ref_df.columns]
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for rec in ref_df[cols].to_dict("records"):
+        value = _text(rec.get(ref_field))
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        label = _text(rec.get(label_col)) if label_col in cols else ""
+        badge = _text(rec.get(badge_col)) if badge_col in cols else ""
+        items.append({"value": value, "label": label or value, "badge": badge or None})
+    items.sort(key=lambda item: item["value"])
+    return items[:500]
+
+
+@router.get("/{project_id}/scenarios/{scenario_id}/tables-summary")
+def get_scenario_tables_summary(
+    project_id: str,
+    scenario_id: str,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """Slice A：一次返回全部库表汇总、已登记待入库实体状态与工程拓扑特征。
+
+    - ``tables``：先按 ``VALID_SCENARIO_TABLES`` 给出 16 张库表，再追加已在
+      ``engine/schema_registry.py`` 登记但尚未建库表的实体（如 ``production_shift_tiers``、
+      情景参数对象），后者 ``db_editable=false``、``row_count=0``、``csv_file=null``；
+    - ``csv_sync_pending``：P3.1.2 的「回写失败待同步」状态不落库，仅存在于最近一次保存响应，
+      因此汇总口径恒为 ``false``；「库内已改、CSV 未回写」的持久化标记见 ``locally_edited``；
+    - ``topology``：工厂/产线有无、是否纯分销与统一工作制口径（见 ``engine/topology.py``）。
+    """
+    try:
+        bundle = load_bundle_from_db(cfg.project_db, project_id, scenario_id)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    edited = set(get_locally_edited_tables(cfg.project_db, project_id, scenario_id))
+
+    tables: list[dict[str, Any]] = []
+    for name in VALID_SCENARIO_TABLES:
+        df = getattr(bundle, name, None)
+        tables.append(
+            {
+                "table_name": name,
+                "row_count": int(len(df)) if isinstance(df, pd.DataFrame) else 0,
+                "in_registry": registry.has_table(name),
+                "db_editable": True,
+                "locally_edited": name in edited,
+                "csv_sync_pending": False,
+                "csv_file": SCENARIO_TABLE_CSV_FILES.get(name) or None,
+            }
+        )
+
+    for name in registry.list_table_names():
+        if name in _VALID_TABLES:
+            continue
+        tables.append(
+            {
+                "table_name": name,
+                "row_count": 0,
+                "in_registry": True,
+                "db_editable": False,
+                "locally_edited": False,
+                "csv_sync_pending": False,
+                "csv_file": None,
+            }
+        )
+
+    return {
+        "project_id": project_id,
+        "scenario_id": scenario_id,
+        "topology": describe_topology(bundle),
+        "tables": tables,
+    }
+
+
 @router.get("/{project_id}/scenarios/{scenario_id}/tables/{table_name}")
 def get_scenario_table_preview(
     project_id: str,
@@ -463,6 +558,7 @@ def get_scenario_table_preview(
 
     table_meta: dict[str, Any] | None = None
     reference_options: dict[str, list[str]] = {}
+    reference_items: dict[str, list[dict[str, Any]]] = {}
     if registry.has_table(table_name):
         table_meta = registry.describe_table_meta(table_name)
         for f in registry.get_table(table_name).fields:
@@ -477,6 +573,7 @@ def get_scenario_table_preview(
                     if v is not None and not (isinstance(v, float) and math.isnan(v)) and str(v).strip()
                 }
                 reference_options[f.name] = sorted(values)[:500]
+                reference_items[f.name] = _build_reference_items(ref_df, ref_field, ref_table)
 
     return {
         "project_id": project_id,
@@ -486,6 +583,7 @@ def get_scenario_table_preview(
         "column_schema": get_scenario_table_schema(table_name),
         "table_meta": table_meta,
         "reference_options": reference_options,
+        "reference_items": reference_items,
         "locally_edited": table_name in edited_tables,
         "csv_file": SCENARIO_TABLE_CSV_FILES.get(table_name, ""),
         "total_rows": total,

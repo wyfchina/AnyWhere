@@ -1,0 +1,2578 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Anylo · 模型数据与校准工作台 — 重构交互原型 (Slice A+B)</title>
+<style>
+/* ====== 严格复用 C:\AI\GPT\Anylo\web\ui\src\styles\tokens.css ====== */
+:root {
+  --bg-canvas: #f7f8fa;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #f1f3f6;
+  --bg-surface-hover: #eef1f5;
+  --bg-header: rgba(255, 255, 255, 0.94);
+  --border-subtle: #e5e7eb;
+  --border-strong: #d1d5db;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --accent-primary: #2563eb;
+  --accent-primary-hover: #1d4ed8;
+  --accent-primary-soft: rgba(37, 99, 235, 0.1);
+
+  --positive: #059669;
+  --positive-soft: rgba(5, 150, 105, 0.1);
+  --warning: #d97706;
+  --warning-soft: rgba(217, 119, 6, 0.12);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.1);
+
+  --entity-supplier: #475569;
+  --entity-factory: #4f46e5;
+  --entity-dc: #2563eb;
+  --entity-customer: #0d9488;
+
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.02);
+  --shadow-drawer: -12px 0 32px rgba(15, 23, 42, 0.10);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+}
+[data-theme="dark"] {
+  --bg-canvas: #0b0f17;
+  --bg-surface: #111827;
+  --bg-surface-muted: #161e2e;
+  --bg-surface-hover: #1e293b;
+  --bg-header: rgba(17, 24, 39, 0.94);
+  --border-subtle: #1f2937;
+  --border-strong: #334155;
+
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  --accent-primary: #3b82f6;
+  --accent-primary-hover: #60a5fa;
+  --accent-primary-soft: rgba(59, 130, 246, 0.16);
+
+  --positive: #10b981;
+  --positive-soft: rgba(16, 185, 129, 0.16);
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.16);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.16);
+
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-drawer: -16px 0 40px rgba(0, 0, 0, 0.45);
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 13px; color: var(--text-primary); background: var(--bg-canvas);
+  font-variant-numeric: tabular-nums;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { border: none; background: transparent; cursor: pointer; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+/* ====== AppShell Layout ====== */
+.app-shell { display: flex; width: 100vw; height: 100vh; overflow: hidden; }
+
+/* Global Left Sidebar (AppShell) */
+.global-sidebar {
+  width: 224px; flex-shrink: 0; display: flex; flex-direction: column;
+  background: var(--bg-surface); border-right: 1px solid var(--border-subtle);
+  transition: width 0.18s ease;
+}
+.global-sidebar.collapsed { width: 60px; }
+.gs-brand {
+  height: 54px; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 12px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0;
+}
+.gs-brand-left { display: flex; align-items: center; gap: 9px; overflow: hidden; }
+.gs-logo {
+  width: 28px; height: 28px; border-radius: 7px; flex-shrink: 0;
+  background: var(--accent-primary); color: #fff; font-weight: 700; font-size: 13px;
+  display: grid; place-items: center;
+}
+.gs-title { font-size: 14px; font-weight: 650; line-height: 1.15; }
+.gs-sub { font-size: 10px; color: var(--text-muted); }
+.global-sidebar.collapsed .gs-brand-text,
+.global-sidebar.collapsed .gs-group-label,
+.global-sidebar.collapsed .gs-nav-text,
+.global-sidebar.collapsed .gs-nav-badge,
+.global-sidebar.collapsed .gs-foot { display: none; }
+.global-sidebar.collapsed .gs-brand { justify-content: center; padding: 0; }
+.global-sidebar.collapsed .gs-brand-left { display: none; }
+
+.icon-btn {
+  width: 28px; height: 28px; border-radius: 6px; display: inline-grid; place-items: center;
+  color: var(--text-muted); flex-shrink: 0;
+}
+.icon-btn:hover { background: var(--bg-surface-muted); color: var(--text-primary); }
+
+.gs-nav { flex: 1; overflow-y: auto; padding: 8px 8px 12px; }
+.gs-group { margin-bottom: 10px; }
+.gs-group-label {
+  font-size: 10px; font-weight: 600; color: var(--text-muted);
+  padding: 6px 8px 4px; letter-spacing: 0.03em;
+}
+.gs-item {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 7px 9px; border-radius: 7px; margin-bottom: 2px;
+  color: var(--text-secondary); font-size: 12.5px; font-weight: 500; text-align: left;
+  transition: background 0.12s, color 0.12s;
+}
+.global-sidebar.collapsed .gs-item { justify-content: center; padding: 8px 0; }
+.gs-item:hover { background: var(--bg-surface-muted); color: var(--text-primary); }
+.gs-item.active { background: var(--accent-primary-soft); color: var(--accent-primary); font-weight: 600; }
+.gs-item-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.gs-nav-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-nav-badge {
+  font-size: 10px; padding: 1px 5px; border-radius: 4px;
+  background: var(--bg-surface-muted); color: var(--text-muted); flex-shrink: 0;
+}
+.gs-item.active .gs-nav-badge { background: rgba(37,99,235,0.14); color: var(--accent-primary); }
+.gs-foot {
+  border-top: 1px solid var(--border-subtle); padding: 10px 12px;
+  font-size: 11px; color: var(--text-muted); flex-shrink: 0;
+}
+.gs-foot-row { display: flex; justify-content: space-between; margin-top: 3px; }
+.gs-foot-row strong { color: var(--text-secondary); font-weight: 500; }
+
+/* Main Column */
+.main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+/* Global Top Header */
+.global-header {
+  height: 54px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; padding: 0 16px; background: var(--bg-header);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.gh-left, .gh-right { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.gh-label { font-size: 11.5px; color: var(--text-muted); }
+.gh-select {
+  height: 30px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500;
+  border: 1px solid var(--border-subtle); background: var(--bg-surface); outline: none;
+}
+.gh-select:focus { border-color: var(--accent-primary); }
+.btn {
+  height: 30px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  border: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-secondary);
+  transition: all 0.12s;
+}
+.btn:hover:not(:disabled) { background: var(--bg-surface-muted); color: var(--text-primary); border-color: var(--border-strong); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary {
+  background: var(--accent-primary); color: #fff; border-color: var(--accent-primary);
+}
+.btn-primary:hover:not(:disabled) { background: var(--accent-primary-hover); color: #fff; border-color: var(--accent-primary-hover); }
+.btn-danger-soft {
+  background: var(--danger-soft); color: var(--danger); border-color: rgba(220,38,38,0.3);
+}
+.btn-warn-soft {
+  background: var(--warning-soft); color: var(--warning); border-color: rgba(217,119,6,0.35);
+}
+.btn-positive {
+  background: var(--positive); color: #fff; border-color: var(--positive);
+}
+.btn-sm { height: 27px; padding: 0 8px; font-size: 11.5px; }
+.v-div { width: 1px; height: 18px; background: var(--border-subtle); margin: 0 2px; }
+.seg-pill {
+  display: inline-flex; padding: 2px; border-radius: 7px;
+  border: 1px solid var(--border-subtle); background: var(--bg-surface-muted);
+}
+.seg-pill button {
+  height: 24px; padding: 0 9px; border-radius: 5px; font-size: 11.5px; font-weight: 500;
+  color: var(--text-muted); display: inline-flex; align-items: center; gap: 4px;
+}
+.seg-pill button.on {
+  background: var(--bg-surface); color: var(--text-primary);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+}
+
+/* ====== DataStudio Page Shell ====== */
+.studio-wrap {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  padding: 12px 14px 10px; gap: 10px;
+}
+.studio-topcard {
+  flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 12px; border-radius: var(--radius-md);
+  background: var(--bg-surface); border: 1px solid var(--border-subtle); box-shadow: var(--shadow-card);
+  flex-wrap: wrap;
+}
+.studio-tabs {
+  display: inline-flex; gap: 3px; padding: 3px; border-radius: 8px;
+  background: var(--bg-surface-muted);
+}
+.studio-tabs button {
+  height: 28px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 500;
+  color: var(--text-muted); display: inline-flex; align-items: center; gap: 6px;
+}
+.studio-tabs button.active {
+  background: var(--bg-surface); color: var(--text-primary); font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+}
+.studio-top-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Three-column Studio Body */
+.studio-body {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--bg-surface); border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-card);
+}
+.studio-columns { flex: 1; min-height: 0; display: flex; overflow: hidden; position: relative; }
+
+/* Column 1: 6-Group Business Object Tree */
+.obj-tree {
+  width: 226px; flex-shrink: 0; display: flex; flex-direction: column;
+  background: var(--bg-canvas); border-right: 1px solid var(--border-subtle);
+  transition: width 0.16s ease;
+}
+.obj-tree.collapsed { width: 0; border-right: 0; overflow: hidden; }
+.tree-head {
+  height: 40px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between;
+  border-bottom: 1px solid var(--border-subtle); flex-shrink: 0;
+}
+.tree-head-title { font-size: 11.5px; font-weight: 650; color: var(--text-secondary); }
+.tree-scroll { flex: 1; overflow-y: auto; padding: 8px 7px 14px; }
+.tree-group { margin-bottom: 6px; }
+.tree-group-btn {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 6px; border-radius: 5px; font-size: 11.5px; font-weight: 650;
+  color: var(--text-secondary); text-align: left;
+}
+.tree-group-btn:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+.tree-group-left { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.tree-group-tag {
+  font-size: 9.5px; padding: 1px 5px; border-radius: 4px;
+  background: var(--bg-surface-muted); color: var(--text-muted); font-weight: 500;
+}
+.tree-items { padding-left: 4px; margin-top: 2px; }
+.tree-item {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 8px; border-radius: 6px; margin-bottom: 1px; text-align: left;
+  color: var(--text-secondary); font-size: 12px;
+}
+.tree-item:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+.tree-item.active {
+  background: var(--accent-primary-soft); color: var(--accent-primary); font-weight: 600;
+}
+.tree-item-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.tree-item-name { display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tree-item-eng { font-size: 10px; color: var(--text-muted); font-family: ui-monospace, monospace; margin-top: 1px; }
+.cap-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.cap-reg { background: var(--positive); }
+.cap-compat { background: var(--text-muted); opacity: 0.55; }
+.cap-plan { background: transparent; border: 1.5px dashed var(--accent-primary); }
+.tree-item-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.tree-count {
+  font-size: 10.5px; color: var(--text-muted); background: var(--bg-surface-muted);
+  padding: 1px 5px; border-radius: 99px; min-width: 20px; text-align: center;
+}
+.tree-item.active .tree-count { background: rgba(37,99,235,0.16); color: var(--accent-primary); }
+.tree-err-pill {
+  font-size: 10px; font-weight: 600; color: #fff; background: var(--danger);
+  padding: 0 5px; border-radius: 99px; line-height: 16px;
+}
+.tree-dirty-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warning); }
+.tree-legend {
+  padding: 8px 10px; border-top: 1px solid var(--border-subtle);
+  display: flex; flex-wrap: wrap; gap: 8px; font-size: 10.5px; color: var(--text-muted);
+  flex-shrink: 0; background: var(--bg-surface);
+}
+.tree-legend span { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Column 2: Main Workspace */
+.studio-main {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--bg-surface);
+}
+.ws-header {
+  padding: 10px 14px 8px; border-bottom: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.ws-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ws-title { font-size: 15px; font-weight: 650; margin: 0; }
+.badge {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+  border-radius: 99px; font-size: 11px; font-weight: 500;
+}
+.badge-pos { background: var(--positive-soft); color: var(--positive); }
+.badge-muted { background: var(--bg-surface-muted); color: var(--text-muted); }
+.badge-warn { background: var(--warning-soft); color: var(--warning); }
+.badge-blue { background: var(--accent-primary-soft); color: var(--accent-primary); }
+.badge-danger { background: var(--danger-soft); color: var(--danger); }
+
+.ws-subtabs {
+  display: flex; align-items: center; gap: 6px; padding: 0 14px;
+  height: 36px; border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas); flex-shrink: 0;
+}
+.ws-subtabs button {
+  height: 36px; padding: 0 10px; font-size: 12px; font-weight: 500;
+  color: var(--text-muted); border-bottom: 2px solid transparent;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.ws-subtabs button.on {
+  color: var(--accent-primary); border-bottom-color: var(--accent-primary); font-weight: 600;
+}
+.ws-subtab-note { margin-left: auto; font-size: 11px; color: var(--text-muted); }
+
+.ws-toolbar {
+  padding: 8px 14px; border-bottom: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  flex-shrink: 0; background: var(--bg-surface);
+}
+.ws-tb-left, .ws-tb-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.search-box {
+  height: 27px; width: 185px; display: inline-flex; align-items: center; gap: 5px;
+  padding: 0 8px; border-radius: 6px; border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas); color: var(--text-muted);
+}
+.search-box input {
+  width: 100%; border: none; outline: none; background: transparent;
+  font-size: 11.5px; color: var(--text-primary);
+}
+.filter-chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px;
+  border-radius: 99px; font-size: 11px; background: var(--accent-primary-soft); color: var(--accent-primary);
+}
+.filter-chip button { font-weight: 700; color: var(--accent-primary); padding: 0 2px; }
+
+/* Semantic Banner */
+.info-strip {
+  margin: 8px 14px 0; padding: 7px 11px; border-radius: 7px; font-size: 11.5px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  border: 1px solid rgba(37,99,235,0.22); background: var(--accent-primary-soft); color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.info-strip.warn {
+  border-color: rgba(217,119,6,0.3); background: var(--warning-soft); color: var(--warning);
+}
+
+/* ====== Enhanced Data Grid (Sticky Frozen Left Columns) ====== */
+.grid-scroll { flex: 1; min-height: 0; overflow: auto; position: relative; }
+table.data-grid {
+  border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%;
+  font-size: 12px;
+}
+table.data-grid th, table.data-grid td {
+  border-bottom: 1px solid var(--border-subtle); border-right: 1px solid var(--border-subtle);
+  padding: 5px 8px; text-align: left; vertical-align: middle; background: var(--bg-surface);
+}
+table.data-grid thead th {
+  position: sticky; top: 0; z-index: 5; background: var(--bg-surface-muted);
+  color: var(--text-secondary); font-weight: 600; padding: 7px 9px; white-space: nowrap;
+}
+/* Frozen left columns */
+table.data-grid th.sticky-col, table.data-grid td.sticky-col {
+  position: sticky; z-index: 4;
+}
+table.data-grid thead th.sticky-col { z-index: 8; background: var(--bg-surface-muted); }
+table.data-grid th.sticky-last, table.data-grid td.sticky-last {
+  box-shadow: 3px 0 6px -2px rgba(15,23,42,0.08);
+}
+table.data-grid tbody tr:hover td { background: var(--bg-surface-hover); }
+table.data-grid tbody tr.row-selected td { background: rgba(37, 99, 235, 0.06); }
+[data-theme="dark"] table.data-grid tbody tr.row-selected td { background: rgba(59, 130, 246, 0.14); }
+table.data-grid tbody tr.row-flash td { animation: rowFlash 1.2s ease; }
+@keyframes rowFlash {
+  0%, 100% { background: rgba(37,99,235,0.06); }
+  30% { background: rgba(220,38,38,0.18); }
+}
+
+.th-main { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.th-req { color: var(--danger); font-weight: 700; }
+.th-pk {
+  font-size: 9.5px; padding: 0 4px; border-radius: 3px; font-weight: 600;
+  background: var(--accent-primary-soft); color: var(--accent-primary);
+}
+.th-sub { font-size: 10px; color: var(--text-muted); font-weight: 400; margin-top: 2px; }
+
+.cell-input, .cell-select {
+  width: 100%; min-width: 96px; height: 27px; padding: 0 7px; border-radius: 5px;
+  border: 1px solid transparent; background: transparent; outline: none; font-size: 12px;
+}
+.cell-input:hover, .cell-select:hover { border-color: var(--border-subtle); background: var(--bg-canvas); }
+.cell-input:focus, .cell-select:focus { border-color: var(--accent-primary); background: var(--bg-surface); }
+.cell-num { text-align: right; font-variant-numeric: tabular-nums; }
+.cell-dirty { border-color: rgba(37,99,235,0.45) !important; background: rgba(37,99,235,0.05) !important; }
+.cell-error { border-color: var(--danger) !important; background: var(--danger-soft) !important; }
+.cell-warning { border-color: var(--warning) !important; background: var(--warning-soft) !important; }
+.cell-err-msg {
+  font-size: 10px; line-height: 1.25; margin-top: 3px; color: var(--danger);
+  max-width: 190px; white-space: normal;
+}
+.cell-warn-msg {
+  font-size: 10px; line-height: 1.25; margin-top: 3px; color: var(--warning);
+  max-width: 190px; white-space: normal;
+}
+
+/* Searchable FK Cell Button */
+.fk-trigger {
+  width: 100%; min-width: 150px; height: 27px; padding: 0 7px; border-radius: 5px;
+  border: 1px solid transparent; background: transparent;
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  text-align: left; font-size: 12px;
+}
+.fk-trigger:hover { border-color: var(--border-subtle); background: var(--bg-canvas); }
+.fk-trigger-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fk-trigger-code { font-size: 10.5px; color: var(--text-muted); margin-left: 4px; }
+.fk-role-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+
+/* Floating Searchable Combobox Popover */
+.fk-popover {
+  position: fixed; z-index: 60; width: 280px; max-height: 290px;
+  background: var(--bg-surface); border: 1px solid var(--border-strong);
+  border-radius: 8px; box-shadow: 0 12px 28px rgba(15,23,42,0.18);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.fk-pop-search {
+  padding: 7px 9px; border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+}
+.fk-pop-search input {
+  width: 100%; height: 28px; padding: 0 8px; border-radius: 5px;
+  border: 1px solid var(--border-strong); background: var(--bg-surface); outline: none; font-size: 12px;
+}
+.fk-pop-search input:focus { border-color: var(--accent-primary); }
+.fk-pop-list { flex: 1; overflow-y: auto; padding: 4px; }
+.fk-opt {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 8px; border-radius: 5px; text-align: left; font-size: 12px;
+}
+.fk-opt:hover { background: var(--bg-surface-hover); }
+.fk-opt.selected { background: var(--accent-primary-soft); color: var(--accent-primary); font-weight: 600; }
+.fk-opt-sub { font-size: 10.5px; color: var(--text-muted); font-family: ui-monospace, monospace; }
+.fk-opt-badge {
+  font-size: 10px; padding: 1px 5px; border-radius: 4px;
+  background: var(--bg-surface-muted); color: var(--text-secondary); flex-shrink: 0;
+}
+
+/* ====== Matrix View ====== */
+.matrix-wrap { flex: 1; overflow: auto; padding: 14px; }
+.matrix-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 12px; }
+.matrix-table th, .matrix-table td {
+  border: 1px solid var(--border-subtle); padding: 8px 10px; text-align: center;
+}
+.matrix-table thead th { background: var(--bg-surface-muted); font-weight: 600; color: var(--text-secondary); }
+.matrix-table tbody th { background: var(--bg-canvas); text-align: left; font-weight: 600; white-space: nowrap; }
+.mx-cell {
+  width: 100%; min-height: 46px; padding: 5px 8px; border-radius: 6px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  border: 1px solid transparent; transition: all 0.12s;
+}
+.mx-cell:hover { background: var(--bg-surface-hover); border-color: var(--border-strong); }
+.mx-cell.chosen { background: var(--accent-primary-soft); border-color: var(--accent-primary); }
+.mx-cell.err { background: var(--danger-soft); border-color: var(--danger); }
+.mx-empty {
+  width: 100%; height: 40px; border-radius: 6px; color: var(--text-muted);
+  border: 1px dashed var(--border-subtle); font-size: 11px;
+}
+.mx-empty:hover { border-color: var(--accent-primary); color: var(--accent-primary); background: var(--accent-primary-soft); }
+
+/* ====== Lightweight Map View (Sites / Lanes) ====== */
+.map-split { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.map-stage {
+  height: 270px; flex-shrink: 0; position: relative; border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas); overflow: hidden;
+}
+.map-stage svg { width: 100%; height: 100%; }
+.map-overlay-bar {
+  position: absolute; top: 10px; left: 12px; right: 12px;
+  display: flex; justify-content: space-between; align-items: center; pointer-events: none;
+}
+.map-pill {
+  pointer-events: auto; display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: 7px; font-size: 11.5px;
+  background: var(--bg-surface); border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card); color: var(--text-secondary);
+}
+
+/* ====== Column 3: Right Contextual Inspector Drawer ====== */
+.inspector {
+  width: 376px; flex-shrink: 0; display: flex; flex-direction: column;
+  background: var(--bg-surface); border-left: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-drawer); z-index: 6; overflow: hidden;
+}
+.inspector.hidden { display: none; }
+.insp-head {
+  padding: 11px 14px; border-bottom: 1px solid var(--border-subtle);
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+  flex-shrink: 0; background: var(--bg-canvas);
+}
+.insp-eyebrow { font-size: 10.5px; color: var(--text-muted); }
+.insp-title { font-size: 14px; font-weight: 650; margin: 2px 0 0; }
+.insp-body { flex: 1; overflow-y: auto; padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 14px; }
+.insp-sec {
+  border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px 12px;
+  background: var(--bg-surface);
+}
+.insp-sec-title {
+  font-size: 11.5px; font-weight: 650; color: var(--text-secondary);
+  margin: 0 0 8px; display: flex; align-items: center; justify-content: space-between;
+}
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.form-field { display: flex; flex-direction: column; gap: 3px; }
+.form-field.full { grid-column: 1 / -1; }
+.form-field label {
+  font-size: 11px; color: var(--text-secondary); font-weight: 500;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.form-field label small { color: var(--text-muted); font-weight: 400; font-size: 10px; }
+.form-ctrl {
+  height: 30px; padding: 0 8px; border-radius: 6px; font-size: 12px;
+  border: 1px solid var(--border-strong); background: var(--bg-canvas); outline: none;
+}
+.form-ctrl:focus { border-color: var(--accent-primary); background: var(--bg-surface); }
+.form-ctrl.err { border-color: var(--danger); background: var(--danger-soft); }
+
+/* Calculator / Trial Card inside Inspector */
+.calc-card {
+  border-radius: 8px; padding: 10px 12px;
+  border: 1px solid rgba(37,99,235,0.25); background: var(--accent-primary-soft);
+}
+.calc-result {
+  display: flex; align-items: baseline; justify-content: space-between; margin-top: 8px;
+  padding-top: 8px; border-top: 1px dashed rgba(37,99,235,0.25);
+}
+.calc-big { font-size: 18px; font-weight: 700; color: var(--accent-primary); }
+.calc-disclaimer { font-size: 10.5px; color: var(--text-muted); margin-top: 6px; line-height: 1.4; }
+
+.link-list { display: flex; flex-direction: column; gap: 5px; }
+.link-row {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 9px; border-radius: 6px; border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas); font-size: 12px; color: var(--text-primary);
+}
+.link-row:hover { border-color: var(--accent-primary); color: var(--accent-primary); }
+
+/* ====== Bottom Unified Validation & Dual-Write Sync Bar ====== */
+.studio-footer {
+  flex-shrink: 0; border-top: 1px solid var(--border-subtle);
+  background: var(--bg-canvas); position: relative;
+}
+.val-drawer {
+  max-height: 175px; overflow-y: auto; border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface); padding: 8px 14px; display: none;
+}
+.val-drawer.open { display: block; }
+.val-row {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6px 8px; border-radius: 6px; text-align: left; font-size: 11.5px; margin-bottom: 3px;
+}
+.val-row:hover { background: var(--bg-surface-hover); }
+.val-row.err { background: var(--danger-soft); color: var(--danger); }
+.val-row.warn { background: var(--warning-soft); color: var(--warning); }
+
+.footer-bar {
+  min-height: 44px; padding: 6px 14px; display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap; font-size: 12px;
+}
+.fb-left, .fb-mid, .fb-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* ====== Modal (Excel Paste & Run Gate Preview) ====== */
+.modal-mask {
+  position: fixed; inset: 0; z-index: 80; background: rgba(15,23,42,0.45);
+  display: none; align-items: center; justify-content: center; padding: 16px;
+}
+.modal-mask.open { display: flex; }
+.modal-card {
+  width: 100%; max-width: 580px; border-radius: 12px; padding: 18px 20px;
+  background: var(--bg-surface); border: 1px solid var(--border-subtle);
+  box-shadow: 0 20px 44px rgba(15,23,42,0.22);
+}
+.modal-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding-bottom: 10px; border-bottom: 1px solid var(--border-subtle); margin-bottom: 12px;
+}
+.modal-head h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.toast {
+  position: fixed; right: 18px; bottom: 58px; z-index: 95;
+  padding: 9px 14px; border-radius: 8px; font-size: 12px; font-weight: 500;
+  color: #fff; background: #0f172a; box-shadow: 0 8px 24px rgba(0,0,0,0.22);
+  display: none; align-items: center; gap: 8px;
+}
+.toast.show { display: inline-flex; }
+.toast.success { background: var(--positive); }
+.toast.error { background: var(--danger); }
+.toast.warning { background: var(--warning); }
+
+/* Structured Scenario Form */
+.scen-wrap { flex: 1; overflow-y: auto; padding: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; align-content: start; }
+.scen-card { border: 1px solid var(--border-subtle); border-radius: 9px; padding: 14px; background: var(--bg-surface); }
+.scen-card h4 { margin: 0 0 4px; font-size: 13.5px; }
+.scen-card p { margin: 0 0 12px; font-size: 11.5px; color: var(--text-muted); }
+
+/* Non-table Studio Tabs (Health / Cluster / Calibration) */
+.other-tab-panel { flex: 1; overflow-y: auto; padding: 18px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 12px; }
+.kpi-tile { border: 1px solid var(--border-subtle); border-radius: 8px; padding: 11px 13px; background: var(--bg-canvas); }
+.kpi-tile .k-lbl { font-size: 11px; color: var(--text-muted); }
+.kpi-tile .k-val { font-size: 20px; font-weight: 700; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- ====== 全局左侧主导航 (AppShell.tsx 4 组动线重构) ====== -->
+  <aside id="globalSidebar" class="global-sidebar collapsed">
+    <div class="gs-brand">
+      <div class="gs-brand-left">
+        <div class="gs-logo">A</div>
+        <div class="gs-brand-text">
+          <div class="gs-title">Anylo</div>
+          <div class="gs-sub">跨层仿真工作台</div>
+        </div>
+      </div>
+      <button class="icon-btn" id="toggleGlobalSidebar" title="展开/收起全局导航">☰</button>
+    </div>
+    <nav class="gs-nav" id="globalNav"></nav>
+    <div class="gs-foot">
+      <div class="gs-foot-row"><span>计算口径</span><strong>后端真相源</strong></div>
+      <div class="gs-foot-row"><span>当前原型</span><strong>Slice A+B 定稿</strong></div>
+    </div>
+  </aside>
+
+  <!-- ====== 右侧主容器 ====== -->
+  <div class="main-col">
+    <!-- 全局顶部栏 (完全沿用 AppShell.tsx 现有工程级入口) -->
+    <header class="global-header">
+      <div class="gh-left">
+        <span class="gh-label">工程</span>
+        <select id="projectSelect" class="gh-select" title="切换制造工程或纯分销工程，观察第4组自动折叠">
+          <option value="east_china_mfg">east_china_mfg · 华东产销协同 (含制造)</option>
+          <option value="dist_only_network">dist_only_network · 区域纯分销 (零工厂)</option>
+        </select>
+        <button class="btn btn-primary" onclick="toast('复用现有 CreateProjectModal：4套行业模板新建工程', 'info')">+ 新建</button>
+        <button class="btn" onclick="toast('复用现有 ImportExcelProjectModal：14-Sheet 多表模板导入', 'info')">Excel 建库</button>
+        <button class="btn" onclick="toast('工作区同步完成（保留本地在线编辑标记）', 'success')">同步</button>
+        <button class="btn" onclick="toast('复用现有 ExampleLibraryModal：按需载入示例工程', 'info')">示例库</button>
+        <span class="v-div"></span>
+        <button class="btn" onclick="openRunGateModal()">
+          <span>对比篮</span>
+          <span class="badge badge-blue" style="padding:1px 6px;">3/3</span>
+        </button>
+      </div>
+      <div class="gh-right">
+        <span class="badge badge-blue">交互原型 · 对齐真实外壳</span>
+        <div class="seg-pill" title="全局币种口径">
+          <button id="ccyCNY" class="on" onclick="setCurrency('CNY')">CNY</button>
+          <button id="ccyUSD" onclick="setCurrency('USD')">USD</button>
+        </div>
+        <button class="btn" id="themeBtn" onclick="toggleTheme()" title="切换深浅色主题">🌙</button>
+      </div>
+    </header>
+
+    <!-- ====== DataStudioPage 主体 ====== -->
+    <div class="studio-wrap">
+      <!-- 数据工坊 4 个顶层子页签（去工程代号化，工程视角下显示 M3.1–M3.3） -->
+      <section class="studio-topcard">
+        <div class="studio-tabs" id="studioTabs"></div>
+        <div class="studio-top-right">
+          <span class="gh-label">目标情景</span>
+          <select id="scenarioSelect" class="gh-select" onchange="onScenarioChange(this.value)">
+            <option value="Baseline">Baseline · 基准情景</option>
+            <option value="Peak_Plus20">Peak_Plus20 · 旺季需求+20%</option>
+          </select>
+          <button class="btn" onclick="toast('已触发 GET /export-master-excel 导出当前情景多表 Excel', 'success')">⬇ 导出多表 Excel</button>
+          <div class="seg-pill" title="前台默认中文业务语言；工程视角展示底层规范英文列名、错误码与规则来源">
+            <button id="modeBiz" class="on" onclick="setViewMode('business')">业务视角</button>
+            <button id="modeEng" onclick="setViewMode('engineering')">工程视角</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 主卡片区 -->
+      <section class="studio-body" id="studioBody">
+        <!-- Tab 1: 模型数据维护（三栏工作台） -->
+        <div class="studio-columns" id="tabDataMaintenance">
+          <!-- 左栏：6 组业务对象导航树 -->
+          <aside class="obj-tree" id="objTree">
+            <div class="tree-head">
+              <span class="tree-head-title">模型数据对象 (6 组)</span>
+              <button class="icon-btn" onclick="toggleObjTree()" title="收起左侧对象树">«</button>
+            </div>
+            <div class="tree-scroll" id="objTreeList"></div>
+            <div class="tree-legend">
+              <span><i class="cap-dot cap-reg"></i>规范校验</span>
+              <span><i class="cap-dot cap-compat"></i>兼容编辑</span>
+              <span><i class="cap-dot cap-plan"></i>二批规划</span>
+            </div>
+          </aside>
+
+          <!-- 中栏：自适应工作区 -->
+          <div class="studio-main">
+            <div class="ws-header" id="wsHeader"></div>
+            <div class="ws-subtabs" id="wsSubtabs" style="display:none;"></div>
+            <div class="ws-toolbar" id="wsToolbar"></div>
+            <div id="wsInfoStrip"></div>
+            <div id="wsViewport" style="flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;"></div>
+          </div>
+
+          <!-- 右栏：按需滑出条件详情抽屉 -->
+          <aside class="inspector" id="inspectorDrawer"></aside>
+        </div>
+
+        <!-- Tab 2/3/4 占位预览 -->
+        <div class="other-tab-panel" id="tabOtherPanel" style="display:none;"></div>
+
+        <!-- 底部统一校验、双写同步与确认门禁状态栏 -->
+        <footer class="studio-footer">
+          <div class="val-drawer" id="valDrawer"></div>
+          <div class="footer-bar" id="footerBar"></div>
+        </footer>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- 浮动可搜索外键 Combobox -->
+<div class="fk-popover" id="fkPopover" style="display:none;">
+  <div class="fk-pop-search">
+    <input id="fkSearchInput" type="text" placeholder="按中文名称或编码搜索..." oninput="renderFkOptions()" />
+  </div>
+  <div class="fk-pop-list" id="fkOptionList"></div>
+</div>
+
+<!-- Excel 粘贴导入弹窗 -->
+<div class="modal-mask" id="pasteModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>从 Excel 粘贴批量录入（Tab / 逗号分隔）</h3>
+      <button class="icon-btn" onclick="closeModal('pasteModal')">✕</button>
+    </div>
+    <p style="font-size:12px;color:var(--text-muted);margin:0 0 8px;">
+      支持直接粘贴含表头或纯数据行；主键冲突将按 P3.1 规则整批拒绝，不静默覆盖。
+    </p>
+    <textarea id="pasteTextarea" rows="5" class="mono" style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-strong);background:var(--bg-canvas);font-size:11.5px;" placeholder="例如：LANE_TEST_01&#9;PLT_SZ&#9;DC_SH&#9;FTL&#9;TRUCK_10T&#9;FIXED_PER_TRIP&#9;95&#9;10000&#9;60&#9;30&#9;0&#9;1200&#9;0&#9;0&#9;3.0&#9;18:00"></textarea>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+      <button class="btn" onclick="closeModal('pasteModal')">取消</button>
+      <button class="btn btn-primary" onclick="applyPasteRows()">解析并追加至草稿</button>
+    </div>
+  </div>
+</div>
+
+<!-- P3.3 运行门禁预演弹窗 -->
+<div class="modal-mask" id="runGateModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>仿真 / 优化运行门禁校验（Slice D · P3.3 硬阻断预览）</h3>
+      <button class="icon-btn" onclick="closeModal('runGateModal')">✕</button>
+    </div>
+    <div id="runGateBody" style="font-size:12.5px;line-height:1.6;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+      <button class="btn" onclick="closeModal('runGateModal')">关闭</button>
+      <button class="btn btn-primary" id="runGateConfirmBtn" onclick="confirmVersionAndClose()">确认当前输入版本</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toastEl"></div>
+
+<script>
+// ====== 1. 全局导航配置（AppShell.tsx 4 组动线重构）======
+const GLOBAL_NAV_GROUPS = [
+  {
+    label: '概览与数据',
+    items: [
+      { id: 'overview', label: '总览与方案对比', icon: '◫' },
+      { id: 'studio', label: '模型数据与校准', icon: '⛁', badge: '建模' },
+    ],
+  },
+  {
+    label: '规划与仿真实验',
+    items: [
+      { id: 'sop', label: '18月 S&OP 匹配', icon: '▦', badge: 'S&OP' },
+      { id: 'des', label: '自主 DES 仿真', icon: '∿', badge: 'DES' },
+      { id: 'network', label: 'GIS 网络与服务区', icon: '⌖', badge: 'GFA' },
+    ],
+  },
+  {
+    label: '多维结果分析',
+    items: [
+      { id: 'financials', label: '财务 P&L 与对账', icon: '¥' },
+      { id: 'operations', label: '库存、运输与碳排', icon: '⛟' },
+      { id: 'shopfloor', label: '车间瓶颈与四段归因', icon: '⚙' },
+    ],
+  },
+  {
+    label: '联调、孪生与治理',
+    items: [
+      { id: 'simio', label: 'Simio L2 联调', icon: '◈', badge: 'L2' },
+      { id: 'twin', label: '运营数字孪生', icon: '◎', badge: 'Twin' },
+      { id: 'governance', label: 'AI 诊断与门控', icon: '⛨', badge: 'Gate' },
+    ],
+  },
+];
+
+// ====== 2. 数据工坊 6 组业务对象导航树 ======
+const OBJECT_GROUPS = [
+  {
+    id: 'g_network', label: '1. 网络与地理', mfgOnly: false,
+    items: [
+      { id: 'sites', label: '站点与设施', eng: 'sites', cap: 'reg', views: ['grid', 'map'] },
+      { id: 'transport_lanes', label: '运输通道与运价', eng: 'transport_lanes', cap: 'reg', views: ['grid', 'matrix', 'map'] },
+    ],
+  },
+  {
+    id: 'g_demand', label: '2. 产品与需求', mfgOnly: false,
+    items: [
+      { id: 'products', label: '产品与包装计量', eng: 'products', cap: 'reg', views: ['grid'] },
+      { id: 'demand_orders', label: '客户订单与需求', eng: 'demand_orders', cap: 'reg', views: ['grid'] },
+    ],
+  },
+  {
+    id: 'g_inventory', label: '3. 库存与寻源', mfgOnly: false,
+    items: [
+      { id: 'inventory_policies', label: '库存补货策略', eng: 'inventory_policies', cap: 'reg', views: ['grid', 'matrix'] },
+      { id: 'distribution_edges', label: '供货与分拨路由', eng: 'distribution_edges', cap: 'compat', views: ['grid'] },
+    ],
+  },
+  {
+    id: 'g_mfg', label: '4. 供应与制造', mfgOnly: true,
+    items: [
+      { id: 'bom', label: 'BOM 物料清单', eng: 'bom', cap: 'compat', views: ['grid'] },
+      { id: 'supply_edges', label: '供应能力与报价', eng: 'supply_edges', cap: 'compat', views: ['grid'] },
+      { id: 'production_lines', label: '产线与换型矩阵', eng: 'production_lines / changeover', cap: 'compat', views: ['grid', 'matrix'] },
+    ],
+  },
+  {
+    id: 'g_cost', label: '5. 成本与运力', mfgOnly: false,
+    items: [
+      { id: 'facility_expenses', label: '场地费用与库容', eng: 'facility_expenses', cap: 'compat', views: ['grid'] },
+      { id: 'fleets', label: '车队与运力池', eng: 'fleets', cap: 'compat', views: ['grid'] },
+    ],
+  },
+  {
+    id: 'g_scenario', label: '6. 情景与扰动', mfgOnly: false,
+    items: [
+      { id: 'scenario_overlay', label: '情景参数配置', eng: 'scenario_overlay', cap: 'reg', views: ['form'] },
+      { id: 'events', label: '风险与断供事件', eng: 'events', cap: 'compat', views: ['grid'] },
+    ],
+  },
+];
+
+// ====== 3. 规范字段模型元数据（严格对齐 engine/schema_registry.py）======
+const SITE_ROLE_LABELS = {
+  SUPPLIER: ['供应商', '#475569'],
+  FACTORY: ['生产工厂', '#4f46e5'],
+  DC: ['分拨中心', '#2563eb'],
+  CROSS_DOCK: ['越库枢纽', '#0284c7'],
+  CUSTOMER: ['末端客户', '#0d9488'],
+};
+const VALID_IANAS = new Set(['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Tokyo', 'UTC', 'Europe/Berlin', 'America/New_York']);
+
+const SCHEMAS = {
+  sites: {
+    pk: ['site_id'], coreCols: ['site_id', 'site_name', 'site_type', 'city', 'latitude', 'longitude', 'timezone', 'dock_gates_count'],
+    frozen: 2,
+    cols: [
+      { k: 'site_id', zh: '站点编码', req: true, pk: true },
+      { k: 'site_name', zh: '站点名称', req: true },
+      { k: 'site_type', zh: '站点角色', req: true, enum: ['SUPPLIER', 'FACTORY', 'DC', 'CROSS_DOCK', 'CUSTOMER'] },
+      { k: 'city', zh: '城市', req: false },
+      { k: 'region', zh: '区域', req: false },
+      { k: 'country', zh: '国家', req: false },
+      { k: 'latitude', zh: '纬度', unit: '°', type: 'number', req: true, min: -90, max: 90 },
+      { k: 'longitude', zh: '经度', unit: '°', type: 'number', req: true, min: -180, max: 180 },
+      { k: 'timezone', zh: '时区', req: true, validator: 'iana_timezone' },
+      { k: 'dock_gates_count', zh: '装卸月台数', type: 'int', req: false, min: 0 },
+      { k: 'open_hours_json', zh: '营业时间窗 JSON', req: false, type: 'json' },
+    ],
+  },
+  transport_lanes: {
+    pk: ['lane_id'], coreCols: ['lane_id', 'origin_site_id', 'dest_site_id', 'transport_mode', 'vehicle_type', 'rate_type', 'distance_km', 'transit_hours', 'capacity_weight_kg', 'cutoff_time_hhmm'],
+    frozen: 3,
+    cols: [
+      { k: 'lane_id', zh: '通道编码', req: true, pk: true },
+      { k: 'origin_site_id', zh: '起点站点', req: true, ref: 'sites' },
+      { k: 'dest_site_id', zh: '终点站点', req: true, ref: 'sites' },
+      { k: 'transport_mode', zh: '运输方式', req: true, enum: ['FTL', 'LTL', 'VAN', 'RAIL', 'PARCEL'] },
+      { k: 'vehicle_type', zh: '车型', req: true },
+      { k: 'rate_type', zh: '计费方式', req: true, enum: ['PER_KG_WITH_MIN', 'FIXED_PER_TRIP', 'DISTANCE_AND_FIXED'] },
+      { k: 'distance_km', zh: '公路里程', unit: 'km', type: 'number', req: true, min: 0 },
+      { k: 'transit_hours', zh: '在途时长', unit: 'h', type: 'number', req: true, min: 0 },
+      { k: 'capacity_weight_kg', zh: '载重上限', unit: 'kg', type: 'number', req: true, min: 0 },
+      { k: 'capacity_volume_m3', zh: '容积上限', unit: 'm³', type: 'number', req: true, min: 0 },
+      { k: 'capacity_pallets', zh: '托盘上限', unit: '托', type: 'number', req: true, min: 0 },
+      { k: 'min_charge_cny', zh: '最低收费', unit: 'CNY', type: 'number', req: true, min: 0 },
+      { k: 'fixed_trip_cost_cny', zh: '单程固定费', unit: 'CNY', type: 'number', req: true, min: 0 },
+      { k: 'rate_per_km_cny', zh: '公里费率', unit: 'CNY/km', type: 'number', req: true, min: 0 },
+      { k: 'rate_per_kg_cny', zh: '公斤费率', unit: 'CNY/kg', type: 'number', req: true, min: 0 },
+      { k: 'cutoff_time_hhmm', zh: '截单时刻', req: true, pattern: /^([01]?\d|2[0-3]):[0-5]\d$/ },
+    ],
+  },
+  products: {
+    pk: ['sku_id'], coreCols: ['sku_id', 'sku_name', 'product_family', 'base_unit', 'unit_weight_kg', 'unit_volume_m3', 'units_per_pallet', 'unit_value'],
+    frozen: 2,
+    cols: [
+      { k: 'sku_id', zh: '物料编码', req: true, pk: true },
+      { k: 'sku_name', zh: '物料名称', req: true },
+      { k: 'product_family', zh: '物料组', req: true },
+      { k: 'base_unit', zh: '基准单位', req: true, enum: ['pcs', 'kg', 'm3', 'pallet'] },
+      { k: 'unit_weight_kg', zh: '单件重量', unit: 'kg', type: 'number', req: true, gt: 0 },
+      { k: 'unit_volume_m3', zh: '单件体积', unit: 'm³', type: 'number', req: true, gt: 0 },
+      { k: 'units_per_pallet', zh: '每托件数', unit: '件/托', type: 'number', req: true, gt: 0 },
+      { k: 'unit_value', zh: '标准货值', unit: 'CNY', type: 'number', req: false, min: 0 },
+    ],
+  },
+  demand_orders: {
+    pk: ['trace_id'], coreCols: ['trace_id', 'customer_id', 'sku_id', 'order_qty', 'order_created_at', 'customer_due_at'],
+    frozen: 2,
+    cols: [
+      { k: 'trace_id', zh: '订单追溯号', req: true, pk: true },
+      { k: 'customer_id', zh: '客户站点', req: true, ref: 'sites', refFilter: 'CUSTOMER' },
+      { k: 'sku_id', zh: '需求物料', req: true, ref: 'products' },
+      { k: 'order_qty', zh: '订单数量', unit: '件', type: 'number', req: true, gt: 0 },
+      { k: 'order_created_at', zh: '下单时间', req: true, type: 'datetime' },
+      { k: 'customer_due_at', zh: '期望交期', req: true, type: 'datetime' },
+    ],
+  },
+  inventory_policies: {
+    pk: ['facility_id', 'sku_id'], coreCols: ['facility_id', 'sku_id', 'initial_on_hand', 'safety_stock_s', 'target_max_S', 'annual_holding_rate', 'stockout_penalty_cny_per_unit'],
+    frozen: 2,
+    cols: [
+      { k: 'facility_id', zh: '设施站点', req: true, pk: true, ref: 'sites' },
+      { k: 'sku_id', zh: '物料编码', req: true, pk: true, ref: 'products' },
+      { k: 'initial_on_hand', zh: '期初库存', unit: '件', type: 'number', req: true, min: 0 },
+      { k: 'safety_stock_s', zh: '安全库存 s', unit: '件', type: 'number', req: true, min: 0 },
+      { k: 'target_max_S', zh: '目标上限 S', unit: '件', type: 'number', req: true, min: 0 },
+      { k: 'annual_holding_rate', zh: '年持货率', unit: '比率', type: 'number', req: true, min: 0 },
+      { k: 'stockout_penalty_cny_per_unit', zh: '缺货罚金', unit: 'CNY/件', type: 'number', req: true, min: 0 },
+    ],
+  },
+  distribution_edges: {
+    pk: ['edge_id'], coreCols: ['edge_id', 'origin_site_id', 'dest_site_id', 'sku_id', 'role', 'priority_rank', 'sourcing_policy', 'split_ratio'],
+    frozen: 2,
+    cols: [
+      { k: 'edge_id', zh: '路由边编码', req: true, pk: true },
+      { k: 'origin_site_id', zh: '供货起点', req: true, ref: 'sites' },
+      { k: 'dest_site_id', zh: '收货终点', req: true, ref: 'sites' },
+      { k: 'sku_id', zh: '适用物料', req: true },
+      { k: 'role', zh: '主备角色', req: true, enum: ['PRIMARY', 'BACKUP', 'EXCLUSIVE'] },
+      { k: 'priority_rank', zh: '优先级', type: 'int', req: true, min: 1 },
+      { k: 'sourcing_policy', zh: '分流策略', req: true, enum: ['PRIORITY', 'SPLIT_RATIO', 'CLOSEST', 'SINGLE'] },
+      { k: 'split_ratio', zh: '分流占比', type: 'number', req: false, min: 0, max: 1 },
+    ],
+  },
+  bom: {
+    pk: ['bom_id'], coreCols: ['bom_id', 'finished_sku_id', 'component_sku_id', 'component_qty'],
+    frozen: 2,
+    cols: [
+      { k: 'bom_id', zh: 'BOM 编码', req: true, pk: true },
+      { k: 'finished_sku_id', zh: '成品编码', req: true, ref: 'products' },
+      { k: 'component_sku_id', zh: '组件原料', req: true, ref: 'products' },
+      { k: 'component_qty', zh: '单耗用量', type: 'number', req: true, gt: 0 },
+    ],
+  },
+  supply_edges: {
+    pk: ['edge_id'], coreCols: ['edge_id', 'supplier_id', 'factory_id', 'raw_sku_id', 'role', 'unit_cost_cny', 'lead_time_hours', 'max_monthly_capacity_qty'],
+    frozen: 2,
+    cols: [
+      { k: 'edge_id', zh: '供应边编码', req: true, pk: true },
+      { k: 'supplier_id', zh: '供应商', req: true, ref: 'sites', refFilter: 'SUPPLIER' },
+      { k: 'factory_id', zh: '工厂站点', req: true, ref: 'sites', refFilter: 'FACTORY' },
+      { k: 'raw_sku_id', zh: '原料编码', req: true, ref: 'products' },
+      { k: 'role', zh: '主备角色', req: true, enum: ['SOLE', 'PRIMARY', 'BACKUP'] },
+      { k: 'unit_cost_cny', zh: '采购单价', unit: 'CNY', type: 'number', req: true, min: 0 },
+      { k: 'lead_time_hours', zh: '供货提前期', unit: 'h', type: 'number', req: true, gt: 0 },
+      { k: 'max_monthly_capacity_qty', zh: '月供料上限', unit: '件', type: 'number', req: false, min: 0 },
+    ],
+  },
+  production_lines: {
+    pk: ['line_id'], coreCols: ['line_id', 'factory_id', 'supported_families', 'rate_units_per_hour', 'daily_shift_hours', 'processing_cost_cny_per_unit'],
+    frozen: 2,
+    cols: [
+      { k: 'line_id', zh: '产线编码', req: true, pk: true },
+      { k: 'factory_id', zh: '所属工厂', req: true, ref: 'sites', refFilter: 'FACTORY' },
+      { k: 'supported_families', zh: '支持产品族', req: true },
+      { k: 'rate_units_per_hour', zh: '小时节拍', unit: '件/h', type: 'number', req: true, gt: 0 },
+      { k: 'daily_shift_hours', zh: '日班次工时', unit: 'h', type: 'number', req: true, gt: 0 },
+      { k: 'processing_cost_cny_per_unit', zh: '单件加工费', unit: 'CNY', type: 'number', req: true, min: 0 },
+    ],
+  },
+  facility_expenses: {
+    pk: ['facility_id', 'expense_type'], coreCols: ['facility_id', 'expense_type', 'value_cny', 'time_unit', 'time_period'],
+    frozen: 2,
+    cols: [
+      { k: 'facility_id', zh: '设施站点', req: true, pk: true, ref: 'sites' },
+      { k: 'expense_type', zh: '费用类型', req: true, pk: true, enum: ['facilityCost', 'otherCost', 'carryingCost'] },
+      { k: 'value_cny', zh: '费用金额', unit: 'CNY', type: 'number', req: true, min: 0 },
+      { k: 'time_unit', zh: '计费周期', req: true, enum: ['day', 'month', 'year'] },
+      { k: 'time_period', zh: '适用期间', req: false },
+    ],
+  },
+  fleets: {
+    pk: ['facility_id', 'vehicle_type'], coreCols: ['facility_id', 'vehicle_type', 'vehicle_count', 'fixed_cost_cny_per_day'],
+    frozen: 2,
+    cols: [
+      { k: 'facility_id', zh: '归属仓站', req: true, pk: true, ref: 'sites' },
+      { k: 'vehicle_type', zh: '车型', req: true, pk: true },
+      { k: 'vehicle_count', zh: '车辆数', type: 'int', req: true, min: 1 },
+      { k: 'fixed_cost_cny_per_day', zh: '日固定车费', unit: 'CNY/天', type: 'number', req: true, min: 0 },
+    ],
+  },
+  events: {
+    pk: ['event_id'], coreCols: ['event_id', 'name', 'event_type', 'target_object', 'occurrence_type', 'occurrence_at', 'probability'],
+    frozen: 2,
+    cols: [
+      { k: 'event_id', zh: '事件编码', req: true, pk: true },
+      { k: 'name', zh: '事件名称', req: true },
+      { k: 'event_type', zh: '事件类型', req: true, enum: ['FacilityStateChange', 'DemandCoefficient', 'PathStateChange'] },
+      { k: 'target_object', zh: '作用对象', req: true },
+      { k: 'occurrence_type', zh: '发生方式', req: true, enum: ['Date', 'Delay', 'Random'] },
+      { k: 'occurrence_at', zh: '发生时刻', req: false },
+      { k: 'probability', zh: '触发概率', type: 'number', req: false, min: 0, max: 1 },
+    ],
+  },
+};
+
+// ====== 4. 两套演示工程数据（制造+分拨 vs 纯分销零工厂）======
+function createProjectData(projectId) {
+  if (projectId === 'dist_only_network') {
+    return {
+      sites: [
+        { site_id: 'SUP_SRC_01', site_name: '外部成品货源仓', site_type: 'SUPPLIER', city: '无锡', region: '华东', country: 'China', latitude: 31.49, longitude: 120.31, timezone: 'Asia/Shanghai', dock_gates_count: 3, open_hours_json: '{"shipping":"07:00-19:00"}' },
+        { site_id: 'DC_EAST', site_name: '华东分拨仓', site_type: 'DC', city: '上海', region: '华东', country: 'China', latitude: 31.23, longitude: 121.47, timezone: 'Asia/Shanghai', dock_gates_count: 4, open_hours_json: '{"receiving":"07:00-19:00","shipping":"08:00-20:00"}' },
+        { site_id: 'DC_NORTH', site_name: '华北分拨仓', site_type: 'DC', city: '北京', region: '华北', country: 'China', latitude: 39.90, longitude: 116.40, timezone: 'Asia/Shanghai', dock_gates_count: 3, open_hours_json: '{"receiving":"08:00-18:00","shipping":"08:00-19:00"}' },
+        { site_id: 'CUST_E1', site_name: '上海核心客户', site_type: 'CUSTOMER', city: '上海', region: '华东', country: 'China', latitude: 31.18, longitude: 121.42, timezone: 'Asia/Shanghai', dock_gates_count: 1, open_hours_json: '{"receiving":"09:00-18:00"}' },
+        { site_id: 'CUST_E2', site_name: '杭州区域客户', site_type: 'CUSTOMER', city: '杭州', region: '华东', country: 'China', latitude: 30.27, longitude: 120.15, timezone: 'Asia/Shanghai', dock_gates_count: 1, open_hours_json: '{"receiving":"09:00-17:30"}' },
+      ],
+      products: [
+        { sku_id: 'SKU_FG_1', sku_name: '标准商超整箱 A', product_family: 'FG_STD', base_unit: 'pcs', unit_weight_kg: 10.5, unit_volume_m3: 0.045, units_per_pallet: 24, unit_value: 260 },
+        { sku_id: 'SKU_FG_2', sku_name: '冷链精选礼盒 B', product_family: 'FG_COLD', base_unit: 'pcs', unit_weight_kg: 6.2, unit_volume_m3: 0.032, units_per_pallet: 36, unit_value: 410 },
+      ],
+      transport_lanes: [
+        { lane_id: 'LANE_SUP_DCE', origin_site_id: 'SUP_SRC_01', dest_site_id: 'DC_EAST', transport_mode: 'FTL', vehicle_type: 'TRUCK_10T', rate_type: 'FIXED_PER_TRIP', distance_km: 132.4, transit_hours: 2.3, capacity_weight_kg: 10000, capacity_volume_m3: 60, capacity_pallets: 30, min_charge_cny: 0, fixed_trip_cost_cny: 1650, rate_per_km_cny: 0, rate_per_kg_cny: 0, cutoff_time_hhmm: '18:00', _roadStatus: 'verified' },
+        { lane_id: 'LANE_SUP_DCN', origin_site_id: 'SUP_SRC_01', dest_site_id: 'DC_NORTH', transport_mode: 'FTL', vehicle_type: 'TRUCK_15T', rate_type: 'DISTANCE_AND_FIXED', distance_km: 1120.0, transit_hours: 18.5, capacity_weight_kg: 15000, capacity_volume_m3: 80, capacity_pallets: 38, min_charge_cny: 0, fixed_trip_cost_cny: 1200, rate_per_km_cny: 5.8, rate_per_kg_cny: 0, cutoff_time_hhmm: '16:00', _roadStatus: 'oob' },
+        { lane_id: 'LANE_DCE_E1', origin_site_id: 'DC_EAST', dest_site_id: 'CUST_E1', transport_mode: 'VAN', vehicle_type: 'VAN_3T', rate_type: 'PER_KG_WITH_MIN', distance_km: 18.6, transit_hours: 0.55, capacity_weight_kg: 3000, capacity_volume_m3: 14, capacity_pallets: 6, min_charge_cny: 220, fixed_trip_cost_cny: 0, rate_per_km_cny: 0, rate_per_kg_cny: 0.42, cutoff_time_hhmm: '15:30', _roadStatus: 'verified' },
+        { lane_id: 'LANE_DCE_E2', origin_site_id: 'DC_EAST', dest_site_id: 'CUST_E2', transport_mode: 'LTL', vehicle_type: 'TRUCK_5T', rate_type: 'PER_KG_WITH_MIN', distance_km: 178.0, transit_hours: 3.1, capacity_weight_kg: 5000, capacity_volume_m3: 24, capacity_pallets: 12, min_charge_cny: 380, fixed_trip_cost_cny: 0, rate_per_km_cny: 0, rate_per_kg_cny: 0.55, cutoff_time_hhmm: '16:30', _roadStatus: 'estimated' },
+      ],
+      demand_orders: [
+        { trace_id: 'ORD-2001', customer_id: 'CUST_E1', sku_id: 'SKU_FG_1', order_qty: 120, order_created_at: '2026-01-05T09:00:00+08:00', customer_due_at: '2026-01-07T18:00:00+08:00' },
+        { trace_id: 'ORD-2002', customer_id: 'CUST_E2', sku_id: 'SKU_FG_2', order_qty: 85, order_created_at: '2026-01-06T10:30:00+08:00', customer_due_at: '2026-01-08T17:00:00+08:00' },
+      ],
+      inventory_policies: [
+        { facility_id: 'DC_EAST', sku_id: 'SKU_FG_1', initial_on_hand: 360, safety_stock_s: 160, target_max_S: 480, annual_holding_rate: 0.18, stockout_penalty_cny_per_unit: 90 },
+        { facility_id: 'DC_EAST', sku_id: 'SKU_FG_2', initial_on_hand: 220, safety_stock_s: 110, target_max_S: 320, annual_holding_rate: 0.22, stockout_penalty_cny_per_unit: 130 },
+        { facility_id: 'DC_NORTH', sku_id: 'SKU_FG_1', initial_on_hand: 280, safety_stock_s: 140, target_max_S: 400, annual_holding_rate: 0.18, stockout_penalty_cny_per_unit: 90 },
+      ],
+      distribution_edges: [
+        { edge_id: 'DE_01', origin_site_id: 'SUP_SRC_01', dest_site_id: 'DC_EAST', sku_id: '*', role: 'PRIMARY', priority_rank: 1, sourcing_policy: 'PRIORITY', split_ratio: '' },
+        { edge_id: 'DE_02', origin_site_id: 'SUP_SRC_01', dest_site_id: 'DC_NORTH', sku_id: '*', role: 'PRIMARY', priority_rank: 1, sourcing_policy: 'PRIORITY', split_ratio: '' },
+      ],
+      bom: [], supply_edges: [], production_lines: [],
+      facility_expenses: [
+        { facility_id: 'DC_EAST', expense_type: 'facilityCost', value_cny: 4200, time_unit: 'day', time_period: '(All periods)' },
+      ],
+      fleets: [
+        { facility_id: 'DC_EAST', vehicle_type: 'VAN_3T', vehicle_count: 6, fixed_cost_cny_per_day: 420 },
+      ],
+      events: [
+        { event_id: 'EVT_DC_01', name: '华东仓旺季设备检修', event_type: 'FacilityStateChange', target_object: 'DC_EAST', occurrence_type: 'Random', occurrence_at: '2026-02-12T00:00:00+08:00', probability: 0.45 },
+      ],
+      scenario_overlay: {
+        scenario_id: 'Baseline', description: '区域纯分销基线情景',
+        demand_mult_w1: 1.0, demand_mult_peak: 1.25, safety_stock_mult: 1.0, changeover_mult: 1.0, co2_factor: 0.00022,
+      },
+    };
+  }
+  return {
+    sites: [
+      { site_id: 'SUP_MAT_A', site_name: '无锡精密部件供应商', site_type: 'SUPPLIER', city: '无锡', region: '华东', country: 'China', latitude: 31.491, longitude: 120.312, timezone: 'Asia/Shanghai', dock_gates_count: 2, open_hours_json: '{"shipping":"07:00-18:00"}' },
+      { site_id: 'FAC_SZ', site_name: '苏州主制造基地', site_type: 'FACTORY', city: '苏州', region: '华东', country: 'China', latitude: 31.304, longitude: 120.595, timezone: 'Asia/Shanghai', dock_gates_count: 4, open_hours_json: '{"production":"06:00-22:00","shipping":"07:00-19:00"}' },
+      { site_id: 'DC_EAST', site_name: '上海华东中心仓', site_type: 'DC', city: '上海', region: '华东', country: 'China', latitude: 31.230, longitude: 121.474, timezone: 'Asia/Shanghai', dock_gates_count: 5, open_hours_json: '{"receiving":"07:00-19:00","shipping":"08:00-20:00"}' },
+      { site_id: 'DC_HZ', site_name: '杭州区域分拨仓', site_type: 'DC', city: '杭州', region: '华东', country: 'China', latitude: 30.274, longitude: 120.155, timezone: 'Asia/Shanghai', dock_gates_count: 3, open_hours_json: '{"receiving":"07:30-18:30","shipping":"08:00-19:30"}' },
+      { site_id: 'CUST_SH1', site_name: '浦东核心客户', site_type: 'CUSTOMER', city: '上海', region: '华东', country: 'China', latitude: 31.185, longitude: 121.412, timezone: 'Asia/Shanghai', dock_gates_count: 1, open_hours_json: '{"receiving":"09:00-18:00"}' },
+      { site_id: 'CUST_NB1', site_name: '宁波战略客户', site_type: 'CUSTOMER', city: '宁波', region: '华东', country: 'China', latitude: 29.868, longitude: 121.544, timezone: 'Asia/Shanghai', dock_gates_count: 1, open_hours_json: '{"receiving":"08:30-17:30"}' },
+    ],
+    products: [
+      { sku_id: 'FG_PRO_1', sku_name: '伺服驱动器 Pro', product_family: 'DRIVE', base_unit: 'pcs', unit_weight_kg: 4.8, unit_volume_m3: 0.018, units_per_pallet: 40, unit_value: 1280 },
+      { sku_id: 'FG_STD_2', sku_name: '标准变频模块 S2', product_family: 'DRIVE', base_unit: 'pcs', unit_weight_kg: 3.2, unit_volume_m3: 0.014, units_per_pallet: 50, unit_value: 860 },
+      { sku_id: 'MAT_CHIP', sku_name: '核心功率模块料件', product_family: 'RAW_MAT', base_unit: 'pcs', unit_weight_kg: 0.6, unit_volume_m3: 0.002, units_per_pallet: 200, unit_value: 210 },
+    ],
+    transport_lanes: [
+      { lane_id: 'LANE_SUP_SZ', origin_site_id: 'SUP_MAT_A', dest_site_id: 'FAC_SZ', transport_mode: 'LTL', vehicle_type: 'TRUCK_5T', rate_type: 'PER_KG_WITH_MIN', distance_km: 48.2, transit_hours: 1.1, capacity_weight_kg: 5000, capacity_volume_m3: 24, capacity_pallets: 10, min_charge_cny: 360, fixed_trip_cost_cny: 0, rate_per_km_cny: 0, rate_per_kg_cny: 0.35, cutoff_time_hhmm: '17:00', _roadStatus: 'verified' },
+      { lane_id: 'LANE_SZ_SH_FTL', origin_site_id: 'FAC_SZ', dest_site_id: 'DC_EAST', transport_mode: 'FTL', vehicle_type: 'TRUCK_10T', rate_type: 'FIXED_PER_TRIP', distance_km: 92.61, transit_hours: 1.20, capacity_weight_kg: 10000, capacity_volume_m3: 68, capacity_pallets: 32, min_charge_cny: 0, fixed_trip_cost_cny: 1200, rate_per_km_cny: 0, rate_per_kg_cny: 0, cutoff_time_hhmm: '18:00', _roadStatus: 'verified' },
+      { lane_id: 'LANE_SZ_SH_LTL', origin_site_id: 'FAC_SZ', dest_site_id: 'DC_EAST', transport_mode: 'LTL', vehicle_type: 'TRUCK_5T', rate_type: 'PER_KG_WITH_MIN', distance_km: 92.61, transit_hours: 1.50, capacity_weight_kg: 5000, capacity_volume_m3: 24, capacity_pallets: 12, min_charge_cny: 420, fixed_trip_cost_cny: 0, rate_per_km_cny: 0, rate_per_kg_cny: 0.45, cutoff_time_hhmm: '19:00', _roadStatus: 'verified' },
+      { lane_id: 'LANE_SZ_HZ', origin_site_id: 'FAC_SZ', dest_site_id: 'DC_HZ', transport_mode: 'FTL', vehicle_type: 'TRUCK_10T', rate_type: 'DISTANCE_AND_FIXED', distance_km: 158.0, transit_hours: 2.8, capacity_weight_kg: 10000, capacity_volume_m3: 68, capacity_pallets: 32, min_charge_cny: 0, fixed_trip_cost_cny: 600, rate_per_km_cny: 6.5, rate_per_kg_cny: 0, cutoff_time_hhmm: '17:30', _roadStatus: 'estimated' },
+      { lane_id: 'LANE_SH_C1', origin_site_id: 'DC_EAST', dest_site_id: 'CUST_SH1', transport_mode: 'VAN', vehicle_type: 'VAN_3T', rate_type: 'PER_KG_WITH_MIN', distance_km: 14.09, transit_hours: 0.35, capacity_weight_kg: 3000, capacity_volume_m3: 14, capacity_pallets: 6, min_charge_cny: 180, fixed_trip_cost_cny: 0, rate_per_km_cny: 0, rate_per_kg_cny: 0.38, cutoff_time_hhmm: '16:00', _roadStatus: 'verified' },
+      { lane_id: 'LANE_HZ_NB1', origin_site_id: 'DC_HZ', dest_site_id: 'CUST_NB1', transport_mode: 'LTL', vehicle_type: 'TRUCK_5T', rate_type: 'PER_KG_WITH_MIN', distance_km: 155.0, transit_hours: 2.9, capacity_weight_kg: 5000, capacity_volume_m3: 24, capacity_pallets: 10, min_charge_cny: 350, fixed_trip_cost_cny: 0, rate_per_km_cny: 0, rate_per_kg_cny: 0.52, cutoff_time_hhmm: '16:30', _roadStatus: 'oob' },
+    ],
+    demand_orders: [
+      { trace_id: 'TRC-01-0001', customer_id: 'CUST_SH1', sku_id: 'FG_PRO_1', order_qty: 160, order_created_at: '2026-01-04T08:30:00+08:00', customer_due_at: '2026-01-07T18:00:00+08:00' },
+      { trace_id: 'TRC-01-0002', customer_id: 'CUST_SH1', sku_id: 'FG_STD_2', order_qty: 240, order_created_at: '2026-01-05T09:00:00+08:00', customer_due_at: '2026-01-08T18:00:00+08:00' },
+      { trace_id: 'TRC-01-0003', customer_id: 'CUST_NB1', sku_id: 'FG_PRO_1', order_qty: 110, order_created_at: '2026-01-06T10:00:00+08:00', customer_due_at: '2026-01-09T17:30:00+08:00' },
+    ],
+    inventory_policies: [
+      { facility_id: 'DC_EAST', sku_id: 'FG_PRO_1', initial_on_hand: 260, safety_stock_s: 140, target_max_S: 420, annual_holding_rate: 0.18, stockout_penalty_cny_per_unit: 320 },
+      { facility_id: 'DC_EAST', sku_id: 'FG_STD_2', initial_on_hand: 340, safety_stock_s: 180, target_max_S: 520, annual_holding_rate: 0.18, stockout_penalty_cny_per_unit: 210 },
+      { facility_id: 'DC_HZ', sku_id: 'FG_PRO_1', initial_on_hand: 180, safety_stock_s: 100, target_max_S: 300, annual_holding_rate: 0.18, stockout_penalty_cny_per_unit: 320 },
+      { facility_id: 'FAC_SZ', sku_id: 'MAT_CHIP', initial_on_hand: 900, safety_stock_s: 400, target_max_S: 1200, annual_holding_rate: 0.15, stockout_penalty_cny_per_unit: 0 },
+    ],
+    distribution_edges: [
+      { edge_id: 'DE_SZ_SH', origin_site_id: 'FAC_SZ', dest_site_id: 'DC_EAST', sku_id: '*', role: 'PRIMARY', priority_rank: 1, sourcing_policy: 'PRIORITY', split_ratio: '' },
+      { edge_id: 'DE_SZ_HZ', origin_site_id: 'FAC_SZ', dest_site_id: 'DC_HZ', sku_id: '*', role: 'PRIMARY', priority_rank: 1, sourcing_policy: 'PRIORITY', split_ratio: '' },
+    ],
+    bom: [
+      { bom_id: 'BOM_PRO_1', finished_sku_id: 'FG_PRO_1', component_sku_id: 'MAT_CHIP', component_qty: 2 },
+      { bom_id: 'BOM_STD_2', finished_sku_id: 'FG_STD_2', component_sku_id: 'MAT_CHIP', component_qty: 1 },
+    ],
+    supply_edges: [
+      { edge_id: 'SE_01', supplier_id: 'SUP_MAT_A', factory_id: 'FAC_SZ', raw_sku_id: 'MAT_CHIP', role: 'PRIMARY', unit_cost_cny: 210, lead_time_hours: 36, max_monthly_capacity_qty: 12000 },
+    ],
+    production_lines: [
+      { line_id: 'LINE_SZ_A', factory_id: 'FAC_SZ', supported_families: 'DRIVE', rate_units_per_hour: 45, daily_shift_hours: 16, processing_cost_cny_per_unit: 38 },
+    ],
+    facility_expenses: [
+      { facility_id: 'FAC_SZ', expense_type: 'facilityCost', value_cny: 8500, time_unit: 'day', time_period: '(All periods)' },
+      { facility_id: 'DC_EAST', expense_type: 'facilityCost', value_cny: 4200, time_unit: 'day', time_period: '(All periods)' },
+    ],
+    fleets: [
+      { facility_id: 'DC_EAST', vehicle_type: 'VAN_3T', vehicle_count: 8, fixed_cost_cny_per_day: 420 },
+    ],
+    events: [
+      { event_id: 'EVT_SUP_01', name: '无锡部件商限电停供', event_type: 'FacilityStateChange', target_object: 'SUP_MAT_A', occurrence_type: 'Random', occurrence_at: '2026-02-10T00:00:00+08:00', probability: 0.55 },
+    ],
+    scenario_overlay: {
+      scenario_id: 'Baseline', description: '华东产销协同基准情景',
+      demand_mult_w1: 1.0, demand_mult_peak: 1.30, safety_stock_mult: 1.0, changeover_mult: 1.0, co2_factor: 0.00024,
+    },
+  };
+}
+
+// ====== 5. 应用状态 ======
+const state = {
+  projectId: 'east_china_mfg',
+  scenarioId: 'Baseline',
+  studioTab: 'tables', // tables | etl | clustering | calibration
+  viewMode: 'business', // business | engineering
+  activeTable: 'transport_lanes',
+  activeView: 'grid', // grid | matrix | map | form
+  demandSubTab: 'orders', // orders | forecast
+  colDensity: 'core', // core | all
+  inspectorOpen: true,
+  selectedIdx: 1, // default select LANE_SZ_SH_FTL
+  search: '',
+  onlyErrors: false,
+  siteFilter: null, // cross-table jump filter
+  objTreeCollapsed: false,
+  collapsedGroups: {},
+  valDrawerOpen: false,
+  writeBackCsv: false,
+  syncState: 'synced', // synced | db_only | csv_failed
+  confirmed: true,
+  currency: 'CNY',
+  trialWeightKg: 4200,
+  trialInvPos: 125,
+  data: createProjectData('east_china_mfg'),
+  savedSnap: null,
+  past: [],
+  future: [],
+  dirtyTables: new Set(),
+  fkActive: null, // { rowIdx, colKey, refTable, refFilter }
+};
+state.savedSnap = JSON.stringify(state.data);
+
+// ====== 6. P3.1 确定性规则校验引擎（与 engine/validation_service.py 同口径）======
+function runValidation() {
+  const issues = [];
+  const d = state.data;
+  const siteIds = new Set(d.sites.map((s) => String(s.site_id || '').trim()).filter(Boolean));
+  const skuIds = new Set(d.products.map((p) => String(p.sku_id || '').trim()).filter(Boolean));
+
+  const checkTable = (tname) => {
+    const schema = SCHEMAS[tname];
+    if (!schema) return;
+    const rows = d[tname] || [];
+    const seenKeys = new Map();
+
+    rows.forEach((row, idx) => {
+      const pkVal = schema.pk.map((k) => String(row[k] ?? '').trim()).join(' + ');
+      if (pkVal && !schema.pk.some((k) => !String(row[k] ?? '').trim())) {
+        if (seenKeys.has(pkVal)) {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: schema.pk[0], severity: 'ERROR', code: 'E_DUPLICATE_KEY', message: `主键「${pkVal}」与第 ${seenKeys.get(pkVal) + 1} 行重复（首期整批拒绝）` });
+        } else {
+          seenKeys.set(pkVal, idx);
+        }
+      }
+
+      schema.cols.forEach((col) => {
+        const raw = row[col.k];
+        const empty = raw === null || raw === undefined || String(raw).trim() === '';
+        if (col.req && empty) {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal || `#${idx+1}`, field: col.k, severity: 'ERROR', code: 'E_REQUIRED', message: `必填字段「${col.zh}」不能为空` });
+          return;
+        }
+        if (empty) return;
+
+        if (col.type === 'number' || col.type === 'int') {
+          const num = Number(raw);
+          if (!Number.isFinite(num)) {
+            issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: col.k, severity: 'ERROR', code: 'E_TYPE', message: `「${col.zh}」必须为有效数字` });
+          } else {
+            if (col.min !== undefined && num < col.min) issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: col.k, severity: 'ERROR', code: 'E_RANGE', message: `「${col.zh}」不得小于 ${col.min}` });
+            if (col.max !== undefined && num > col.max) issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: col.k, severity: 'ERROR', code: 'E_RANGE', message: `「${col.zh}」不得大于 ${col.max}` });
+            if (col.gt !== undefined && num <= col.gt) issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: col.k, severity: 'ERROR', code: 'E_RANGE', message: `「${col.zh}」必须大于 ${col.gt}` });
+          }
+        }
+        if (col.enum && !col.enum.includes(String(raw))) {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: col.k, severity: 'ERROR', code: 'E_ENUM', message: `「${col.zh}」取值 '${raw}' 不在允许枚举内` });
+        }
+        if (col.validator === 'iana_timezone' && !VALID_IANAS.has(String(raw).trim())) {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: col.k, severity: 'ERROR', code: 'E_TIMEZONE', message: `时区 '${raw}' 不是有效的 IANA 时区标识（请用如 Asia/Shanghai、UTC）` });
+        }
+        if (col.pattern && !col.pattern.test(String(raw).trim())) {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: col.k, severity: 'ERROR', code: 'E_FORMAT', message: `「${col.zh}」格式需为 HH:MM（如 18:00）` });
+        }
+        if (col.type === 'json') {
+          try { JSON.parse(String(raw)); } catch {
+            issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: col.k, severity: 'ERROR', code: 'E_FORMAT', message: `营业时间窗不是合法 JSON 格式` });
+          }
+        }
+        if (col.ref === 'sites' && !siteIds.has(String(raw).trim())) {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: col.k, severity: 'ERROR', code: 'E_FK_NOT_FOUND', message: `引用的站点「${raw}」在站点主数据中不存在` });
+        }
+        if (col.ref === 'products' && !skuIds.has(String(raw).trim())) {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: col.k, severity: 'ERROR', code: 'E_FK_NOT_FOUND', message: `引用的物料「${raw}」在产品主数据中不存在` });
+        }
+      });
+
+      // 表级条件与跨字段规则（对齐 schema_registry.py）
+      if (tname === 'transport_lanes') {
+        if (row.transport_mode === 'FTL' && Number(row.capacity_weight_kg) <= 0) {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: 'capacity_weight_kg', severity: 'ERROR', code: 'E_CONDITIONAL', message: '整车(FTL)通道载重上限不得为 0，否则无法支撑载重折算与吨公里计费' });
+        }
+        if (row.origin_site_id && row.origin_site_id === row.dest_site_id) {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: 'dest_site_id', severity: 'ERROR', code: 'E_CROSS_FIELD', message: '起点站点与终点站点不能相同' });
+        }
+        if (row._roadStatus === 'oob') {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: 'distance_km', severity: 'WARNING', code: 'W_ROAD_OOB', message: '起终点超出当前沪苏 GraphHopper 地图覆盖区（严格路网模式运行将被阻断）' });
+        } else if (row._roadStatus === 'estimated') {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: 'distance_km', severity: 'WARNING', code: 'W_ROAD_EST', message: '当前里程为静态估算值，建议在右侧抽屉刷新真实公路路网' });
+        }
+      }
+      if (tname === 'inventory_policies') {
+        if (Number(row.target_max_S) < Number(row.safety_stock_s)) {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: 'target_max_S', severity: 'ERROR', code: 'E_CROSS_FIELD', message: `目标上限 S (${row.target_max_S}) 不得小于安全库存 s (${row.safety_stock_s})` });
+        }
+      }
+      if (tname === 'demand_orders') {
+        if (row.order_created_at && row.customer_due_at && new Date(row.customer_due_at) < new Date(row.order_created_at)) {
+          issues.push({ table: tname, rowIdx: idx, rowId: pkVal, field: 'customer_due_at', severity: 'ERROR', code: 'E_CROSS_FIELD', message: '期望交期不得早于下单时间' });
+        }
+      }
+    });
+  };
+
+  Object.keys(SCHEMAS).forEach(checkTable);
+  return issues;
+}
+
+// ====== 7. 辅助查找 ======
+function siteLabel(id) {
+  const s = state.data.sites.find((x) => x.site_id === id);
+  if (!s) return { name: id || '未选择', code: id || '', role: '', color: '#94a3b8' };
+  const [rLabel, rColor] = SITE_ROLE_LABELS[s.site_type] || [s.site_type, '#64748b'];
+  return { name: s.site_name, code: s.site_id, role: rLabel, color: rColor };
+}
+function skuLabel(id) {
+  const p = state.data.products.find((x) => x.sku_id === id);
+  if (!p) return { name: id || '未选择', code: id || '', role: '' };
+  return { name: p.sku_name, code: p.sku_id, role: p.product_family };
+}
+function findObjMeta(tableId) {
+  for (const g of OBJECT_GROUPS) {
+    for (const it of g.items) if (it.id === tableId) return { ...it, group: g };
+  }
+  return OBJECT_GROUPS[0].items[0];
+}
+function hasManufacturing() {
+  return state.data.sites.some((s) => s.site_type === 'FACTORY') || state.data.production_lines.length > 0;
+}
+
+// ====== 8. 状态变更 + 撤销重做 ======
+function mutateData(fn, tableName = state.activeTable) {
+  state.past.push(JSON.stringify(state.data));
+  if (state.past.length > 40) state.past.shift();
+  state.future = [];
+  fn(state.data);
+  state.dirtyTables.add(tableName);
+  state.confirmed = false;
+  renderAll();
+}
+function undo() {
+  if (!state.past.length) return;
+  state.future.push(JSON.stringify(state.data));
+  state.data = JSON.parse(state.past.pop());
+  toast('已撤销上一步修改', 'info');
+  renderAll();
+}
+function redo() {
+  if (!state.future.length) return;
+  state.past.push(JSON.stringify(state.data));
+  state.data = JSON.parse(state.future.pop());
+  toast('已重做修改', 'info');
+  renderAll();
+}
+
+// ====== 9. 渲染函数 ======
+function renderGlobalNav() {
+  const el = document.getElementById('globalNav');
+  el.innerHTML = GLOBAL_NAV_GROUPS.map((g) => `
+    <div class="gs-group">
+      <div class="gs-group-label">${g.label}</div>
+      ${g.items.map((it) => `
+        <button class="gs-item ${it.id === 'studio' ? 'active' : ''}" title="${it.label}"
+          onclick="${it.id === 'studio' ? '' : `toast('原页面「${it.label}」保留不动，本原型聚焦演示「模型数据与校准」重构','info')`}">
+          <span class="gs-item-left">
+            <span style="width:16px;text-align:center;flex-shrink:0;">${it.icon}</span>
+            <span class="gs-nav-text">${it.label}</span>
+          </span>
+          ${it.badge ? `<span class="gs-nav-badge">${it.badge}</span>` : ''}
+        </button>
+      `).join('')}
+    </div>
+  `).join('');
+}
+
+function renderStudioTabs() {
+  const eng = state.viewMode === 'engineering';
+  const tabs = [
+    ['tables', '模型数据维护'],
+    ['etl', eng ? '全表健康体检 (M3.1)' : '全表健康体检'],
+    ['clustering', eng ? '大规模聚类降维 (M3.2)' : '大规模聚类降维'],
+    ['calibration', eng ? '历史基线校准 (M3.3)' : '历史基线校准'],
+  ];
+  document.getElementById('studioTabs').innerHTML = tabs.map(([id, lbl]) => `
+    <button class="${state.studioTab === id ? 'active' : ''}" onclick="setStudioTab('${id}')">${lbl}</button>
+  `).join('');
+  document.getElementById('tabDataMaintenance').style.display = state.studioTab === 'tables' ? 'flex' : 'none';
+  document.getElementById('tabOtherPanel').style.display = state.studioTab === 'tables' ? 'none' : 'block';
+}
+
+function renderObjTree(issues) {
+  const isMfg = hasManufacturing();
+  const eng = state.viewMode === 'engineering';
+  const errByTable = {};
+  issues.filter((x) => x.severity === 'ERROR').forEach((x) => { errByTable[x.table] = (errByTable[x.table] || 0) + 1; });
+
+  document.getElementById('objTreeList').innerHTML = OBJECT_GROUPS.map((g) => {
+    const autoFold = g.mfgOnly && !isMfg;
+    const isCollapsed = state.collapsedGroups[g.id] !== undefined ? state.collapsedGroups[g.id] : autoFold;
+    return `
+      <div class="tree-group">
+        <button class="tree-group-btn" onclick="toggleGroup('${g.id}')">
+          <span class="tree-group-left">
+            <span style="width:10px;display:inline-block;">${isCollapsed ? '▸' : '▾'}</span>
+            <span>${g.label}</span>
+          </span>
+          ${autoFold ? '<span class="tree-group-tag">纯分销折起</span>' : ''}
+        </button>
+        ${isCollapsed ? '' : `
+          <div class="tree-items">
+            ${g.items.map((it) => {
+              const cnt = Array.isArray(state.data[it.id]) ? state.data[it.id].length : 1;
+              const ec = errByTable[it.id] || 0;
+              const dirty = state.dirtyTables.has(it.id);
+              const capCls = it.cap === 'reg' ? 'cap-reg' : it.cap === 'compat' ? 'cap-compat' : 'cap-plan';
+              return `
+                <button class="tree-item ${state.activeTable === it.id ? 'active' : ''}" onclick="selectTable('${it.id}')">
+                  <span class="tree-item-main">
+                    <span class="tree-item-name"><i class="cap-dot ${capCls}"></i><span>${it.label}</span></span>
+                    ${eng ? `<span class="tree-item-eng">${it.eng}</span>` : ''}
+                  </span>
+                  <span class="tree-item-right">
+                    ${dirty ? '<i class="tree-dirty-dot" title="有未保存或本地修改"></i>' : ''}
+                    ${ec > 0 ? `<span class="tree-err-pill">${ec}</span>` : `<span class="tree-count">${cnt}</span>`}
+                  </span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        `}
+      </div>
+    `;
+  }).join('');
+}
+
+function renderWorkspace(issues) {
+  const meta = findObjMeta(state.activeTable);
+  const schema = SCHEMAS[state.activeTable];
+  const eng = state.viewMode === 'engineering';
+  const rows = Array.isArray(state.data[state.activeTable]) ? state.data[state.activeTable] : [];
+
+  // Header
+  const capBadge = meta.cap === 'reg'
+    ? `<span class="badge badge-pos">规范字段模型已覆盖${schema ? ' · 主键 ' + schema.pk.join('+') : ''}</span>`
+    : `<span class="badge badge-muted">兼容编辑（第二批迁入规范字段模型）</span>`;
+  document.getElementById('wsHeader').innerHTML = `
+    <div class="ws-title-row">
+      ${state.objTreeCollapsed ? `<button class="btn btn-sm" onclick="toggleObjTree()">» 对象树</button>` : ''}
+      <h2 class="ws-title">${meta.label}</h2>
+      ${eng ? `<span class="mono" style="font-size:11.5px;color:var(--text-muted);">${meta.eng}</span>` : ''}
+      ${capBadge}
+      ${state.siteFilter ? `<span class="filter-chip">已按站点筛选：${siteLabel(state.siteFilter).name} <button onclick="clearSiteFilter()">×</button></span>` : ''}
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;">
+      <button class="btn btn-sm" onclick="injectDemoErrors()" title="一键构造 FTL 零载重 + 非法 IANA 时区，体验 P3.1 阻断与点击跳转定位">⚡ 注入示例违规</button>
+      <button class="btn btn-sm ${state.inspectorOpen ? 'btn-primary' : ''}" onclick="toggleInspector()">
+        ${state.inspectorOpen ? '收起条件抽屉' : '展开条件抽屉'}
+      </button>
+    </div>
+  `;
+
+  // Subtabs for demand_orders (clearly separating deterministic orders vs 18m forecast!)
+  const subEl = document.getElementById('wsSubtabs');
+  if (state.activeTable === 'demand_orders') {
+    subEl.style.display = 'flex';
+    subEl.innerHTML = `
+      <button class="${state.demandSubTab === 'orders' ? 'on' : ''}" onclick="setDemandSubTab('orders')">
+        客户订单事件 <span class="badge badge-pos" style="font-size:10px;padding:0 5px;">首期可编辑</span>
+      </button>
+      <button class="${state.demandSubTab === 'forecast' ? 'on' : ''}" onclick="setDemandSubTab('forecast')">
+        18月滚动预测 (S&OP) <span class="badge badge-blue" style="font-size:10px;padding:0 5px;">二批入库 · 预览</span>
+      </button>
+      <span class="ws-subtab-note">随机分布需求生成器（ALX Demand 规则）列为第二批立项，不与订单事件混排</span>
+    `;
+  } else {
+    subEl.style.display = 'none';
+  }
+
+  // Toolbar
+  const viewNames = { grid: '明细网格', matrix: state.activeTable === 'inventory_policies' ? '站点×产品矩阵' : '起终点矩阵', map: '轻量地图联动', form: '结构化表单' };
+  const tbViews = meta.views.length > 1 ? `
+    <div class="seg-pill">
+      ${meta.views.map((v) => `<button class="${state.activeView === v ? 'on' : ''}" onclick="setActiveView('${v}')">${viewNames[v] || v}</button>`).join('')}
+    </div>
+  ` : '';
+
+  const isTable = Boolean(schema) && !(state.activeTable === 'demand_orders' && state.demandSubTab === 'forecast');
+  document.getElementById('wsToolbar').innerHTML = isTable ? `
+    <div class="ws-tb-left">
+      ${tbViews}
+      ${state.activeView === 'grid' && schema.cols.length > schema.coreCols.length ? `
+        <div class="seg-pill">
+          <button class="${state.colDensity === 'core' ? 'on' : ''}" onclick="setColDensity('core')">精简列 (${schema.coreCols.length})</button>
+          <button class="${state.colDensity === 'all' ? 'on' : ''}" onclick="setColDensity('all')">全部字段 (${schema.cols.length})</button>
+        </div>
+      ` : ''}
+      <label class="search-box">
+        <span>⌕</span>
+        <input type="text" value="${escapeHtml(state.search)}" placeholder="搜索当前表..." oninput="setSearch(this.value)" />
+      </label>
+      <button class="btn btn-sm ${state.onlyErrors ? 'btn-danger-soft' : ''}" onclick="toggleOnlyErrors()">仅看异常行</button>
+    </div>
+    <div class="ws-tb-right">
+      <button class="btn btn-sm" onclick="addRow()">+ 新增行</button>
+      <button class="btn btn-sm" onclick="openModal('pasteModal')">📋 Excel 粘贴</button>
+      <button class="btn btn-sm" ${state.past.length ? '' : 'disabled'} onclick="undo()" title="撤销">↶</button>
+      <button class="btn btn-sm" ${state.future.length ? '' : 'disabled'} onclick="redo()" title="重做">↷</button>
+    </div>
+  ` : `<div class="ws-tb-left"><span style="font-size:12px;color:var(--text-muted);">结构化视图 · 共享同一份场景草稿</span></div><div class="ws-tb-right"></div>`;
+
+  // Info Strip
+  const infoEl = document.getElementById('wsInfoStrip');
+  if (state.activeTable === 'demand_orders' && state.demandSubTab === 'orders') {
+    infoEl.innerHTML = `<div class="info-strip"><span>本页维护<strong>带时间戳的确定性客户订单事件</strong>（对应 <span class="mono">demand_orders</span>），用于 DES/快循环逐单履约追踪；区别于 ALX 的周期统计分布规则。</span></div>`;
+  } else if (state.activeTable === 'transport_lanes') {
+    infoEl.innerHTML = `<div class="info-strip"><span>提示：点击「起点/终点站点」可按中文名称模糊搜索；展开右侧抽屉可根据计费方式动态隐藏无关费率列，并调用 GraphHopper 刷新真实公路里程。</span></div>`;
+  } else {
+    infoEl.innerHTML = '';
+  }
+
+  // Viewport rendering
+  const vp = document.getElementById('wsViewport');
+  if (state.activeTable === 'scenario_overlay') {
+    renderScenarioForm(vp);
+    return;
+  }
+  if (state.activeTable === 'demand_orders' && state.demandSubTab === 'forecast') {
+    renderForecastPreview(vp);
+    return;
+  }
+  if (state.activeView === 'matrix') {
+    renderMatrixView(vp, issues);
+    return;
+  }
+  if (state.activeView === 'map') {
+    renderMapSplitView(vp, issues);
+    return;
+  }
+  renderGrid(vp, issues);
+}
+
+function getFilteredIndices(tableName, issues) {
+  const rows = state.data[tableName] || [];
+  const errRows = new Set(issues.filter((i) => i.table === tableName).map((i) => i.rowIdx));
+  const q = state.search.trim().toLowerCase();
+  const out = [];
+  rows.forEach((r, i) => {
+    if (state.onlyErrors && !errRows.has(i)) return;
+    if (state.siteFilter) {
+      const hit = [r.site_id, r.origin_site_id, r.dest_site_id, r.facility_id, r.customer_id, r.supplier_id, r.factory_id].includes(state.siteFilter);
+      if (!hit) return;
+    }
+    if (q) {
+      const text = Object.values(r).map((v) => {
+        const s = String(v ?? '');
+        const sl = state.data.sites.find((x) => x.site_id === s)?.site_name || '';
+        const pl = state.data.products.find((x) => x.sku_id === s)?.sku_name || '';
+        return `${s} ${sl} ${pl}`;
+      }).join(' ').toLowerCase();
+      if (!text.includes(q)) return;
+    }
+    out.push(i);
+  });
+  return out;
+}
+
+function renderGrid(container, issues) {
+  const tname = state.activeTable;
+  const schema = SCHEMAS[tname];
+  const rows = state.data[tname] || [];
+  const eng = state.viewMode === 'engineering';
+  const cols = state.colDensity === 'core'
+    ? schema.cols.filter((c) => schema.coreCols.includes(c.k))
+    : schema.cols;
+
+  const cellIssueMap = new Map();
+  issues.filter((i) => i.table === tname).forEach((i) => {
+    const key = `${i.rowIdx}|${i.field}`;
+    if (!cellIssueMap.has(key)) cellIssueMap.set(key, []);
+    cellIssueMap.get(key).push(i);
+  });
+
+  const visibleIndices = getFilteredIndices(tname, issues);
+  const savedParsed = JSON.parse(state.savedSnap)[tname] || [];
+
+  // Calculate sticky left offsets (Operation col = 64px, frozen cols = 135px each)
+  const opW = 64;
+  const stickyW = 148;
+  const getStickyStyle = (colIdx) => {
+    if (colIdx < 0) return `left:0;width:${opW}px;min-width:${opW}px;`;
+    if (colIdx < schema.frozen) return `left:${opW + colIdx * stickyW}px;width:${stickyW}px;min-width:${stickyW}px;`;
+    return '';
+  };
+
+  container.innerHTML = `
+    <div class="grid-scroll" id="gridScroll">
+      <table class="data-grid">
+        <thead>
+          <tr>
+            <th class="sticky-col" style="${getStickyStyle(-1)}text-align:center;">操作</th>
+            ${cols.map((c, ci) => {
+              const isSticky = ci < schema.frozen;
+              const isLastSticky = ci === schema.frozen - 1;
+              return `
+                <th class="${isSticky ? 'sticky-col' : ''} ${isLastSticky ? 'sticky-last' : ''}"
+                    style="${getStickyStyle(ci)}"
+                    title="规范字段: ${c.k}${c.unit ? ' (' + c.unit + ')' : ''}">
+                  <div class="th-main">
+                    <span>${eng ? c.k : c.zh}${c.unit && !eng ? ` (${c.unit})` : ''}</span>
+                    ${c.req ? '<span class="th-req">*</span>' : ''}
+                    ${c.pk ? '<span class="th-pk">主键</span>' : ''}
+                  </div>
+                  ${eng ? `<div class="th-sub">${c.zh}${c.unit ? ` · ${c.unit}` : ''}</div>` : ''}
+                </th>
+              `;
+            }).join('')}
+          </tr>
+        </thead>
+        <tbody>
+          ${visibleIndices.length === 0 ? `
+            <tr><td colspan="${cols.length + 1}" style="text-align:center;padding:34px;color:var(--text-muted);">
+              当前筛选条件下暂无记录（可清空搜索条件或点击右上角「+ 新增行」）
+            </td></tr>
+          ` : visibleIndices.map((rIdx) => {
+            const row = rows[rIdx];
+            const orig = savedParsed[rIdx];
+            const isSel = rIdx === state.selectedIdx;
+            return `
+              <tr id="row-${tname}-${rIdx}" class="${isSel ? 'row-selected' : ''}" onclick="selectRow(${rIdx})">
+                <td class="sticky-col" style="${getStickyStyle(-1)}text-align:center;">
+                  <button class="icon-btn" title="复制行" onclick="event.stopPropagation();duplicateRow(${rIdx})">❐</button>
+                  <button class="icon-btn" title="删除行" onclick="event.stopPropagation();deleteRow(${rIdx})">🗑</button>
+                </td>
+                ${cols.map((c, ci) => {
+                  const val = row[c.k] ?? '';
+                  const isDirty = !orig || String(orig[c.k] ?? '') !== String(val);
+                  const cIssues = cellIssueMap.get(`${rIdx}|${c.k}`) || [];
+                  const hasErr = cIssues.some((x) => x.severity === 'ERROR');
+                  const hasWarn = !hasErr && cIssues.some((x) => x.severity === 'WARNING');
+                  const stateCls = hasErr ? 'cell-error' : hasWarn ? 'cell-warning' : isDirty ? 'cell-dirty' : '';
+                  const isSticky = ci < schema.frozen;
+                  const isLastSticky = ci === schema.frozen - 1;
+
+                  let ctrlHtml = '';
+                  if (c.ref) {
+                    const info = c.ref === 'sites' ? siteLabel(val) : skuLabel(val);
+                    const labelText = eng ? (val || '请选择') : (info.name || '请选择');
+                    ctrlHtml = `
+                      <button class="fk-trigger ${stateCls}" onclick="event.stopPropagation();openFkPopover(event, ${rIdx}, '${c.k}', '${c.ref}', '${c.refFilter || ''}')">
+                        <span class="fk-trigger-label">
+                          ${c.ref === 'sites' && info.role ? `<i class="fk-role-dot" style="display:inline-block;background:${info.color};margin-right:4px;"></i>` : ''}
+                          <span>${escapeHtml(labelText)}</span>
+                          ${!eng && info.code && info.code !== info.name ? `<span class="fk-trigger-code">${escapeHtml(info.code)}</span>` : ''}
+                        </span>
+                        <span style="color:var(--text-muted);font-size:10px;">▾</span>
+                      </button>
+                    `;
+                  } else if (c.enum) {
+                    ctrlHtml = `
+                      <select class="cell-select ${stateCls}" onchange="updateCell(${rIdx}, '${c.k}', this.value)" onclick="event.stopPropagation()">
+                        ${!c.req ? '<option value="">(空)</option>' : ''}
+                        ${c.enum.map((opt) => `<option value="${opt}" ${String(val) === opt ? 'selected' : ''}>${opt}</option>`).join('')}
+                      </select>
+                    `;
+                  } else {
+                    const isNum = c.type === 'number' || c.type === 'int';
+                    ctrlHtml = `
+                      <input class="cell-input ${isNum ? 'cell-num' : ''} ${stateCls}" type="text"
+                        value="${escapeHtml(String(val))}"
+                        onchange="updateCell(${rIdx}, '${c.k}', this.value)"
+                        onclick="event.stopPropagation();selectRow(${rIdx})" />
+                    `;
+                  }
+
+                  const issueNote = cIssues.length
+                    ? `<div class="${hasErr ? 'cell-err-msg' : 'cell-warn-msg'}">${eng ? `[${cIssues[0].code}] ` : ''}${escapeHtml(cIssues[0].message)}</div>`
+                    : '';
+
+                  return `
+                    <td class="${isSticky ? 'sticky-col' : ''} ${isLastSticky ? 'sticky-last' : ''}" style="${getStickyStyle(ci)}">
+                      ${ctrlHtml}
+                      ${issueNote}
+                    </td>
+                  `;
+                }).join('')}
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+// ====== 矩阵视图（库存策略：站点×产品；运输通道：起点×终点）======
+function renderMatrixView(container, issues) {
+  if (state.activeTable === 'inventory_policies') {
+    const facilities = state.data.sites.filter((s) => ['FACTORY', 'DC', 'CROSS_DOCK'].includes(s.site_type));
+    const skus = state.data.products;
+    const rows = state.data.inventory_policies;
+    container.innerHTML = `
+      <div class="matrix-wrap">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <div>
+            <strong>站点 × 产品库存策略矩阵</strong>
+            <span style="font-size:11.5px;color:var(--text-muted);margin-left:8px;">点击格子打开右侧详情与单次补货试算；空白格可就地新增</span>
+          </div>
+          <span class="badge badge-blue">Slice C 将接入策略模板与三级继承（全局/站点/独立）</span>
+        </div>
+        <table class="matrix-table">
+          <thead>
+            <tr>
+              <th style="text-align:left;min-width:150px;">设施站点 \\ 产品</th>
+              ${skus.map((p) => `<th>${escapeHtml(p.sku_name)}<div class="mono" style="font-size:10px;color:var(--text-muted);font-weight:400;">${p.sku_id}</div></th>`).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${facilities.map((f) => `
+              <tr>
+                <th>${escapeHtml(f.site_name)}<div class="mono" style="font-size:10px;color:var(--text-muted);font-weight:400;">${f.site_id}</div></th>
+                ${skus.map((p) => {
+                  const idx = rows.findIndex((r) => r.facility_id === f.site_id && r.sku_id === p.sku_id);
+                  if (idx === -1) {
+                    return `<td><button class="mx-empty" onclick="quickAddInv('${f.site_id}','${p.sku_id}')">+ 配置策略</button></td>`;
+                  }
+                  const r = rows[idx];
+                  const hasErr = issues.some((x) => x.table === 'inventory_policies' && x.rowIdx === idx && x.severity === 'ERROR');
+                  return `
+                    <td>
+                      <button class="mx-cell ${idx === state.selectedIdx ? 'chosen' : ''} ${hasErr ? 'err' : ''}" onclick="selectRow(${idx}, true)">
+                        <span class="badge badge-blue" style="font-size:10.5px;">(s, S) ${r.safety_stock_s} / ${r.target_max_S}</span>
+                        <span style="font-size:11px;color:var(--text-muted);">期初 ${r.initial_on_hand} 件</span>
+                      </button>
+                    </td>
+                  `;
+                }).join('')}
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+    return;
+  }
+  // transport_lanes 起点×终点矩阵（支持同向多车道角标展开！）
+  const sites = state.data.sites;
+  const lanes = state.data.transport_lanes;
+  container.innerHTML = `
+    <div class="matrix-wrap">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <div>
+          <strong>起运站点 × 目的站点 运输通道矩阵</strong>
+          <span style="font-size:11.5px;color:var(--text-muted);margin-left:8px;">同方向多车型通道保留全部明细，绝不强行合并成一条</span>
+        </div>
+      </div>
+      <table class="matrix-table">
+        <thead>
+          <tr>
+            <th style="text-align:left;min-width:140px;">起点 \\ 终点</th>
+            ${sites.map((s) => `<th>${escapeHtml(s.site_name)}</th>`).join('')}
+          </tr>
+        </thead>
+        <tbody>
+          ${sites.map((o) => `
+            <tr>
+              <th>${escapeHtml(o.site_name)}</th>
+              ${sites.map((d) => {
+                if (o.site_id === d.site_id) return `<td style="color:var(--text-muted);background:var(--bg-canvas);">—</td>`;
+                const matched = lanes.map((r, i) => ({ r, i })).filter(({ r }) => r.origin_site_id === o.site_id && r.dest_site_id === d.site_id);
+                if (!matched.length) {
+                  return `<td><button class="mx-empty" onclick="quickAddLane('${o.site_id}','${d.site_id}')">+ 建通道</button></td>`;
+                }
+                return `
+                  <td>
+                    <div style="display:flex;flex-direction:column;gap:4px;">
+                      ${matched.map(({ r, i }) => {
+                        const hasErr = issues.some((x) => x.table === 'transport_lanes' && x.rowIdx === i && x.severity === 'ERROR');
+                        return `
+                          <button class="mx-cell ${i === state.selectedIdx ? 'chosen' : ''} ${hasErr ? 'err' : ''}" style="min-height:36px;" onclick="selectRow(${i}, true)">
+                            <span style="font-weight:600;font-size:11.5px;">${r.transport_mode} · ${r.distance_km} km</span>
+                            <span style="font-size:10px;color:var(--text-muted);">${r.transit_hours}h · ${r.vehicle_type}</span>
+                          </button>
+                        `;
+                      }).join('')}
+                    </div>
+                  </td>
+                `;
+              }).join('')}
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+// ====== 轻量地图联动视图（只做定位/选线，不与 GIS 网络与服务区页的 GFA 选址重叠）======
+function renderMapSplitView(container, issues) {
+  const sites = state.data.sites;
+  const lanes = state.data.transport_lanes;
+  const lats = sites.map((s) => Number(s.latitude) || 31);
+  const lons = sites.map((s) => Number(s.longitude) || 121);
+  const minLat = Math.min(...lats) - 0.15, maxLat = Math.max(...lats) + 0.15;
+  const minLon = Math.min(...lons) - 0.18, maxLon = Math.max(...lons) + 0.18;
+  const proj = (s) => [
+    80 + ((Number(s.longitude) - minLon) / Math.max(0.01, maxLon - minLon)) * 740,
+    40 + (1 - (Number(s.latitude) - minLat) / Math.max(0.01, maxLat - minLat)) * 195,
+  ];
+  const posById = Object.fromEntries(sites.map((s) => [s.site_id, proj(s)]));
+
+  const selLane = state.activeTable === 'transport_lanes' ? lanes[state.selectedIdx] : null;
+  const selSite = state.activeTable === 'sites' ? sites[state.selectedIdx] : null;
+
+  container.innerHTML = `
+    <div class="map-split">
+      <div class="map-stage">
+        <div class="map-overlay-bar">
+          <div class="map-pill">⌖ 轻量拓扑定位（点击站点/连线联动下表明细；完整 GFA 选址与服务圈分析仍在左侧「GIS 网络与服务区」）</div>
+          ${state.activeTable === 'transport_lanes' ? `<button class="btn btn-sm btn-primary" style="pointer-events:auto;" onclick="refreshAllLanesRoad()">刷新全部通道 GraphHopper 路网</button>` : ''}
+        </div>
+        <svg viewBox="0 0 900 270">
+          <defs>
+            <pattern id="gdots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="var(--border-strong)"/></pattern>
+            <marker id="arr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#2563eb"/></marker>
+          </defs>
+          <rect width="900" height="270" fill="url(#gdots)"/>
+          ${lanes.map((l, idx) => {
+            const p1 = posById[l.origin_site_id], p2 = posById[l.dest_site_id];
+            if (!p1 || !p2) return '';
+            const isSel = selLane && idx === state.selectedIdx;
+            const color = l._roadStatus === 'oob' ? '#dc2626' : l._roadStatus === 'estimated' ? '#d97706' : isSel ? '#2563eb' : '#64748b';
+            const dash = l._roadStatus === 'verified' ? '' : 'stroke-dasharray="6 4"';
+            const dx = p2[0] - p1[0], dy = p2[1] - p1[1], len = Math.hypot(dx, dy) || 1;
+            const x2 = p2[0] - (dx / len) * 18, y2 = p2[1] - (dy / len) * 18;
+            return `<line x1="${p1[0]}" y1="${p1[1]}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${isSel ? 3.2 : 1.8}" ${dash} marker-end="url(#arr)" style="cursor:pointer;" onclick="if(state.activeTable==='transport_lanes')selectRow(${idx},true)"/>`;
+          }).join('')}
+          ${sites.map((s, idx) => {
+            const [x, y] = posById[s.site_id];
+            const [, col] = SITE_ROLE_LABELS[s.site_type] || ['', '#2563eb'];
+            const isSel = selSite && idx === state.selectedIdx;
+            return `
+              <g transform="translate(${x},${y})" style="cursor:pointer;" onclick="if(state.activeTable==='sites')selectRow(${idx},true)">
+                <circle r="${isSel ? 16 : 13}" fill="${isSel ? col : 'var(--bg-surface)'}" stroke="${col}" stroke-width="2.4"/>
+                <text y="4" text-anchor="middle" font-size="10" font-weight="700" fill="${isSel ? '#fff' : col}">${s.site_type.slice(0,1)}</text>
+                <text y="28" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--text-primary)">${escapeHtml(s.site_name)}</text>
+              </g>
+            `;
+          }).join('')}
+        </svg>
+      </div>
+      <div id="mapSubGrid" style="flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;"></div>
+    </div>
+  `;
+  renderGrid(document.getElementById('mapSubGrid'), issues);
+}
+
+// ====== 18月滚动预测预览子页签（明确与确定性订单隔离）======
+function renderForecastPreview(container) {
+  const skus = state.data.products.filter((p) => p.product_family !== 'RAW_MAT');
+  const dcs = state.data.sites.filter((s) => s.site_type === 'DC');
+  container.innerHTML = `
+    <div style="padding:16px;overflow:auto;flex:1;">
+      <div class="info-strip warn" style="margin:0 0 14px;">
+        <span><strong>第二批规划能力（只读预览）</strong>：18 月滚动需求预测（<span class="mono">monthly_demand_plan</span>）当前由 S&OP 引擎根据案例订单自动推导并支持 CONSENSUS / DOWNSIDE_10 / UPSIDE_15 三版本；待第二批完成数据库表接入后开放本页在线编辑。</span>
+      </div>
+      <table class="matrix-table">
+        <thead>
+          <tr><th style="text-align:left;">需求版本</th><th style="text-align:left;">辐射分拨仓</th><th style="text-align:left;">成品物料</th><th>M01 (件)</th><th>M02 (件)</th><th>M03 (件)</th><th>M04–M06 峰值月</th></tr>
+        </thead>
+        <tbody>
+          ${dcs.flatMap((dc) => skus.map((sku) => `
+            <tr>
+              <td style="text-align:left;"><span class="badge badge-blue">CONSENSUS</span></td>
+              <td style="text-align:left;">${escapeHtml(dc.site_name)}</td>
+              <td style="text-align:left;">${escapeHtml(sku.sku_name)}</td>
+              <td>620</td><td>640</td><td>710</td><td><strong>890</strong></td>
+            </tr>
+          `)).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+// ====== 第 6 组：结构化情景参数表单（替代手改 YAML）======
+function renderScenarioForm(container) {
+  const ov = state.data.scenario_overlay;
+  container.innerHTML = `
+    <div class="scen-wrap">
+      <div class="scen-card">
+        <h4>情景身份与全局乘子（ScenarioOverlay）</h4>
+        <p>所有改动实时进入统一校验（与 ScenarioOverlay 加载契约保持双向一致，告别手工改 YAML）。</p>
+        <div class="form-grid">
+          <div class="form-field full">
+            <label>情景名称 <small>scenario_id</small></label>
+            <input class="form-ctrl" value="${escapeHtml(ov.scenario_id)}" onchange="mutateData(d=>d.scenario_overlay.scenario_id=this.value,'scenario_overlay')" />
+          </div>
+          <div class="form-field full">
+            <label>业务假设说明 <small>description</small></label>
+            <input class="form-ctrl" value="${escapeHtml(ov.description)}" onchange="mutateData(d=>d.scenario_overlay.description=this.value,'scenario_overlay')" />
+          </div>
+          <div class="form-field">
+            <label>首月需求倍率 <small>基准 1.00×</small></label>
+            <input class="form-ctrl" type="number" step="0.05" min="0.1" value="${ov.demand_mult_w1}" onchange="mutateData(d=>d.scenario_overlay.demand_mult_w1=Number(this.value),'scenario_overlay')" />
+          </div>
+          <div class="form-field">
+            <label>旺季峰值需求倍率 <small>基准 1.00×</small></label>
+            <input class="form-ctrl" type="number" step="0.05" min="0.1" value="${ov.demand_mult_peak}" onchange="mutateData(d=>d.scenario_overlay.demand_mult_peak=Number(this.value),'scenario_overlay')" />
+          </div>
+          <div class="form-field">
+            <label>全网安全库存倍率 <small>inventory_multipliers</small></label>
+            <input class="form-ctrl" type="number" step="0.05" min="0.1" value="${ov.safety_stock_mult}" onchange="mutateData(d=>d.scenario_overlay.safety_stock_mult=Number(this.value),'scenario_overlay')" />
+          </div>
+          <div class="form-field">
+            <label>换型耗时倍率 <small>changeover_time_multiplier</small></label>
+            <input class="form-ctrl" type="number" step="0.05" min="0.1" value="${ov.changeover_mult}" onchange="mutateData(d=>d.scenario_overlay.changeover_mult=Number(this.value),'scenario_overlay')" />
+          </div>
+        </div>
+      </div>
+      <div class="scen-card">
+        <h4>相对基准情景差异摘要</h4>
+        <p>Slice D 将支持保存并直接对比任意两套情景的叠加差异。</p>
+        <div class="link-list">
+          <div class="link-row"><span>旺季需求缩放</span><strong>1.00× → ${ov.demand_mult_peak.toFixed(2)}×</strong></div>
+          <div class="link-row"><span>安全库存缓冲缩放</span><strong>1.00× → ${ov.safety_stock_mult.toFixed(2)}×</strong></div>
+          <div class="link-row"><span>换型耗时缩放</span><strong>1.00× → ${ov.changeover_mult.toFixed(2)}×</strong></div>
+          <div class="link-row"><span>已关联风险事件数</span><strong>${state.data.events.length} 条</strong></div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ====== 右侧条件详情抽屉（彻底替代 ALX 晦涩 Col 1..n 动态列）======
+function renderInspector(issues) {
+  const drawer = document.getElementById('inspectorDrawer');
+  const rows = Array.isArray(state.data[state.activeTable]) ? state.data[state.activeTable] : [];
+  if (!state.inspectorOpen || !rows.length || state.activeTable === 'scenario_overlay' || (state.activeTable === 'demand_orders' && state.demandSubTab === 'forecast')) {
+    drawer.classList.add('hidden');
+    return;
+  }
+  drawer.classList.remove('hidden');
+  const idx = Math.min(state.selectedIdx, rows.length - 1);
+  state.selectedIdx = idx;
+  const row = rows[idx];
+  const tname = state.activeTable;
+  const eng = state.viewMode === 'engineering';
+  const rowIssues = issues.filter((i) => i.table === tname && i.rowIdx === idx);
+
+  let title = `#${idx + 1}`;
+  let bodyHtml = '';
+
+  if (tname === 'transport_lanes') {
+    const o = siteLabel(row.origin_site_id), d = siteLabel(row.dest_site_id);
+    title = `${o.name} → ${d.name}`;
+    const isFtl = row.transport_mode === 'FTL';
+    const rt = row.rate_type;
+    // Live freight trial
+    const w = Math.max(1, Number(state.trialWeightKg) || 1000);
+    let estCost = 0, formula = '';
+    if (rt === 'FIXED_PER_TRIP') {
+      const cap = Math.max(1, Number(row.capacity_weight_kg) || 1);
+      const trips = isFtl ? Math.ceil(w / cap) : 1;
+      estCost = trips * Number(row.fixed_trip_cost_cny || 0);
+      formula = `${trips} 车次 × ¥${row.fixed_trip_cost_cny}/车`;
+    } else if (rt === 'DISTANCE_AND_FIXED') {
+      estCost = Number(row.fixed_trip_cost_cny || 0) + Number(row.distance_km || 0) * Number(row.rate_per_km_cny || 0);
+      formula = `固定 ¥${row.fixed_trip_cost_cny} + ${row.distance_km}km × ¥${row.rate_per_km_cny}/km`;
+    } else {
+      estCost = Math.max(Number(row.min_charge_cny || 0), w * Number(row.rate_per_kg_cny || 0));
+      formula = `max(最低 ¥${row.min_charge_cny}, ${w}kg × ¥${row.rate_per_kg_cny}/kg)`;
+    }
+
+    const roadBadge = row._roadStatus === 'verified'
+      ? '<span class="badge badge-pos">真实路网已校核 (沪苏图)</span>'
+      : row._roadStatus === 'oob'
+        ? '<span class="badge badge-danger">超出当前图范围 · 运行阻断</span>'
+        : '<span class="badge badge-warn">静态估算 · 待刷路网</span>';
+
+    bodyHtml = `
+      <div class="insp-sec">
+        <div class="insp-sec-title"><span>路网里程与时效</span>${roadBadge}</div>
+        <div class="form-grid">
+          <div class="form-field"><label>公路里程 (km)</label><input class="form-ctrl" type="number" step="0.1" value="${row.distance_km}" onchange="updateCell(${idx},'distance_km',this.value)" /></div>
+          <div class="form-field"><label>在途时长 (h)</label><input class="form-ctrl" type="number" step="0.1" value="${row.transit_hours}" onchange="updateCell(${idx},'transit_hours',this.value)" /></div>
+          <div class="form-field"><label>截单时刻 (HH:MM)</label><input class="form-ctrl" value="${row.cutoff_time_hhmm}" onchange="updateCell(${idx},'cutoff_time_hhmm',this.value)" /></div>
+          <div class="form-field"><label>车型</label><input class="form-ctrl" value="${escapeHtml(row.vehicle_type)}" onchange="updateCell(${idx},'vehicle_type',this.value)" /></div>
+        </div>
+        <button class="btn btn-sm" style="width:100%;justify-content:center;margin-top:9px;" onclick="refreshSingleLaneRoad(${idx})">
+          ⌖ 调用 GraphHopper 刷新该通道真实路网
+        </button>
+      </div>
+
+      <div class="insp-sec">
+        <div class="insp-sec-title">
+          <span>随计费方式动态联动字段</span>
+          <span class="badge badge-blue">${rt}</span>
+        </div>
+        <div class="form-grid">
+          <div class="form-field full">
+            <label>计费方式 <small>切换即动态显隐下方费率字段</small></label>
+            <select class="form-ctrl" onchange="updateCell(${idx},'rate_type',this.value)">
+              ${['PER_KG_WITH_MIN','FIXED_PER_TRIP','DISTANCE_AND_FIXED'].map((m) => `<option value="${m}" ${rt===m?'selected':''}>${m}</option>`).join('')}
+            </select>
+          </div>
+          ${rt === 'PER_KG_WITH_MIN' ? `
+            <div class="form-field"><label>最低收费 (CNY)</label><input class="form-ctrl" type="number" value="${row.min_charge_cny}" onchange="updateCell(${idx},'min_charge_cny',this.value)" /></div>
+            <div class="form-field"><label>每公斤费率 (CNY/kg)</label><input class="form-ctrl" type="number" step="0.01" value="${row.rate_per_kg_cny}" onchange="updateCell(${idx},'rate_per_kg_cny',this.value)" /></div>
+          ` : rt === 'FIXED_PER_TRIP' ? `
+            <div class="form-field full"><label>单程固定费 (CNY/车)</label><input class="form-ctrl" type="number" value="${row.fixed_trip_cost_cny}" onchange="updateCell(${idx},'fixed_trip_cost_cny',this.value)" /></div>
+          ` : `
+            <div class="form-field"><label>单程固定费 (CNY)</label><input class="form-ctrl" type="number" value="${row.fixed_trip_cost_cny}" onchange="updateCell(${idx},'fixed_trip_cost_cny',this.value)" /></div>
+            <div class="form-field"><label>每公里费率 (CNY/km)</label><input class="form-ctrl" type="number" step="0.1" value="${row.rate_per_km_cny}" onchange="updateCell(${idx},'rate_per_km_cny',this.value)" /></div>
+          `}
+        </div>
+      </div>
+
+      <div class="insp-sec">
+        <div class="insp-sec-title">
+          <span>装载容量上限</span>
+          ${isFtl ? '<span class="badge badge-danger">FTL 强制 > 0</span>' : '<span class="badge badge-muted">非整车参考</span>'}
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label>载重上限 (kg) ${isFtl ? '<span class="th-req">*</span>' : ''}</label>
+            <input class="form-ctrl ${isFtl && Number(row.capacity_weight_kg) <= 0 ? 'err' : ''}" type="number" value="${row.capacity_weight_kg}" onchange="updateCell(${idx},'capacity_weight_kg',this.value)" />
+          </div>
+          <div class="form-field"><label>容积上限 (m³)</label><input class="form-ctrl" type="number" value="${row.capacity_volume_m3}" onchange="updateCell(${idx},'capacity_volume_m3',this.value)" /></div>
+          <div class="form-field full"><label>托盘位上限 (托盘)</label><input class="form-ctrl" type="number" value="${row.capacity_pallets}" onchange="updateCell(${idx},'capacity_pallets',this.value)" /></div>
+        </div>
+      </div>
+
+      <div class="calc-card">
+        <div class="insp-sec-title" style="margin-bottom:6px;"><span>单票运费快速试算</span><small class="mono">${rt}</small></div>
+        <div class="form-field">
+          <label>输入试算货重 (kg)</label>
+          <input class="form-ctrl" type="number" value="${state.trialWeightKg}" onchange="state.trialWeightKg=Number(this.value);renderInspector(runValidation())" />
+        </div>
+        <div class="calc-result">
+          <span style="font-size:11.5px;color:var(--text-secondary);">${formula}</span>
+          <span class="calc-big">¥${estCost.toFixed(0)}</span>
+        </div>
+        <div class="calc-disclaimer">单条通道静态试算，不含跨站合运凑车等待或末端多点绕行费用。</div>
+      </div>
+    `;
+  } else if (tname === 'sites') {
+    title = `${row.site_name} (${row.site_id})`;
+    let hoursObj = {};
+    try { hoursObj = JSON.parse(row.open_hours_json || '{}'); } catch { hoursObj = {}; }
+    const shipSpan = (hoursObj.shipping || '08:00-18:00').split('-');
+    const recvSpan = (hoursObj.receiving || '08:00-18:00').split('-');
+    const relLanes = state.data.transport_lanes.filter((l) => l.origin_site_id === row.site_id || l.dest_site_id === row.site_id).length;
+    const relInv = state.data.inventory_policies.filter((p) => p.facility_id === row.site_id).length;
+    const relOrd = state.data.demand_orders.filter((o) => o.customer_id === row.site_id).length;
+
+    bodyHtml = `
+      <div class="insp-sec">
+        <div class="insp-sec-title"><span>可视化营业时间窗</span><span class="badge badge-muted">自动同步 JSON</span></div>
+        <div class="form-grid">
+          <div class="form-field"><label>发运开始</label><input class="form-ctrl" type="time" value="${shipSpan[0]||'08:00'}" onchange="updateSiteHours(${idx},'shipping',this.value,'${shipSpan[1]||'18:00'}')" /></div>
+          <div class="form-field"><label>发运结束</label><input class="form-ctrl" type="time" value="${shipSpan[1]||'18:00'}" onchange="updateSiteHours(${idx},'shipping','${shipSpan[0]||'08:00'}',this.value)" /></div>
+          <div class="form-field"><label>收货开始</label><input class="form-ctrl" type="time" value="${recvSpan[0]||'08:00'}" onchange="updateSiteHours(${idx},'receiving',this.value,'${recvSpan[1]||'18:00'}')" /></div>
+          <div class="form-field"><label>收货结束</label><input class="form-ctrl" type="time" value="${recvSpan[1]||'18:00'}" onchange="updateSiteHours(${idx},'receiving','${recvSpan[0]||'08:00'}',this.value)" /></div>
+        </div>
+        ${eng ? `<div class="mono" style="margin-top:8px;font-size:10.5px;color:var(--text-muted);word-break:break-all;">open_hours_json: ${escapeHtml(row.open_hours_json || '{}')}</div>` : ''}
+      </div>
+
+      <div class="insp-sec">
+        <div class="insp-sec-title"><span>跨表关联对象（点击带筛选跳转）</span></div>
+        <div class="link-list">
+          <button class="link-row" onclick="jumpWithSiteFilter('transport_lanes','${row.site_id}')"><span>关联运输通道</span><strong>${relLanes} 条 →</strong></button>
+          <button class="link-row" onclick="jumpWithSiteFilter('inventory_policies','${row.site_id}')"><span>名下库存策略</span><strong>${relInv} 条 →</strong></button>
+          <button class="link-row" onclick="jumpWithSiteFilter('demand_orders','${row.site_id}')"><span>关联客户订单</span><strong>${relOrd} 笔 →</strong></button>
+        </div>
+      </div>
+    `;
+  } else if (tname === 'inventory_policies') {
+    const f = siteLabel(row.facility_id), p = skuLabel(row.sku_id);
+    title = `${f.name} · ${p.name}`;
+    const s = Number(row.safety_stock_s) || 0;
+    const S = Number(row.target_max_S) || 0;
+    const pos = Number(state.trialInvPos) || 0;
+    const invalid = S < s;
+    const trigger = !invalid && pos <= s;
+    const qty = trigger ? Math.max(0, S - pos) : 0;
+    const topY = Math.max(S, s, pos, 1);
+    const yMap = (v) => (108 - (86 * v) / topY).toFixed(1);
+
+    bodyHtml = `
+      <div class="insp-sec">
+        <div class="insp-sec-title"><span>(s, S) 补货参数</span><span class="badge badge-pos">当前引擎已接入</span></div>
+        <div class="form-grid">
+          <div class="form-field"><label>期初可用库存 (件)</label><input class="form-ctrl" type="number" value="${row.initial_on_hand}" onchange="updateCell(${idx},'initial_on_hand',this.value)" /></div>
+          <div class="form-field"><label>安全库存 / 触发点 s</label><input class="form-ctrl" type="number" value="${row.safety_stock_s}" onchange="updateCell(${idx},'safety_stock_s',this.value)" /></div>
+          <div class="form-field"><label>目标库存上限 S</label><input class="form-ctrl ${invalid ? 'err' : ''}" type="number" value="${row.target_max_S}" onchange="updateCell(${idx},'target_max_S',this.value)" /></div>
+          <div class="form-field"><label>缺货罚金 (CNY/件)</label><input class="form-ctrl" type="number" value="${row.stockout_penalty_cny_per_unit}" onchange="updateCell(${idx},'stockout_penalty_cny_per_unit',this.value)" /></div>
+        </div>
+      </div>
+
+      <div class="calc-card">
+        <div class="insp-sec-title" style="margin-bottom:6px;"><span>单次检查点静态补货试算</span><small>(s, S)</small></div>
+        <div class="form-field">
+          <label>假设当前库存位置 (件) <small>可调数值实时试算</small></label>
+          <input class="form-ctrl" type="number" value="${pos}" onchange="state.trialInvPos=Number(this.value);renderInspector(runValidation())" />
+        </div>
+        ${invalid ? `<p style="color:var(--danger);font-size:12px;margin:8px 0 0;">请先修正：目标上限 S (${S}) 小于安全库存 s (${s})。</p>` : `
+          <svg viewBox="0 0 320 124" style="width:100%;height:118px;margin-top:8px;background:var(--bg-surface);border-radius:6px;border:1px solid var(--border-subtle);">
+            <line x1="34" y1="${yMap(s)}" x2="306" y2="${yMap(s)}" stroke="#d97706" stroke-dasharray="5 4" stroke-width="1.4"/>
+            <polyline fill="none" stroke="#2563eb" stroke-width="2.2" points="36,${yMap(S)} 124,${yMap(s)} 124,${yMap(S)} 214,${yMap(s)} 214,${yMap(S)} 302,${yMap(s)}"/>
+            <circle cx="124" cy="${yMap(pos)}" r="4.5" fill="${trigger ? '#dc2626' : '#059669'}" />
+            <text x="28" y="${Number(yMap(S))+4}" text-anchor="end" font-size="10" fill="var(--text-muted)">${S}</text>
+            <text x="28" y="${Number(yMap(s))+4}" text-anchor="end" font-size="10" fill="#d97706">${s}</text>
+          </svg>
+          <div class="calc-result">
+            <span style="font-size:12px;">${trigger ? `库存位置 ${pos} ≤ 触发点 ${s}，触发补货` : `库存位置 ${pos} > 触发点 ${s}，无需补货`}</span>
+            <span class="calc-big">+${qty} 件</span>
+          </div>
+          <div class="calc-disclaimer">说明：单次检查时点静态试算，不含上游产能、干线拼车或交期延迟。Slice C 将补齐 (R,Q)/DOS 分策略与三级继承。</div>
+        `}
+      </div>
+    `;
+  } else if (tname === 'products') {
+    title = `${row.sku_name} (${row.sku_id})`;
+    const palW = (Number(row.unit_weight_kg || 0) * Number(row.units_per_pallet || 0)).toFixed(1);
+    const palV = (Number(row.unit_volume_m3 || 0) * Number(row.units_per_pallet || 0)).toFixed(2);
+    bodyHtml = `
+      <div class="calc-card">
+        <div class="insp-sec-title"><span>托盘包装换算实时校核</span></div>
+        <div class="link-list">
+          <div class="link-row"><span>单托满载毛重</span><strong>${palW} kg / 托</strong></div>
+          <div class="link-row"><span>单托占用体积</span><strong>${palV} m³ / 托</strong></div>
+          <div class="link-row"><span>单托标准货值</span><strong>¥${(Number(row.unit_value||0)*Number(row.units_per_pallet||0)).toLocaleString()}</strong></div>
+        </div>
+      </div>
+    `;
+  } else {
+    const schema = SCHEMAS[tname];
+    title = schema ? schema.pk.map((k) => row[k]).join(' · ') : `#${idx+1}`;
+    bodyHtml = `
+      <div class="insp-sec">
+        <div class="insp-sec-title"><span>当前行完整属性</span></div>
+        <div class="form-grid">
+          ${(schema?.cols || []).map((c) => `
+            <div class="form-field full">
+              <label>${c.zh} ${eng ? `<small>${c.k}</small>` : ''}</label>
+              <input class="form-ctrl" value="${escapeHtml(String(row[c.k] ?? ''))}" onchange="updateCell(${idx},'${c.k}',this.value)" />
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  drawer.innerHTML = `
+    <div class="insp-head">
+      <div>
+        <div class="insp-eyebrow">条件详情抽屉 · 第 ${idx + 1} 行</div>
+        <div class="insp-title">${escapeHtml(title)}</div>
+      </div>
+      <button class="icon-btn" onclick="toggleInspector()" title="收起抽屉">✕</button>
+    </div>
+    <div class="insp-body">
+      ${rowIssues.length ? `
+        <div class="insp-sec" style="border-color:var(--danger);background:var(--danger-soft);">
+          <div class="insp-sec-title" style="color:var(--danger);"><span>当前行校验问题 (${rowIssues.length})</span></div>
+          ${rowIssues.map((it) => `<div style="font-size:11.5px;margin-bottom:4px;color:${it.severity==='ERROR'?'var(--danger)':'var(--warning)'};">• ${eng?`[${it.code}] `:''}${escapeHtml(it.message)}</div>`).join('')}
+        </div>
+      ` : ''}
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+// ====== 底部统一校验、双写状态与运行门禁条 ======
+function renderFooter(issues) {
+  const errs = issues.filter((i) => i.severity === 'ERROR');
+  const warns = issues.filter((i) => i.severity === 'WARNING');
+  const dirtyCnt = state.dirtyTables.size;
+
+  const drawer = document.getElementById('valDrawer');
+  drawer.className = `val-drawer ${state.valDrawerOpen ? 'open' : ''}`;
+  drawer.innerHTML = issues.length === 0
+    ? '<div style="font-size:12px;color:var(--positive);padding:6px 0;">✓ 全表统一校验通过（0 错误 · 0 警告）</div>'
+    : issues.map((it) => `
+        <button class="val-row ${it.severity === 'ERROR' ? 'err' : 'warn'}" onclick="jumpToIssue('${it.table}', ${it.rowIdx}, '${it.field}')">
+          <span>
+            <strong>${findObjMeta(it.table).label}</strong> · 行 ${it.rowIdx + 1} (${escapeHtml(it.rowId)})
+            ${state.viewMode === 'engineering' ? `<span class="mono">[${it.code}] ${it.field}</span>` : ''}
+            ：${escapeHtml(it.message)}
+          </span>
+          <span style="font-weight:600;white-space:nowrap;">定位修复 →</span>
+        </button>
+      `).join('');
+
+  let syncHtml = '';
+  if (state.syncState === 'synced') {
+    syncHtml = `<span class="badge badge-pos">已入库 · 与 CSV 同步</span>`;
+  } else if (state.syncState === 'db_only') {
+    syncHtml = `<span class="badge badge-warn">已入库 · 待回写 CSV</span><button class="btn btn-sm" onclick="retryCsvSync()">补写 CSV</button>`;
+  } else {
+    syncHtml = `<span class="badge badge-danger">库已保存 · CSV 写盘失败 (csv_sync_pending)</span><button class="btn btn-sm btn-warn-soft" onclick="retryCsvSync()">重试回写 CSV</button>`;
+  }
+
+  document.getElementById('footerBar').innerHTML = `
+    <div class="fb-left">
+      <button class="btn btn-sm ${errs.length ? 'btn-danger-soft' : ''}" onclick="toggleValDrawer()">
+        校验：<strong>${errs.length}</strong> 错误 · <strong>${warns.length}</strong> 警告 ${state.valDrawerOpen ? '▾' : '▴'}
+      </button>
+      ${dirtyCnt > 0 ? `<span class="badge badge-blue">${dirtyCnt} 张表有未保存改动</span>` : `<span style="color:var(--text-muted);font-size:11.5px;">草稿已保存</span>`}
+    </div>
+    <div class="fb-mid">
+      ${syncHtml}
+      <button class="btn btn-sm" onclick="simulateCsvFail()" title="模拟 P3.1.2 写盘失败可恢复状态">模拟写盘失败</button>
+    </div>
+    <div class="fb-right">
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-secondary);cursor:pointer;">
+        <input type="checkbox" ${state.writeBackCsv ? 'checked' : ''} onchange="state.writeBackCsv=this.checked" />
+        同时回写 CSV
+      </label>
+      <button class="btn btn-sm" onclick="runDryCheck()">保存前体检</button>
+      <button class="btn btn-sm btn-primary" ${errs.length > 0 ? 'disabled title="存在 ERROR 时严禁保存入库"' : ''} onclick="saveDraft()">保存入库</button>
+      <button class="btn btn-sm ${state.confirmed && errs.length === 0 ? 'btn-positive' : ''}" onclick="openRunGateModal()">
+        ${state.confirmed && errs.length === 0 ? '✓ 已确认可运行' : '确认版本 / 运行门禁'}
+      </button>
+    </div>
+  `;
+}
+
+function renderOtherTabs(issues) {
+  if (state.studioTab === 'tables') return;
+  const el = document.getElementById('tabOtherPanel');
+  if (state.studioTab === 'etl') {
+    const errs = issues.filter((i) => i.severity === 'ERROR');
+    el.innerHTML = `
+      <h3 style="margin:0 0 6px;">全表健康体检（沿用既有 Tab 2，去代号化）</h3>
+      <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">与底部统一校验服务同源，检出 ${errs.length} 项阻断性错误。</p>
+      <div class="kpi-grid">
+        ${Object.keys(SCHEMAS).map((k) => `
+          <div class="kpi-tile">
+            <div class="k-lbl">${findObjMeta(k).label}${state.viewMode==='engineering'?` (${k})`:''}</div>
+            <div class="k-val">${(state.data[k]||[]).length}</div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  } else {
+    el.innerHTML = `<div style="padding:36px;text-align:center;color:var(--text-muted);">原 Tab「${state.studioTab === 'clustering' ? '大规模聚类降维' : '历史基线校准'}」保持现有功能不变，仅统一顶栏业务命名。</div>`;
+  }
+}
+
+function renderAll() {
+  const issues = runValidation();
+  renderGlobalNav();
+  renderStudioTabs();
+  renderObjTree(issues);
+  renderWorkspace(issues);
+  renderInspector(issues);
+  renderFooter(issues);
+  renderOtherTabs(issues);
+}
+
+// ====== 10. 交互操作处理器 ======
+function setStudioTab(t) { state.studioTab = t; renderAll(); }
+function setViewMode(m) {
+  state.viewMode = m;
+  document.getElementById('modeBiz').classList.toggle('on', m === 'business');
+  document.getElementById('modeEng').classList.toggle('on', m === 'engineering');
+  renderAll();
+}
+function setCurrency(c) {
+  state.currency = c;
+  document.getElementById('ccyCNY').classList.toggle('on', c === 'CNY');
+  document.getElementById('ccyUSD').classList.toggle('on', c === 'USD');
+}
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme');
+  const next = cur === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  document.getElementById('themeBtn').textContent = next === 'dark' ? '☀' : '🌙';
+}
+function toggleObjTree() {
+  state.objTreeCollapsed = !state.objTreeCollapsed;
+  document.getElementById('objTree').classList.toggle('collapsed', state.objTreeCollapsed);
+  renderAll();
+}
+function toggleGroup(gid) {
+  const isMfg = hasManufacturing();
+  const g = OBJECT_GROUPS.find((x) => x.id === gid);
+  const cur = state.collapsedGroups[gid] !== undefined ? state.collapsedGroups[gid] : (g.mfgOnly && !isMfg);
+  state.collapsedGroups[gid] = !cur;
+  renderAll();
+}
+function selectTable(tid) {
+  state.activeTable = tid;
+  state.selectedIdx = 0;
+  state.search = '';
+  state.onlyErrors = false;
+  state.siteFilter = null;
+  const meta = findObjMeta(tid);
+  if (!meta.views.includes(state.activeView)) state.activeView = meta.views[0];
+  closeFkPopover();
+  renderAll();
+}
+function setActiveView(v) { state.activeView = v; closeFkPopover(); renderAll(); }
+function setDemandSubTab(st) { state.demandSubTab = st; renderAll(); }
+function setColDensity(d) { state.colDensity = d; renderAll(); }
+function setSearch(v) { state.search = v; renderWorkspace(runValidation()); }
+function toggleOnlyErrors() { state.onlyErrors = !state.onlyErrors; renderWorkspace(runValidation()); }
+function clearSiteFilter() { state.siteFilter = null; renderAll(); }
+function toggleInspector() { state.inspectorOpen = !state.inspectorOpen; renderAll(); }
+function toggleValDrawer() { state.valDrawerOpen = !state.valDrawerOpen; renderFooter(runValidation()); }
+function selectRow(idx, openInsp = false) {
+  state.selectedIdx = idx;
+  if (openInsp) state.inspectorOpen = true;
+  renderAll();
+}
+function updateCell(rowIdx, colKey, rawVal) {
+  const schema = SCHEMAS[state.activeTable];
+  const col = schema?.cols.find((c) => c.k === colKey);
+  let val = rawVal;
+  if (col && (col.type === 'number' || col.type === 'int') && rawVal !== '') {
+    const n = Number(rawVal);
+    if (Number.isFinite(n)) val = n;
+  }
+  mutateData((d) => { d[state.activeTable][rowIdx][colKey] = val; }, state.activeTable);
+}
+function updateSiteHours(rowIdx, kind, start, end) {
+  mutateData((d) => {
+    let obj = {};
+    try { obj = JSON.parse(d.sites[rowIdx].open_hours_json || '{}'); } catch { obj = {}; }
+    obj[kind] = `${start}-${end}`;
+    d.sites[rowIdx].open_hours_json = JSON.stringify(obj);
+  }, 'sites');
+}
+function addRow() {
+  const schema = SCHEMAS[state.activeTable];
+  if (!schema) return;
+  const next = {};
+  schema.cols.forEach((c) => { next[c.k] = c.type === 'number' || c.type === 'int' ? 0 : c.enum ? c.enum[0] : ''; });
+  if (state.activeTable === 'sites') { next.site_id = `SITE_${state.data.sites.length + 1}`; next.site_name = '新站点'; next.timezone = 'Asia/Shanghai'; next.latitude = 31.2; next.longitude = 121.4; }
+  if (state.activeTable === 'transport_lanes') { next.lane_id = `LANE_NEW_${state.data.transport_lanes.length + 1}`; next.cutoff_time_hhmm = '18:00'; next.vehicle_type = 'TRUCK_10T'; next._roadStatus = 'estimated'; }
+  mutateData((d) => { d[state.activeTable].push(next); state.selectedIdx = d[state.activeTable].length - 1; state.inspectorOpen = true; });
+  toast('已新增草稿行，请在表格或右侧抽屉补齐字段', 'info');
+}
+function duplicateRow(idx) {
+  mutateData((d) => {
+    const copy = JSON.parse(JSON.stringify(d[state.activeTable][idx]));
+    const pk = SCHEMAS[state.activeTable].pk[0];
+    if (copy[pk]) copy[pk] = `${copy[pk]}_COPY`;
+    d[state.activeTable].splice(idx + 1, 0, copy);
+    state.selectedIdx = idx + 1;
+  });
+}
+function deleteRow(idx) {
+  mutateData((d) => {
+    d[state.activeTable].splice(idx, 1);
+    state.selectedIdx = Math.max(0, Math.min(state.selectedIdx, d[state.activeTable].length - 1));
+  });
+}
+function quickAddInv(facId, skuId) {
+  mutateData((d) => {
+    d.inventory_policies.push({ facility_id: facId, sku_id: skuId, initial_on_hand: 200, safety_stock_s: 100, target_max_S: 300, annual_holding_rate: 0.18, stockout_penalty_cny_per_unit: 100 });
+    state.selectedIdx = d.inventory_policies.length - 1;
+    state.inspectorOpen = true;
+  }, 'inventory_policies');
+}
+function quickAddLane(orig, dest) {
+  mutateData((d) => {
+    d.transport_lanes.push({ lane_id: `LANE_${orig}_${dest}`, origin_site_id: orig, dest_site_id: dest, transport_mode: 'LTL', vehicle_type: 'TRUCK_5T', rate_type: 'PER_KG_WITH_MIN', distance_km: 120, transit_hours: 2.5, capacity_weight_kg: 5000, capacity_volume_m3: 24, capacity_pallets: 10, min_charge_cny: 360, fixed_trip_cost_cny: 0, rate_per_km_cny: 0, rate_per_kg_cny: 0.45, cutoff_time_hhmm: '18:00', _roadStatus: 'estimated' });
+    state.selectedIdx = d.transport_lanes.length - 1;
+    state.inspectorOpen = true;
+  }, 'transport_lanes');
+}
+function jumpWithSiteFilter(targetTable, siteId) {
+  state.activeTable = targetTable;
+  state.activeView = 'grid';
+  state.siteFilter = siteId;
+  state.selectedIdx = 0;
+  renderAll();
+  toast(`已跳转至「${findObjMeta(targetTable).label}」并按「${siteLabel(siteId).name}」筛选`, 'info');
+}
+function jumpToIssue(tableName, rowIdx, field) {
+  state.studioTab = 'tables';
+  state.activeTable = tableName;
+  state.activeView = 'grid';
+  state.siteFilter = null;
+  state.search = '';
+  state.onlyErrors = false;
+  state.selectedIdx = rowIdx;
+  state.inspectorOpen = true;
+  renderAll();
+  setTimeout(() => {
+    const tr = document.getElementById(`row-${tableName}-${rowIdx}`);
+    if (tr) { tr.scrollIntoView({ behavior: 'smooth', block: 'center' }); tr.classList.add('row-flash'); }
+  }, 40);
+}
+function refreshSingleLaneRoad(idx) {
+  const row = state.data.transport_lanes[idx];
+  if (row._roadStatus === 'oob') {
+    toast('GraphHopper 返回超出沪苏地图范围（严格 Fail-Closed：不静默填充直线距离）', 'error');
+    return;
+  }
+  mutateData((d) => {
+    d.transport_lanes[idx].distance_km = Number((Number(row.distance_km) * 1.04).toFixed(2));
+    d.transport_lanes[idx].transit_hours = Number((d.transport_lanes[idx].distance_km / 64).toFixed(2));
+    d.transport_lanes[idx]._roadStatus = 'verified';
+  }, 'transport_lanes');
+  toast('已通过 GraphHopper (profile=truck) 更新真实公路里程与在途时长', 'success');
+}
+function refreshAllLanesRoad() {
+  let oob = 0;
+  mutateData((d) => {
+    d.transport_lanes.forEach((l) => {
+      if (l._roadStatus === 'oob') oob++;
+      else l._roadStatus = 'verified';
+    });
+  }, 'transport_lanes');
+  toast(oob ? `沪苏范围内通道已刷新；另有 ${oob} 条跨区通道超出当前图范围（保留警告）` : '全部通道已校核真实公路路网', oob ? 'warning' : 'success');
+}
+
+// Searchable FK Combobox
+function openFkPopover(ev, rowIdx, colKey, refTable, refFilter) {
+  state.fkActive = { rowIdx, colKey, refTable, refFilter };
+  const pop = document.getElementById('fkPopover');
+  const rect = ev.currentTarget.getBoundingClientRect();
+  pop.style.display = 'flex';
+  pop.style.left = Math.min(window.innerWidth - 295, Math.max(8, rect.left)) + 'px';
+  pop.style.top = Math.min(window.innerHeight - 300, rect.bottom + 4) + 'px';
+  const inp = document.getElementById('fkSearchInput');
+  inp.value = '';
+  renderFkOptions();
+  inp.focus();
+}
+function closeFkPopover() {
+  state.fkActive = null;
+  document.getElementById('fkPopover').style.display = 'none';
+}
+function renderFkOptions() {
+  if (!state.fkActive) return;
+  const { rowIdx, colKey, refTable, refFilter } = state.fkActive;
+  const q = document.getElementById('fkSearchInput').value.trim().toLowerCase();
+  const curVal = state.data[state.activeTable][rowIdx][colKey];
+  let opts = [];
+  if (refTable === 'sites') {
+    opts = state.data.sites
+      .filter((s) => !refFilter || s.site_type === refFilter)
+      .map((s) => ({ value: s.site_id, label: s.site_name, badge: (SITE_ROLE_LABELS[s.site_type] || [s.site_type])[0] }));
+  } else {
+    opts = state.data.products.map((p) => ({ value: p.sku_id, label: p.sku_name, badge: p.product_family }));
+  }
+  const filtered = opts.filter((o) => !q || o.value.toLowerCase().includes(q) || o.label.toLowerCase().includes(q) || o.badge.toLowerCase().includes(q));
+  document.getElementById('fkOptionList').innerHTML = filtered.length === 0
+    ? '<div style="padding:12px;text-align:center;color:var(--text-muted);font-size:11.5px;">未匹配到记录</div>'
+    : filtered.map((o) => `
+        <button class="fk-opt ${o.value === curVal ? 'selected' : ''}" onclick="pickFkOption('${o.value}')">
+          <div>
+            <div>${escapeHtml(o.label)}</div>
+            <div class="fk-opt-sub">${escapeHtml(o.value)}</div>
+          </div>
+          <span class="fk-opt-badge">${escapeHtml(o.badge)}</span>
+        </button>
+      `).join('');
+}
+function pickFkOption(val) {
+  if (!state.fkActive) return;
+  const { rowIdx, colKey } = state.fkActive;
+  closeFkPopover();
+  updateCell(rowIdx, colKey, val);
+}
+
+// Validation / Save / Dual-Write Recovery / Demo Injectors
+function injectDemoErrors() {
+  mutateData((d) => {
+    const ftl = d.transport_lanes.find((l) => l.transport_mode === 'FTL');
+    if (ftl) ftl.capacity_weight_kg = 0;
+    if (d.sites[0]) d.sites[0].timezone = 'CST';
+  }, 'transport_lanes');
+  state.dirtyTables.add('sites');
+  state.valDrawerOpen = true;
+  renderAll();
+  toast('已注入 2 项 P3.1 阻断错误（FTL 零载重 + 非法时区 CST），可点击底部清单直接跳转修复', 'error');
+}
+function runDryCheck() {
+  const issues = runValidation();
+  const errs = issues.filter((i) => i.severity === 'ERROR');
+  state.valDrawerOpen = true;
+  renderFooter(issues);
+  toast(errs.length ? `体检检出 ${errs.length} 项阻断错误，已展开定位清单` : '体检通过，无阻断性错误，可保存入库', errs.length ? 'error' : 'success');
+}
+function saveDraft() {
+  const issues = runValidation();
+  const errs = issues.filter((i) => i.severity === 'ERROR');
+  if (errs.length) {
+    state.valDrawerOpen = true;
+    renderFooter(issues);
+    toast('HTTP 422：存在阻断错误，已禁止写入工程库与 CSV', 'error');
+    return;
+  }
+  state.savedSnap = JSON.stringify(state.data);
+  state.dirtyTables.clear();
+  state.syncState = state.writeBackCsv ? 'synced' : 'db_only';
+  renderAll();
+  toast(state.writeBackCsv ? '已原子提交工程库并同步回写 CSV' : '已保存至工程库（未勾选回写 CSV，标记为待同步）', 'success');
+}
+function simulateCsvFail() {
+  state.syncState = 'csv_failed';
+  state.confirmed = false;
+  renderAll();
+  toast('已模拟 P3.1.2 场景：工程库已安全提交，CSV 写盘失败保留待同步标记（点击重试即可恢复）', 'warning');
+}
+function retryCsvSync() {
+  state.syncState = 'synced';
+  renderAll();
+  toast('CSV 原子回写成功，已清除待同步标记', 'success');
+}
+function openRunGateModal() {
+  const issues = runValidation();
+  const errs = issues.filter((i) => i.severity === 'ERROR');
+  const blocked = errs.length > 0 || state.dirtyTables.size > 0 || state.syncState === 'csv_failed';
+  const body = document.getElementById('runGateBody');
+  const btn = document.getElementById('runGateConfirmBtn');
+  btn.disabled = blocked;
+  body.innerHTML = `
+    <div style="padding:10px 12px;border-radius:8px;margin-bottom:10px;background:${blocked ? 'var(--danger-soft)' : 'var(--positive-soft)'};color:${blocked ? 'var(--danger)' : 'var(--positive)'};font-weight:600;">
+      ${blocked ? '⛔ 运行门禁阻断：不满足启动条件（不提供“强制运行”绕过开关）' : '✓ 满足 P3.3 确认门禁：0 错误、无未保存草稿、无 CSV 写盘失败'}
+    </div>
+    <ul style="margin:0;padding-left:18px;color:var(--text-secondary);">
+      <li>阻断错误数：<strong>${errs.length}</strong> ${errs.length === 0 ? '✓' : '✕（须全部修复）'}</li>
+      <li>未保存表数：<strong>${state.dirtyTables.size}</strong> ${state.dirtyTables.size === 0 ? '✓' : '✕（须先保存入库）'}</li>
+      <li>CSV 写盘异常：<strong>${state.syncState === 'csv_failed' ? '存在待重试项 ✕' : '正常 ✓'}</strong></li>
+      <li>确认版本状态：<strong>${state.confirmed ? '已确认可触发 DES / S&OP / 快循环' : '待点击确认'}</strong></li>
+    </ul>
+  `;
+  openModal('runGateModal');
+}
+function confirmVersionAndClose() {
+  state.confirmed = true;
+  closeModal('runGateModal');
+  renderAll();
+  toast('已生成确认输入版本，DES / S&OP / 快循环运行入口已解锁', 'success');
+}
+function applyPasteRows() {
+  const txt = document.getElementById('pasteTextarea').value.trim();
+  const schema = SCHEMAS[state.activeTable];
+  if (!txt || !schema) return closeModal('pasteModal');
+  const lines = txt.split(/\r?\n/).filter(Boolean);
+  const added = lines.map((ln) => {
+    const parts = ln.split(ln.includes('\t') ? '\t' : ',').map((s) => s.trim());
+    const obj = {};
+    schema.cols.forEach((c, i) => {
+      const raw = parts[i] ?? '';
+      obj[c.k] = (c.type === 'number' || c.type === 'int') && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : raw;
+    });
+    return obj;
+  });
+  mutateData((d) => { d[state.activeTable].push(...added); state.selectedIdx = d[state.activeTable].length - 1; });
+  document.getElementById('pasteTextarea').value = '';
+  closeModal('pasteModal');
+  toast(`已粘贴追加 ${added.length} 行至草稿，请体检后保存`, 'success');
+}
+function openModal(id) { document.getElementById(id).classList.add('open'); }
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+function onScenarioChange(v) {
+  state.scenarioId = v;
+  state.data.scenario_overlay.scenario_id = v;
+  state.data.scenario_overlay.demand_mult_peak = v === 'Peak_Plus20' ? 1.5 : 1.3;
+  renderAll();
+  toast(`已切换至情景「${v}」`, 'info');
+}
+function escapeHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+let toastTimer = null;
+function toast(msg, kind = 'info') {
+  const el = document.getElementById('toastEl');
+  el.textContent = msg;
+  el.className = `toast show ${kind}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+// Event bindings
+document.getElementById('toggleGlobalSidebar').onclick = () => {
+  document.getElementById('globalSidebar').classList.toggle('collapsed');
+};
+document.getElementById('projectSelect').onchange = (e) => {
+  state.projectId = e.target.value;
+  state.data = createProjectData(state.projectId);
+  state.savedSnap = JSON.stringify(state.data);
+  state.past = []; state.future = []; state.dirtyTables.clear();
+  state.collapsedGroups = {};
+  state.siteFilter = null; state.search = ''; state.onlyErrors = false;
+  state.activeTable = 'transport_lanes'; state.activeView = 'grid'; state.selectedIdx = 0;
+  state.syncState = 'synced'; state.confirmed = true;
+  renderAll();
+  toast(state.projectId === 'dist_only_network' ? '已切换至纯分销工程：左侧第 4 组「供应与制造」已自动折叠' : '已切换至华东产销协同工程：全部 6 组对象展开', 'info');
+};
+document.addEventListener('click', (e) => {
+  const pop = document.getElementById('fkPopover');
+  if (pop.style.display !== 'none' && !pop.contains(e.target)) closeFkPopover();
+});
+
+renderAll();
+</script>
+</body>
+</html>

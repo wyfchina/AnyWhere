@@ -223,8 +223,12 @@ run_des_endpoint (des.py) / run_sop_plan (sop.py) / run_standalone_gfa (routing.
 - **实现状态**：P3.1 已实现（工作树未提交），交付说明见 `docs/p3-1-delivery.md`；本切片**未新增任何表/列**（Q8-A 零破坏），schema 版本标记与确认版本/审计表随 P3.3 落地。
 
 ### 3.3 P3.2 · 表格化主数据补齐（按已批准范围）
-- 触及：`engine/storage/repository.py`（`_SCENARIO_TABLE_BINDINGS`、`SCENARIO_TABLE_CSV_FILES`）、`engine/excel_onboarding.py`（`MASTER_EXCEL_SHEETS`）、`DataStudioPage.tsx`。
-- 内容：① 六类已批准实体的引用型字段下拉选择与单元格级错误定位；② 冲突预览（**首期只拒绝**，见 §2.3）；③ S&OP 4 表与制造侧表**不在本切片**（Q2-A / Q1-A）。
+
+按[统一输入体验规格](input-experience-spec.md) §5 的交互 Q1–Q17 展开，编号独立于本交接包的范围决策。保留 §3.0 六类边界，情景向导及运行门禁见 §3.4；不引入 S&OP 四表、制造侧表或其余四类策略配置。
+
+- **编辑与数据**：复核 `DataStudioPage.tsx`、表格 API、`engine/storage/repository.py`、`engine/excel_onboarding.py` 和规范字段模型。保留引用选择、单元格定位及冲突预览（§2.3 整批拒绝）。先说明跨表草稿如何隔离、恢复、校验及原子提交，涉及新表时执行 §4。
+- **交互验收**：新增站点并就地关联产品，切换表格、对象、矩阵和地图后编辑仍在；制造无效引用后提交，验证各表均未写入，修正后一次提交并重载。另测复制取消、多车道展开和地图移动后的路径失效与撤销。
+- **库存验收**：遵循[库存策略配置规格](p3-inventory-policy-spec.md) §3–4。交付前列出字段差异、工作台与 DES 生效路径、导出器映射、兼容方案和未决项；按 INV-01 至 INV-06 提供可复现证据。支持表格编辑不等于已支持混合策略执行或 ALX 等价导出。
 
 ### 3.4 P3.3 · 情景向导与运行门禁（硬阻断）
 - 触及：`web/api/routers/{runs,des,sop,routing}.py`、`engine/storage/repository.py`、`DataStudioPage.tsx`、`RunBasketDrawer.tsx`。

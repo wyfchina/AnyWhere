@@ -40,6 +40,11 @@
 
 当前没有专门的「重新同步 CSV」接口；写盘失败后**再次保存并勾选回写**即可重放，标记随之清除。
 
+> **后续更新（Slice C2，2026-12-22）：本节已被取代。** C2 新增独立的库内重试入口
+> `POST /api/projects/{pid}/scenarios/{sid}/tables/{table_name}/csv-resync`（不改动工程库业务数据，
+> 从库内当前数据重写案例 CSV；无待同步差异返回 409，Q8-A 表与未知表返回 400），
+> 并把「待同步」由标记升级为**持久化状态**（新表 `scenario_csv_sync_states`）。详见本文第 6 节。
+
 ## 3. 新增失败注入测试
 
 位于 `tests/test_p31_input_validation.py`：
@@ -71,5 +76,23 @@
 - 未执行 GraphHopper 全量集成测试（评审明确不要求）。
 - `tests/test_routing_and_gfa.py::test_routing_and_gfa_api_endpoints` **未验证**：单独补跑超过 10 分钟未结束（期间机器上有其他测试进程占用 CPU），本次不标 PASS；该用例不经过本次改动的保存链路。
 - `csv_sync_pending` / `csv_sync_error` 尚未确认是否在 UI 专门展示；当前仍可通过 `locally_edited` 与预览接口体现。
+  - **已由 Slice C2 落地（2026-12-22）**：状态条、工具栏与对象树均专门展示（红色「回写失败」区别于黄色「待回写」），并新增失败次数与最近尝试时间。
 - 是否新增独立的「重新同步 CSV」入口，尚未拍板。
+  - **已由 Slice C2 落地（2026-12-22）**：新增 `csv-resync` 库内重试入口（见第 6 节）。
 - 本轮修复**尚未提交、未 push**。
+
+## 6. 后续更新：Slice C2 状态落库与库内重试回写（2026-12-22）
+
+本节记录 P3.2 Slice C2 对本文语义的扩展；第 2 节的失败语义表仍然成立（唯一真相点 = 数据库提交、写盘失败不回滚已提交数据）。
+
+1. **「待同步」由标记升级为持久化状态**：新增独立库表 `scenario_csv_sync_states`（7 列，唯一约束 `(scenario_pk, table_name)`；**有行即待同步**，成功回写后整行删除）。既有 16 张表零 DDL，未对 `scenario_table_edits` 做 ALTER。
+   - `locally_edited`（用户主动选择不回写）语义不变；新状态只表达「尝试回写但失败」。
+   - 状态落库为独立小事务，落库失败只追加 warning，不影响已提交的库内数据。
+2. **汇总与预览如实返回**：条目新增 `csv_sync_error` / `csv_sync_attempts` / `csv_sync_last_attempt_at`，`csv_sync_pending` 由「恒 false」改为按持久化状态返回；Q8-A 表与未入库实体恒为 `False / None / 0 / None`。阻断（422）与 dry-run 也按持久化状态如实返回，且不写状态、不动 CSV。
+3. **新增库内重试入口**：`POST .../tables/{table_name}/csv-resync`（响应 `saved=false`，不改动工程库业务数据）：
+   - 仅在存在「库内已改」标记或待同步状态时允许，否则 **409**（避免覆盖案例目录中的手工改动）；
+   - Q8-A 独立表与未知表 **400**；写盘失败返回 200 + `csv_sync_pending=true` 并递增失败次数。
+4. **前端重试分流**：有本地草稿改动 → 仍走「保存并回写 CSV」（避免库内旧数据覆盖草稿）；无草稿改动（含刷新后 / 他人交接）→ 走库内重试接口。
+5. **验收证据**：`docs/evidence/p3c2/`（核心回归 103 项、广域回归 20 项、ruff、构建、旧库三向、UI 49 PASS / 0 FAIL）；实现登记见 `docs/implementation-plan.md` 的「P3.2 Slice C2」段。
+6. **仍然成立的限制**：删表会丢失待同步状态行（系统按需自愈重建空表），回滚前需先备份；`csv-resync` 不是通用的「库 → CSV 推送」入口。
+

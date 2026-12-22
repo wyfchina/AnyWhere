@@ -32,6 +32,7 @@ import type {
   ProjectItem,
   ProjectTemplateItem,
   ReconcileEnginesResponse,
+  ResyncTableResponse,
   RollingForecastResponse,
   RoutingBackendName,
   RoutingStatusResponse,
@@ -445,6 +446,13 @@ export const apiClient = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       },
+    ),
+
+  /** Slice C2：从工程库当前数据重新回写案例 CSV（不改库内数据），用于交接恢复。 */
+  resyncTableCsv: (projectId: string, scenarioId: string, tableName: string) =>
+    requestJson<ResyncTableResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/tables/${encodeURIComponent(tableName)}/csv-resync`,
+      { method: 'POST' },
     ),
 
   runEtlCheck: (projectId: string, scenarioId: string) =>

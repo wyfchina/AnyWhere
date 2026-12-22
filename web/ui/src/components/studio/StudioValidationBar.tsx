@@ -9,9 +9,14 @@ interface StudioValidationBarProps {
   totalRows: number
   /** 工程库已改、案例 CSV 未回写（持久化口径） */
   locallyEdited: boolean
-  /** 最近一次保存：工程库已保存但 CSV 回写失败待同步（仅存在于最近一次响应） */
+  /** Slice C2：CSV 回写失败待同步（持久化状态，跨进程/交接可见） */
   csvSyncPending: boolean
   csvSyncError: string | null
+  /** Slice C2：累计失败次数与最近一次尝试时间 */
+  csvSyncAttempts: number
+  csvSyncLastAttemptAt: string | null
+  /** 有本地草稿改动时重试 = 保存并回写；否则从工程库重新回写 */
+  hasDraftChanges: boolean
   retrying: boolean
   canRetry: boolean
   report: InputValidationReport | null
@@ -32,6 +37,15 @@ const SEVERITY_LABEL: Record<string, { label: string; cls: string }> = {
   INFO: { label: '提示', cls: 'text-[var(--text-muted)]' },
 }
 
+/** 最近一次尝试时间（本地时区，MM-DD HH:mm）；非法或缺失时返回空串。 */
+function formatAttemptTime(iso: string | null): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 /** 底部状态条 + 可展开分级报错面板（点击报错跨表 / 滚行 / 高亮定位单元格）。 */
 export function StudioValidationBar({
   editMode,
@@ -40,6 +54,9 @@ export function StudioValidationBar({
   locallyEdited,
   csvSyncPending,
   csvSyncError,
+  csvSyncAttempts,
+  csvSyncLastAttemptAt,
+  hasDraftChanges,
   retrying,
   canRetry,
   report,
@@ -93,6 +110,14 @@ export function StudioValidationBar({
             <AlertTriangle className="h-3.5 w-3.5" />
             工程库已保存，CSV 待同步
             {csvSyncError ? <span className="text-[var(--text-muted)]">（{csvSyncError}）</span> : null}
+            {csvSyncAttempts > 0 && (
+              <span className="text-[var(--text-muted)]">
+                · 第 {csvSyncAttempts} 次失败
+                {formatAttemptTime(csvSyncLastAttemptAt)
+                  ? ` · 最近尝试 ${formatAttemptTime(csvSyncLastAttemptAt)}`
+                  : ''}
+              </span>
+            )}
           </span>
         ) : locallyEdited ? (
           <span className="flex flex-wrap items-center gap-1.5 text-[var(--warning)]">
@@ -113,13 +138,19 @@ export function StudioValidationBar({
             onClick={onRetryCsvSync}
             title={
               canRetry
-                ? '以当前行重新提交并回写案例 CSV'
+                ? hasDraftChanges
+                  ? '以当前草稿重新提交并回写案例 CSV'
+                  : '从工程库当前数据重新回写案例 CSV（不改动工程库）'
                 : '该实体未入库，无法回写 CSV'
             }
             className="inline-flex items-center gap-1 rounded border border-[var(--warning)]/50 px-2 py-0.5 text-[11px] text-[var(--warning)] hover:bg-[var(--warning-soft)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${retrying ? 'animate-spin' : ''}`} />
-            {retrying ? '重试中...' : '重试回写 CSV'}
+            {retrying
+              ? '重试中...'
+              : hasDraftChanges
+                ? '保存并回写 CSV'
+                : '从工程库重试回写'}
           </button>
         )}
 

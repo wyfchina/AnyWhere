@@ -31,11 +31,14 @@ from engine.storage.models import ProjectRow, ScenarioRow, SimulationRunRow, Sit
 from engine.storage.repository import (
     SCENARIO_TABLE_CSV_FILES,
     VALID_SCENARIO_TABLES,
+    CsvResyncNotNeededError,
     delete_project_from_db,
+    get_csv_sync_states,
     get_locally_edited_tables,
     get_scenario_table_schema,
     load_bundle_from_db,
     load_production_shift_tiers,
+    resync_scenario_table_csv,
     sync_case_to_db,
     update_production_shift_tiers_in_db,
     update_scenario_table_in_db,
@@ -517,8 +520,9 @@ def get_scenario_tables_summary(
       （``production_shift_tiers``：已建库表、``db_editable=true``、无案例 CSV 映射），
       最后追加已在 ``engine/schema_registry.py`` 登记但尚未建库表的实体（情景参数对象等），
       后者 ``db_editable=false``、``row_count=0``、``csv_file=null``；
-    - ``csv_sync_pending``：P3.1.2 的「回写失败待同步」状态不落库，仅存在于最近一次保存响应，
-      因此汇总口径恒为 ``false``；「库内已改、CSV 未回写」的持久化标记见 ``locally_edited``；
+    - ``csv_sync_pending`` / ``csv_sync_error`` / ``csv_sync_attempts`` / ``csv_sync_last_attempt_at``：
+      Slice C2 起按持久化状态如实返回（``scenario_csv_sync_states``，有行即待同步），
+      跨进程与多人交接不再丢失；「库内已改、CSV 未回写」的持久化标记仍见 ``locally_edited``；
     - ``topology``：工厂/产线有无、是否纯分销与统一工作制口径（见 ``engine/topology.py``）。
     """
     try:
@@ -527,6 +531,23 @@ def get_scenario_tables_summary(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     edited = set(get_locally_edited_tables(cfg.project_db, project_id, scenario_id))
+    sync_states = get_csv_sync_states(cfg.project_db, project_id, scenario_id)
+
+    def _sync_fields(name: str) -> dict[str, Any]:
+        state = sync_states.get(name)
+        if state is None:
+            return {
+                "csv_sync_pending": False,
+                "csv_sync_error": None,
+                "csv_sync_attempts": 0,
+                "csv_sync_last_attempt_at": None,
+            }
+        return {
+            "csv_sync_pending": True,
+            "csv_sync_error": state.get("error"),
+            "csv_sync_attempts": int(state.get("attempt_count") or 0),
+            "csv_sync_last_attempt_at": state.get("last_attempt_at"),
+        }
 
     tables: list[dict[str, Any]] = []
     for name in VALID_SCENARIO_TABLES:
@@ -538,7 +559,7 @@ def get_scenario_tables_summary(
                 "in_registry": registry.has_table(name),
                 "db_editable": True,
                 "locally_edited": name in edited,
-                "csv_sync_pending": False,
+                **_sync_fields(name),
                 "csv_file": SCENARIO_TABLE_CSV_FILES.get(name) or None,
             }
         )
@@ -553,6 +574,9 @@ def get_scenario_tables_summary(
                 "db_editable": True,
                 "locally_edited": False,
                 "csv_sync_pending": False,
+                "csv_sync_error": None,
+                "csv_sync_attempts": 0,
+                "csv_sync_last_attempt_at": None,
                 "csv_file": None,
             }
         )
@@ -568,6 +592,9 @@ def get_scenario_tables_summary(
                 "db_editable": False,
                 "locally_edited": False,
                 "csv_sync_pending": False,
+                "csv_sync_error": None,
+                "csv_sync_attempts": 0,
+                "csv_sync_last_attempt_at": None,
                 "csv_file": None,
             }
         )
@@ -610,6 +637,10 @@ def _get_q8a_table_preview(
         "reference_options": reference_options,
         "reference_items": reference_items,
         "locally_edited": False,
+        "csv_sync_pending": False,
+        "csv_sync_error": None,
+        "csv_sync_attempts": 0,
+        "csv_sync_last_attempt_at": None,
         "csv_file": "",
         "total_rows": total,
         "offset": offset,
@@ -641,6 +672,7 @@ def get_scenario_table_preview(
     sliced = df.iloc[offset : offset + limit]
     rows = [_clean_record(r) for r in sliced.to_dict("records")]
     edited_tables = get_locally_edited_tables(cfg.project_db, project_id, scenario_id)
+    sync_state = get_csv_sync_states(cfg.project_db, project_id, scenario_id).get(table_name)
 
     table_meta: dict[str, Any] | None = None
     if registry.has_table(table_name):
@@ -657,6 +689,10 @@ def get_scenario_table_preview(
         "reference_options": reference_options,
         "reference_items": reference_items,
         "locally_edited": table_name in edited_tables,
+        "csv_sync_pending": sync_state is not None,
+        "csv_sync_error": sync_state.get("error") if sync_state else None,
+        "csv_sync_attempts": int(sync_state.get("attempt_count") or 0) if sync_state else 0,
+        "csv_sync_last_attempt_at": sync_state.get("last_attempt_at") if sync_state else None,
         "csv_file": SCENARIO_TABLE_CSV_FILES.get(table_name, ""),
         "total_rows": total,
         "offset": offset,
@@ -720,6 +756,38 @@ def update_scenario_table(
             },
         )
     return res
+
+
+@router.post("/{project_id}/scenarios/{scenario_id}/tables/{table_name}/csv-resync")
+def resync_scenario_table_csv_endpoint(
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """Slice C2：把工程库当前数据重新回写案例 CSV（不改动工程库业务数据），用于交接恢复。
+
+    - 仅支持配置了 CSV 映射的 16 张主数据表；Q8-A 独立表返回 400；
+    - 仅在存在待同步差异（「库内已改、CSV 未回写」标记或待同步状态）时允许，否则返回 409；
+    - 写盘失败时更新持久化状态并返回 200 + ``csv_sync_pending=true``（可恢复状态，不抛异常）。
+    """
+    if table_name in _Q8A_TABLES:
+        raise HTTPException(status_code=400, detail=f"表 {table_name} 无案例 CSV 映射，不支持重新同步")
+    if table_name not in _VALID_TABLES:
+        raise HTTPException(status_code=400, detail=f"未知表名: {table_name}")
+    try:
+        return resync_scenario_table_csv(
+            db_url_or_path=cfg.project_db,
+            project_id=project_id,
+            scenario_id=scenario_id,
+            table_name=table_name,
+        )
+    except CsvResyncNotNeededError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/{project_id}/scenarios/{scenario_id}/export-master-excel")

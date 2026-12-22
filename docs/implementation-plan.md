@@ -383,3 +383,25 @@
 * **已知限制**：保存成功后网格仍显示提交前草稿（服务端回填的默认值需刷新可见，属既有保存流程行为，本轮未改）；派生场景不继承班次阶梯行；该表未接入 CaseBundle / Excel 模板 / 案例 CSV / S&OP 包与 ALX 导出；不在 `APPROVED_TABLE_NAMES`；全量测试与 GraphHopper 集成未跑。
 
 * **下一步（待启动）**：C2（「待回写 / 回写失败」状态落库）、C3（库存策略继承，三次提交分别验收，含 ALX 对标基线口径一致重建）、C4（专有矩阵 / 地图）。
+
+### P3.2 Slice C2：CSV 回写失败待同步状态落库 + 库内重试回写（2026-12-22）
+
+* **C2 范围**：把「CSV 回写失败待同步」由界面派生改为**持久化状态**（Q8-A 新增独立表），汇总 / 预览如实返回，并新增可交接的**库内重试回写**入口；**既有 16 张表零 DDL**。
+
+* **后端**：`engine/storage/models.py`（`ScenarioCsvSyncStateRow` / `scenario_csv_sync_states`，7 列，唯一约束 `(scenario_pk, table_name)`，有行即待同步、成功回写后整行删除）；`engine/storage/repository.py`（`get_csv_sync_states` / `_persisted_csv_sync_fields` / `_record_csv_sync_failure` / `_clear_csv_sync_state` / `CsvResyncNotNeededError` / `resync_scenario_table_csv`，复用 `_resolve_safe_base_csv_path` / `_merge_unregistered_csv_columns` / `_atomic_write_csv`；`update_scenario_table_in_db` 的阻断、dry-run 与成功路径按持久化状态返回并记录 / 清除状态）；`web/api/routers/projects.py`（汇总 / 预览新增 4 个同步字段；新增 `POST .../tables/{table_name}/csv-resync`：400 Q8-A / 未知表、404 KeyError、409 无待同步差异、200 写盘成功或仍失败）。
+
+* **前端**：`api/types.ts`（`TableSummaryItem` / `TablePreviewResponse` 新增同步字段 + `ResyncTableResponse`）、`api/client.ts`（`resyncTableCsv`）、`studio/StudioWorkspace.tsx`（`localSync` 快路径 + 持久化派生、`resyncMutation`、`handleRetryCsvSync` 分流、工具栏「CSV 回写失败 · 待同步」徽标）、`studio/StudioValidationBar.tsx`（失败次数 / 最近尝试时间 / 草稿分流按钮文案）、`studio/StudioObjectTree.tsx`（红色「回写失败」与黄色「待回写」区分）。
+
+* **契约变更（显式披露）**：汇总 / 预览条目新增 `csv_sync_error` / `csv_sync_attempts` / `csv_sync_last_attempt_at`，`csv_sync_pending` 由恒 `false` 改为按持久化状态如实返回；`tests/test_p32_data_studio_api.py::test_tables_summary_field_contract_and_registry_flags` 的「key 集合严格相等 + 恒 false」断言已按 C2 更新。`docs/p3-1-2-cross-store-dualwrite.md` 中「是否新增独立重新同步入口」的旧未决项本次落地为 `csv-resync`。
+
+* **自动化验证**：新增 `tests/test_p3c2_csv_sync_state.py`（11 项）；核心回归 8 文件 **103 项**、广域回归 5 文件 **20 项** 均通过（退出码 0）；`ruff check` 6 个文件 `All checks passed!`；`npm run build`（`tsc -b && vite build`）通过（2273 modules transformed）。日志见 `docs/evidence/p3c2/`。
+
+* **旧库三向验证**：基于真实旧库副本（31 张表、无新表）完成**升级 / 删表降级 / 重建**三向验证；既有 16 张表建表 SQL、列集合、行数全程不变；脚本只操作副本，结束时校验传入案例目录逐文件哈希未变。删表会丢失状态行（系统按需自愈重建空表），回滚前需先备份。
+
+* **UI 逐项证据**：Playwright + Edge headless，隔离库 + **真实文件系统只读故障注入**（`[WinError 5] 拒绝访问`，非接口桩）。第 1 轮 **49 PASS / 0 FAIL / 1 INFO**，`consoleErrors=1` 为门槛 C2-8 故意触发的 422，`pageErrors=0`。9 个门槛覆盖：干净态、写盘失败落库与如实返回、刷新后仍在（交接）与按钮分流、库内重试成功、黄色「待回写」与红色「回写失败」区分、草稿路径分流、失败次数递增、阻断 422 不写状态 / 不动 CSV / 不写库、重试接口 409 / 400 保护。证据与可复现步骤见 `docs/evidence/p3c2/README.md`。
+
+* **已知限制**：`csv-resync` 仅在存在「库内已改」标记或待同步状态时允许（否则 409），不是通用「库 → CSV 推送」入口；状态落库为独立小事务，落库失败只追加 warning；保存成功后网格仍显示提交前草稿（既有行为，本轮未改）；全量测试与 GraphHopper 集成未跑；UI 证据在隔离库采集，未在真实工程库复验。
+
+* **待拍板（可回退）**：① 状态存储采用「Q8-A 新增独立表」而非「复用 `scenario_table_edits` 加列」；② 保留独立库内重试入口 `csv-resync`；③ 是否单独修「保存成功后草稿不回填服务端值」——本轮未做。
+
+* **下一步（待启动）**：C3（库存策略继承，拆「落库与迁移 → 引擎与成本 → 导出与界面」三次提交分别验收，含 ALX 对标基线口径一致重建）、C4（专有矩阵 / 地图）。

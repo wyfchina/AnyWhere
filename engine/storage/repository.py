@@ -50,6 +50,7 @@ from engine.storage.models import (
     ProjectRow,
     RunKpiRow,
     RunTimeseriesRow,
+    ScenarioCsvSyncStateRow,
     ScenarioRow,
     ScenarioTableEditRow,
     ShopfloorCapacityFeedbackRow,
@@ -803,6 +804,237 @@ def _clear_scenario_table_edit_marker(
         engine.dispose()
 
 
+class CsvResyncNotNeededError(RuntimeError):
+    """工程库与案例 CSV 之间没有待同步差异时拒绝重新同步（避免覆盖案例目录的手工改动）。"""
+
+
+def get_csv_sync_states(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> dict[str, dict[str, Any]]:
+    """查询某场景各表持久化的「CSV 回写失败待同步」状态。
+
+    返回 ``{表名: {pending, error, attempt_count, first_failed_at, last_attempt_at}}``；
+    无待同步状态的表不出现在结果中（P3.2 Slice C2：有行即待同步）。
+    """
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = session.scalar(
+                select(ScenarioRow).where(
+                    ScenarioRow.project_id == project_id,
+                    (ScenarioRow.scenario_id == scenario_id) | (ScenarioRow.scenario_name == scenario_id),
+                )
+            )
+            if scen is None:
+                return {}
+            rows = session.scalars(
+                select(ScenarioCsvSyncStateRow).where(ScenarioCsvSyncStateRow.scenario_pk == scen.id)
+            ).all()
+            return {
+                row.table_name: {
+                    "pending": True,
+                    "error": row.error_text,
+                    "attempt_count": int(row.attempt_count or 0),
+                    "first_failed_at": row.first_failed_at.isoformat() if row.first_failed_at else None,
+                    "last_attempt_at": row.last_attempt_at.isoformat() if row.last_attempt_at else None,
+                }
+                for row in rows
+            }
+    finally:
+        engine.dispose()
+
+
+def _persisted_csv_sync_fields(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+) -> dict[str, Any]:
+    """按持久化状态返回 ``csv_sync_pending`` / ``csv_sync_error``（无待同步状态时为 False / None）。"""
+    state = get_csv_sync_states(db_url_or_path, project_id, scenario_id).get(table_name)
+    if state is None:
+        return {"csv_sync_pending": False, "csv_sync_error": None}
+    return {"csv_sync_pending": True, "csv_sync_error": state.get("error")}
+
+
+def _record_csv_sync_failure(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+    error_text: str | None,
+) -> None:
+    """写入/更新「CSV 回写失败待同步」状态（独立小事务；重复失败时次数递增、保留首次失败时间）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = session.scalar(
+                select(ScenarioRow).where(
+                    ScenarioRow.project_id == project_id,
+                    (ScenarioRow.scenario_id == scenario_id) | (ScenarioRow.scenario_name == scenario_id),
+                )
+            )
+            if scen is None:
+                return
+            row = session.scalar(
+                select(ScenarioCsvSyncStateRow).where(
+                    ScenarioCsvSyncStateRow.scenario_pk == scen.id,
+                    ScenarioCsvSyncStateRow.table_name == table_name,
+                )
+            )
+            now = datetime.now()
+            if row is None:
+                session.add(
+                    ScenarioCsvSyncStateRow(
+                        scenario_pk=scen.id,
+                        table_name=table_name,
+                        error_text=error_text,
+                        attempt_count=1,
+                        first_failed_at=now,
+                        last_attempt_at=now,
+                    )
+                )
+            else:
+                row.error_text = error_text
+                row.attempt_count = int(row.attempt_count or 0) + 1
+                row.last_attempt_at = now
+            session.commit()
+    finally:
+        engine.dispose()
+
+
+def _clear_csv_sync_state(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+) -> None:
+    """CSV 与工程库已一致后清除待同步状态（独立小事务；清除失败只会让状态保守残留）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = session.scalar(
+                select(ScenarioRow).where(
+                    ScenarioRow.project_id == project_id,
+                    (ScenarioRow.scenario_id == scenario_id) | (ScenarioRow.scenario_name == scenario_id),
+                )
+            )
+            if scen is None:
+                return
+            session.execute(
+                delete(ScenarioCsvSyncStateRow).where(
+                    ScenarioCsvSyncStateRow.scenario_pk == scen.id,
+                    ScenarioCsvSyncStateRow.table_name == table_name,
+                )
+            )
+            session.commit()
+    finally:
+        engine.dispose()
+
+
+def resync_scenario_table_csv(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+) -> dict[str, Any]:
+    """把工程库当前数据重新回写案例 CSV（**不改动工程库业务数据**），用于交接恢复。
+
+    - 仅支持配置了 CSV 映射的 16 张主数据表；Q8-A 独立表无 CSV 映射，直接拒绝；
+    - 仅在存在待同步差异（「库内已改、CSV 未回写」标记或待同步状态）时允许，
+      否则抛 :class:`CsvResyncNotNeededError`，避免覆盖案例目录中的手工改动；
+    - 复用保存链路的只读门禁与原子写盘：未登记列无法按主键对齐时整体拒绝，CSV 与库均不变；
+    - 写盘失败时更新持久化状态（次数 + 错误文本），成功后清除标记与待同步状态。
+    """
+    if table_name not in _BINDING_MAP:
+        raise ValueError(f"未知表名: {table_name}")
+    if not SCENARIO_TABLE_CSV_FILES.get(table_name):
+        raise ValueError(f"表 {table_name} 未配置 CSV 映射")
+
+    row_cls, cols = _BINDING_MAP[table_name]
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            proj = session.get(ProjectRow, project_id)
+            if proj is None:
+                raise KeyError(f"未找到工程: {project_id}")
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            target_csv = _resolve_safe_base_csv_path(proj.case_dir, table_name)
+            has_marker = session.scalar(
+                select(ScenarioTableEditRow.id).where(
+                    ScenarioTableEditRow.scenario_pk == scen.id,
+                    ScenarioTableEditRow.table_name == table_name,
+                )
+            )
+            has_state = session.scalar(
+                select(ScenarioCsvSyncStateRow.id).where(
+                    ScenarioCsvSyncStateRow.scenario_pk == scen.id,
+                    ScenarioCsvSyncStateRow.table_name == table_name,
+                )
+            )
+            db_rows = session.scalars(
+                select(row_cls).where(row_cls.scenario_pk == scen.id).order_by(row_cls.id)  # type: ignore[attr-defined]
+            ).all()
+            db_df = pd.DataFrame(
+                [{col: _sanitize_scalar(getattr(r, col)) for col in cols} for r in db_rows],
+                columns=cols,
+            )
+    finally:
+        engine.dispose()
+
+    if has_marker is None and has_state is None:
+        raise CsvResyncNotNeededError(
+            f"表 {table_name} 没有待同步差异（工程库与案例 CSV 已一致），无需重新同步"
+        )
+
+    # 提交前只做只读门禁：未登记列无法按主键对齐时整体拒绝（CSV 与工程库均不变）
+    out_df = _merge_unregistered_csv_columns(target_csv, db_df, table_name)
+
+    warnings: list[str] = []
+    written_csv_path: str | None = None
+    csv_sync_error: str | None = None
+    try:
+        _atomic_write_csv(target_csv, out_df)
+        written_csv_path = str(target_csv)
+    except Exception as exc:  # noqa: BLE001 - 写盘失败必须转为可恢复的待同步状态
+        csv_sync_error = f"案例 CSV 回写失败，工程库未变但 CSV 待同步：{exc}"
+        try:
+            _record_csv_sync_failure(db_url_or_path, project_id, scenario_id, table_name, csv_sync_error)
+        except Exception as state_exc:  # noqa: BLE001 - 状态落库失败不得影响已返回的保存结果
+            warnings.append(f"待同步状态落库失败（可重新同步一次以重试）：{state_exc}")
+
+    marker_cleared = False
+    if written_csv_path is not None:
+        try:
+            _clear_scenario_table_edit_marker(db_url_or_path, project_id, scenario_id, table_name)
+            marker_cleared = True
+        except Exception as exc:  # noqa: BLE001 - 数据已一致，仅标记残留
+            csv_sync_error = f"案例 CSV 已回写，但清除未同步标记失败（可重新同步一次以清除）：{exc}"
+        try:
+            _clear_csv_sync_state(db_url_or_path, project_id, scenario_id, table_name)
+        except Exception as exc:  # noqa: BLE001 - 数据已一致，仅状态保守残留
+            warnings.append(f"CSV 已回写，但清除待同步状态失败（可重新同步一次以清除）：{exc}")
+
+    if csv_sync_error is not None:
+        warnings = [*warnings, csv_sync_error]
+
+    return {
+        "valid": True,
+        "saved": False,  # 本操作不改动工程库业务数据，只回写案例 CSV 与同步状态
+        "dry_run": False,
+        "table_name": table_name,
+        "row_count": int(len(db_df)),
+        "errors": [],
+        "warnings": warnings,
+        "written_csv_path": written_csv_path,
+        "locally_edited": not marker_cleared,
+        "csv_sync_pending": written_csv_path is None,
+        "csv_sync_error": csv_sync_error,
+    }
+
+
 def update_scenario_table_in_db(
     db_url_or_path: str | Path,
     project_id: str,
@@ -853,8 +1085,7 @@ def update_scenario_table_in_db(
             "row_count": len(rows),
             "locally_edited": table_name in get_locally_edited_tables(db_url_or_path, project_id, scenario_id),
             "written_csv_path": None,
-            "csv_sync_pending": False,
-            "csv_sync_error": None,
+            **_persisted_csv_sync_fields(db_url_or_path, project_id, scenario_id, table_name),
         }
 
     if dry_run:
@@ -868,8 +1099,7 @@ def update_scenario_table_in_db(
             "row_count": int(len(coerced_df)),
             "locally_edited": table_name in get_locally_edited_tables(db_url_or_path, project_id, scenario_id),
             "written_csv_path": None,
-            "csv_sync_pending": False,
-            "csv_sync_error": None,
+            **_persisted_csv_sync_fields(db_url_or_path, project_id, scenario_id, table_name),
         }
 
     row_cls, cols = _BINDING_MAP[table_name]
@@ -916,24 +1146,43 @@ def update_scenario_table_in_db(
     finally:
         engine.dispose()
 
-    # 提交之后才写盘：写盘失败不得回滚已提交的库内数据，只保留“待同步”标记
+    # 提交之后才写盘：写盘失败不得回滚已提交的库内数据，只保留“待同步”标记与待同步状态
     written_csv_path: str | None = None
     marker_cleared = False
     csv_sync_error: str | None = None
+    state_pending: bool | None = None  # None 表示需按持久化状态回读
+    extra_warnings: list[str] = []
     if write_back_csv and target_csv is not None and pending_out_df is not None:
         try:
             _atomic_write_csv(target_csv, pending_out_df)
             written_csv_path = str(target_csv)
         except Exception as exc:  # noqa: BLE001 - 写盘失败必须转为可恢复的待同步状态
             csv_sync_error = f"案例 CSV 回写失败，工程库已保存但 CSV 待同步：{exc}"
+            state_pending = True
+            try:
+                _record_csv_sync_failure(db_url_or_path, project_id, scenario_id, table_name, csv_sync_error)
+            except Exception as state_exc:  # noqa: BLE001 - 状态落库失败不得影响已提交的库内数据
+                extra_warnings.append(f"待同步状态落库失败（可重新保存一次以重试）：{state_exc}")
         if written_csv_path is not None:
             try:
                 _clear_scenario_table_edit_marker(db_url_or_path, project_id, scenario_id, table_name)
                 marker_cleared = True
             except Exception as exc:  # noqa: BLE001 - 数据已一致，仅标记残留
                 csv_sync_error = f"案例 CSV 已回写，但清除未同步标记失败（可重新保存一次以清除）：{exc}"
+            try:
+                _clear_csv_sync_state(db_url_or_path, project_id, scenario_id, table_name)
+                state_pending = False
+            except Exception as exc:  # noqa: BLE001 - 数据已一致，仅状态保守残留
+                extra_warnings.append(f"CSV 已回写，但清除待同步状态失败（可重新保存一次以清除）：{exc}")
+                state_pending = None
 
-    warnings = report.warning_messages()
+    if state_pending is None:
+        persisted = _persisted_csv_sync_fields(db_url_or_path, project_id, scenario_id, table_name)
+        state_pending = bool(persisted["csv_sync_pending"])
+        if csv_sync_error is None:
+            csv_sync_error = persisted["csv_sync_error"]
+
+    warnings = [*report.warning_messages(), *extra_warnings]
     if csv_sync_error is not None:
         warnings = [*warnings, csv_sync_error]
 
@@ -947,7 +1196,7 @@ def update_scenario_table_in_db(
         "row_count": int(len(coerced_df)),
         "locally_edited": not marker_cleared,
         "written_csv_path": written_csv_path,
-        "csv_sync_pending": bool(write_back_csv and written_csv_path is None),
+        "csv_sync_pending": bool(state_pending),
         "csv_sync_error": csv_sync_error,
     }
 

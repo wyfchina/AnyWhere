@@ -575,6 +575,29 @@ class ScenarioTableEditRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class ScenarioCsvSyncStateRow(Base):
+    """记录某场景某表「CSV 回写失败待同步」的持久化状态（``scenario_csv_sync_states``）。
+
+    - **有行即待同步**：仅在 CSV 写盘失败（含重试仍失败）时写入/更新，回写成功后整行删除；
+    - 与 ``scenario_table_edits``（库内已改、CSV 未回写）语义互补：后者覆盖「用户选择不回写」，
+      本表只覆盖「尝试回写但失败」，因此可跨进程、跨交接如实展示失败原因与重试次数；
+    - 供 P3.3 运行前硬门禁按「存在待同步状态即禁止启动」判定（Slice D）。
+    """
+
+    __tablename__ = "scenario_csv_sync_states"
+    __table_args__ = (UniqueConstraint("scenario_pk", "table_name", name="uq_scen_csv_sync_state"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    table_name: Mapped[str] = mapped_column(String(64), index=True)
+    error_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=1)
+    first_failed_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    last_attempt_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
 class GovernanceReviewRow(Base):
     """分权式 AI 异常诊断、合规审计与前提证伪审查记录（``governance_reviews``）。"""
 

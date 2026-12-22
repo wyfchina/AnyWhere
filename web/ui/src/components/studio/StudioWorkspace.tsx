@@ -112,8 +112,16 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
 
   // ---- 校验与同步状态 ----
   const [report, setReport] = useState<InputValidationReport | null>(null)
-  const [csvSyncPending, setCsvSyncPending] = useState<boolean>(false)
-  const [csvSyncError, setCsvSyncError] = useState<string | null>(null)
+  /**
+   * 保存响应的本地快路径：汇总刷新前先反映本次结果，汇总刷新后以持久化状态为准
+   * （Slice C2：待同步状态已落库，跨进程与交接不丢失）。
+   */
+  const [localSync, setLocalSync] = useState<{
+    table: string
+    pending: boolean
+    error: string | null
+    at: number
+  } | null>(null)
 
   // ---- 抽屉与定位 ----
   const [selectedRowIndex, setSelectedRowIndex] = useState<number | null>(null)
@@ -135,6 +143,17 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
   )
   const isDbTable = summaryReady && summaryEntry?.db_editable === true
   const capability = capabilityOf(summaryEntry)
+  /** Slice C2：持久化的「CSV 回写失败待同步」状态（汇总如实返回） */
+  const persistedSyncPending = summaryEntry?.csv_sync_pending ?? false
+  const persistedSyncError = summaryEntry?.csv_sync_error ?? null
+  const csvSyncAttempts = summaryEntry?.csv_sync_attempts ?? 0
+  const csvSyncLastAttemptAt = summaryEntry?.csv_sync_last_attempt_at ?? null
+  const useLocalSync =
+    localSync !== null &&
+    localSync.table === tableName &&
+    localSync.at >= (summaryQuery.dataUpdatedAt ?? 0)
+  const csvSyncPending = useLocalSync ? localSync.pending : persistedSyncPending
+  const csvSyncError = useLocalSync ? localSync.error : persistedSyncError
 
   // ---- 表预览（读态分页；编辑态整体加载）----
   const tableQuery = useQuery({
@@ -190,8 +209,6 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
   // ---- 编辑态进入 / 退出 ----
   const clearValidation = useCallback(() => {
     setReport(null)
-    setCsvSyncPending(false)
-    setCsvSyncError(null)
   }, [])
 
   const resetEditor = useCallback(() => {
@@ -416,8 +433,12 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
         return
       }
       if (!res.saved) return
-      setCsvSyncPending(Boolean(res.csv_sync_pending))
-      setCsvSyncError(res.csv_sync_error ?? null)
+      setLocalSync({
+        table: tableName,
+        pending: Boolean(res.csv_sync_pending),
+        error: res.csv_sync_error ?? null,
+        at: Date.now(),
+      })
       if (editMode) {
         const submitted = opts.rows ?? draftRows
         setDraftRows(submitted.map((row) => ({ ...row })))
@@ -468,29 +489,47 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
     },
   })
 
+  /** Slice C2：无本地草稿改动时，直接用工程库当前数据重新回写 CSV（不改动工程库）。 */
+  const resyncMutation = useMutation({
+    mutationFn: () => apiClient.resyncTableCsv(projectId, scenarioId, tableName),
+    onSuccess: (res) => {
+      setLocalSync({
+        table: tableName,
+        pending: Boolean(res.csv_sync_pending),
+        error: res.csv_sync_error ?? null,
+        at: Date.now(),
+      })
+      pushToast(
+        res.csv_sync_pending ? 'info' : 'success',
+        res.csv_sync_pending
+          ? 'CSV 重新回写仍失败，待同步状态已更新（可稍后重试）'
+          : `已从工程库重新回写 CSV（${res.row_count} 行）`,
+      )
+      void qc.invalidateQueries({ queryKey: ['studio-table'] })
+      void qc.invalidateQueries({ queryKey: ['studio-tables-summary'] })
+      void qc.invalidateQueries({ queryKey: ['studio-cross'] })
+      onSaved?.()
+    },
+    onError: (err) => {
+      pushToast('error', err instanceof Error ? err.message : '重新回写失败')
+    },
+  })
+
   const handleRetryCsvSync = async () => {
     if (!isDbTable) return
     if (!hasCsvMapping) {
       pushToast('info', '该表无案例 CSV 映射，无需回写')
       return
     }
-    try {
-      let rows = draftRows
-      if (!editMode) {
-        const full = await apiClient.getTablePreview(projectId, scenarioId, tableName, 0, FULL_LOAD_LIMIT)
-        if (full.total_rows > FULL_LOAD_LIMIT) {
-          pushToast(
-            'error',
-            `该表 ${full.total_rows} 行，超过 ${FULL_LOAD_LIMIT} 行上限，无法整体回写 CSV`,
-          )
-          return
-        }
-        rows = full.rows.map((row) => ({ ...row }))
-      }
-      saveMutation.mutate({ dryRun: false, rows, writeBack: true })
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : '重试回写失败')
+    const hasDraftChanges =
+      editMode && JSON.stringify(draftRows) !== JSON.stringify(originalRows)
+    if (!hasDraftChanges) {
+      // 交接场景：无需原草稿，直接用工程库当前数据重新回写（服务端从库内读取，不改库内数据）
+      resyncMutation.mutate()
+      return
     }
+    // 有本地草稿改动：先保存草稿再回写（保持既有语义，避免用库内旧数据覆盖草稿）
+    saveMutation.mutate({ dryRun: false, rows: draftRows, writeBack: true })
   }
 
   // ---- 校验问题定位 ----
@@ -662,11 +701,18 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
               {isDbTable && (
                 <span className="num text-[11px] text-[var(--text-muted)]">共 {totalRows} 行</span>
               )}
-              {locallyEdited && (
+              {csvSyncPending ? (
+                <span
+                  title={csvSyncError ?? undefined}
+                  className="rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--danger)]"
+                >
+                  CSV 回写失败 · 待同步
+                </span>
+              ) : locallyEdited ? (
                 <span className="rounded bg-[var(--warning-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--warning)]">
                   待回写 CSV
                 </span>
-              )}
+              ) : null}
               {dirtyRowCount > 0 && (
                 <span className="rounded bg-[var(--accent-primary-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-primary)]">
                   未保存 {dirtyRowCount} 行
@@ -1061,7 +1107,10 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
         locallyEdited={locallyEdited}
         csvSyncPending={csvSyncPending}
         csvSyncError={csvSyncError}
-        retrying={saveMutation.isPending}
+        csvSyncAttempts={csvSyncAttempts}
+        csvSyncLastAttemptAt={csvSyncLastAttemptAt}
+        hasDraftChanges={dirtyRowCount > 0}
+        retrying={saveMutation.isPending || resyncMutation.isPending}
         canRetry={isDbTable && hasCsvMapping}
         report={report}
         currentTable={tableName}

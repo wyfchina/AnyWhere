@@ -692,6 +692,11 @@ export interface TablePreviewResponse {
   reference_items?: Record<string, ReferenceItem[]>
   locally_edited?: boolean
   csv_file?: string
+  /** Slice C2：按持久化状态如实返回（有行即待同步） */
+  csv_sync_pending?: boolean
+  csv_sync_error?: string | null
+  csv_sync_attempts?: number
+  csv_sync_last_attempt_at?: string | null
   total_rows: number
   offset: number
   limit: number
@@ -712,8 +717,14 @@ export interface TableSummaryItem {
   in_registry: boolean
   db_editable: boolean
   locally_edited: boolean
-  /** 汇总口径恒为 false：待同步失败状态不落库，仅存在于最近一次保存响应 */
+  /** Slice C2：按持久化状态如实返回（跨进程/交接不丢失） */
   csv_sync_pending: boolean
+  /** Slice C2：最近一次回写失败原因 */
+  csv_sync_error: string | null
+  /** Slice C2：累计失败次数（重试仍失败时递增） */
+  csv_sync_attempts: number
+  /** Slice C2：最近一次尝试时间（ISO 字符串） */
+  csv_sync_last_attempt_at: string | null
   csv_file: string | null
 }
 
@@ -744,10 +755,15 @@ export interface UpdateTableResponse {
   row_count: number
   locally_edited?: boolean
   written_csv_path?: string | null
-  /** P3.1.2：工程库已保存、CSV 回写失败待同步 */
+  /** P3.1.2 / Slice C2：工程库已保存、CSV 回写失败待同步（按持久化状态如实返回） */
   csv_sync_pending?: boolean
-  /** P3.1.2：CSV 回写失败原因 */
+  /** P3.1.2 / Slice C2：CSV 回写失败原因 */
   csv_sync_error?: string | null
+}
+
+/** P3.2 Slice C2：从工程库当前数据重新回写案例 CSV（不改动工程库业务数据）。 */
+export interface ResyncTableResponse extends UpdateTableResponse {
+  table_name: string
 }
 
 export interface EtlCheckResponse {

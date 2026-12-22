@@ -111,6 +111,9 @@ def test_tables_summary_field_contract_and_registry_flags(studio_client) -> None
             "db_editable",
             "locally_edited",
             "csv_sync_pending",
+            "csv_sync_error",
+            "csv_sync_attempts",
+            "csv_sync_last_attempt_at",
             "csv_file",
         }
         assert isinstance(item["row_count"], int)
@@ -118,6 +121,8 @@ def test_tables_summary_field_contract_and_registry_flags(studio_client) -> None
         assert isinstance(item["db_editable"], bool)
         assert isinstance(item["locally_edited"], bool)
         assert isinstance(item["csv_sync_pending"], bool)
+        assert isinstance(item["csv_sync_attempts"], int)
+        assert item["csv_sync_error"] is None or isinstance(item["csv_sync_error"], str)
         assert item["in_registry"] == registry.has_table(item["table_name"])
 
     for table_name in VALID_SCENARIO_TABLES:
@@ -126,8 +131,11 @@ def test_tables_summary_field_contract_and_registry_flags(studio_client) -> None
         assert item["db_editable"] is True
         assert item["row_count"] == int(len(df))
         assert item["csv_file"] == SCENARIO_TABLE_CSV_FILES.get(table_name)
-        # 汇总口径：待同步失败状态不落库，恒为 false
+        # Slice C2：汇总按持久化状态如实返回；干净库没有待同步状态，因此为 false / None / 0
         assert item["csv_sync_pending"] is False
+        assert item["csv_sync_error"] is None
+        assert item["csv_sync_attempts"] == 0
+        assert item["csv_sync_last_attempt_at"] is None
 
     # 行数与单表预览接口保持一致（抽样核对，避免口径漂移）
     for table_name in ("sites", "transport_lanes"):

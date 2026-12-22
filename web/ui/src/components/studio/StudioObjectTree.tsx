@@ -119,14 +119,23 @@ export function StudioObjectTree({
                         className="h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)]"
                       />
                     )}
-                    {entry?.locally_edited && (
+                    {entry?.csv_sync_pending ? (
+                      <span
+                        title={`CSV 回写失败待同步（第 ${entry.csv_sync_attempts} 次）${
+                          entry.csv_sync_error ? `：${entry.csv_sync_error}` : ''
+                        }`}
+                        className="rounded bg-[var(--danger-soft)] px-1 text-[9px] font-medium text-[var(--danger)]"
+                      >
+                        回写失败
+                      </span>
+                    ) : entry?.locally_edited ? (
                       <span
                         title="工程库已改、案例 CSV 未回写"
                         className="rounded bg-[var(--warning-soft)] px-1 text-[9px] font-medium text-[var(--warning)]"
                       >
                         待回写
                       </span>
-                    )}
+                    ) : null}
                     <span title={meta.short}>{meta.dot}</span>
                     {renderCount(entry)}
                   </span>

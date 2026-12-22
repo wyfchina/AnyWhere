@@ -124,7 +124,7 @@
 
 ### 3.2 6 组 13 项业务导航清单
 
-| 分组 | 菜单项（业务名） | 底层表名 | 状态 | 左冻结列 | 专属视图（按需开启） | 右侧条件抽屉与业务提示重点 |
+| 分组 | 菜单项（业务名） | 底层表名 | 目标徽标 | 左冻结列 | 专属视图（按需开启） | 右侧条件抽屉与业务提示重点 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1. 网络与地理** | 站点与设施 | `sites` | 🟢 规范 | 站点编码、站点名称 | 轻量地图定位（点选联动筛选） | 角色/坐标/IANA 时区/装卸月台数；`open_hours_json` 改为**分作业类型起止时间可视化编辑器**；枢纽节点明确提示“不受产线 5 天班次日历约束”；底部展示关联通道/库存/订单数量并一键带筛选跳转 |
 | | 运输通道与运价 | `transport_lanes` | 🟢 规范 | 通道编码、起点、终点 | 起点×终点矩阵（同向多车次角标展开）+ 轻量路线图 | **随 `rate_type` 动态显隐费率字段**（`PER_KG_WITH_MIN` / `FIXED_PER_TRIP` / `DISTANCE_AND_FIXED` 等）；选 `FTL` 时高亮三项容量上限为强必填；内置「单票运费试算」与「GraphHopper 刷新真实路网」按钮（越界/不可达 fail-closed 标红） |
@@ -137,8 +137,10 @@
 | | 产线、加工与换型 | `production_lines`<br>`manufacturing_edges`<br>`changeover_matrix`<br>`production_shift_tiers` | ⚪ 兼容（前3）<br>🔵 规范已登记（第4） | 产线编码 / 起点SKU / `(产线, 期间)` | 顶部**四子页签**：<br>① 产线资源 ② 制造资质边 ③ **SKU×SKU 换型矩阵** ④ **产线班次阶梯与有效产能**（`production_shift_tiers`） | ① 产线抽屉按 **5 天工作制（`5DayWeek`）** 展示周名义产能换算（`日班工时 × 5`）；<br>③ 换型矩阵支持点击格子修改分钟数与费用；<br>④ 班次阶梯按「产线 → 默认行（`DEFAULT`）+ 期间实测行（`2027-01` 等）」展示，带季节徽标（旺季/新品季/淡季/平季）、系数来源（实测/加权融合/缺省）与代表周数（Slice A/B 先展示只读/规划状态，Slice C/D 按 Q8-A 新表开放编辑） |
 | **5. 成本与运力** | 场地费用与库容 | `facility_expenses` | ⚪ 兼容 | 设施站点、费用类型 | 明细网格 | `warehouse_capacities` 标明规划扩展 |
 | | 车队与运力池 | `fleets` | ⚪ 兼容 | 设施站点、车型 | 明细网格 | `transport_capacity_pools` 标明规划扩展 |
-| **6. 情景与扰动** | 情景参数配置 | `scenario_overlay` | 🟢 规范<br>*(Slice D 接通)* | — | 结构化表单（基准 vs 当前情景对比） | 分期需求乘子、库存缩放规则列表、换型时间乘子、路径碳排系数、情景费用 |
+| **6. 情景与扰动** | 情景参数配置 | `scenario_overlay` | 🟢 规范<br>*(目标；Slice D 接通前显示 🔵)* | — | 结构化表单（基准 vs 当前情景对比） | 分期需求乘子、库存缩放规则列表、换型时间乘子、路径碳排系数、情景费用 |
 | | 风险与断供事件 | `events` | ⚪ 兼容 | 事件编码、事件名称 | 明细网格 + 简易时间轴条 | 随 `occurrence_type`（`Date`/`Delay`/`Random`）动态显隐时间窗、延迟天数或发生概率 |
+
+> 「目标徽标」列描述 Slice C/D 全部接通后的状态；**当前实现按接口如实显示**（2026-12-22 确认）。例：`scenario_overlay`（情景参数配置）在 Slice D 接通前显示 🔵 规范已登记 · 待入库接入。
 
 ---
 
@@ -178,7 +180,7 @@
       "db_editable": true,
       "locally_edited": false,
       "csv_sync_pending": false,
-      "csv_file": "base/transport_lanes.csv"
+      "csv_file": "transport_lanes.csv"
     },
     {
       "table_name": "production_shift_tiers",
@@ -192,6 +194,8 @@
   ]
 }
 ```
+
+> `csv_file` 返回案例 `base/` 目录下的**文件名**（不含目录前缀，2026-12-22 确认）；界面在工程视角展示时补 `base/` 前缀，业务视角仅在悬浮提示中给出完整相对路径。`csv_sync_pending` 当前不落库、汇总恒为 `false`，「待回写」依据 `locally_edited` 派生（是否持久化见 Slice C 决策）。
 
 ### 5.2 Slice B 扩展：`GET /api/projects/{project_id}/scenarios/{scenario_id}/tables/{table_name}`
 **保留**原有 `reference_options: Record<string, string[]>` 向后兼容，**增量追加** `reference_items`：

@@ -41,6 +41,7 @@ from engine.storage.models import (
     InterplantDcFlowRow,
     InventoryPolicyAssignmentRow,
     InventoryPolicyExtensionRow,
+    InventoryPolicyFloorRow,
     InventoryPolicyRow,
     InventoryPolicyTemplateRow,
     LastmileScheduleRow,
@@ -422,7 +423,16 @@ def sync_case_to_db(
 INVENTORY_POLICY_EXTENSIONS_TABLE = "inventory_policy_extensions"
 INVENTORY_POLICY_ASSIGNMENTS_TABLE = "inventory_policy_assignments"
 INVENTORY_POLICY_TEMPLATES_TABLE = "inventory_policy_templates"
+INVENTORY_POLICY_FLOORS_TABLE = "inventory_policy_floors"
 RUN_POLICY_SNAPSHOTS_TABLE = "run_policy_snapshots"
+
+_POLICY_FLOOR_COLUMNS: tuple[str, ...] = (
+    "facility_id",
+    "sku_id",
+    "min_stock_floor",
+    "source",
+    "notes",
+)
 
 _POLICY_EXTENSION_COLUMNS: tuple[str, ...] = (
     "facility_id",
@@ -621,6 +631,32 @@ def load_inventory_policy_templates(
         engine.dispose()
 
 
+def load_inventory_policy_floors(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> list[dict[str, Any]]:
+    """读取某情景的显式最低库存保底行（无行时返回空列表）。
+
+    保底只能由用户显式录入，系统不做迁移回填，因此旧案例恒为空列表。
+    """
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            rows = session.scalars(
+                select(InventoryPolicyFloorRow)
+                .where(InventoryPolicyFloorRow.scenario_pk == scen.id)
+                .order_by(
+                    InventoryPolicyFloorRow.facility_id,
+                    InventoryPolicyFloorRow.sku_id,
+                )
+            ).all()
+            return [{col: getattr(r, col) for col in _POLICY_FLOOR_COLUMNS} for r in rows]
+    finally:
+        engine.dispose()
+
+
 def save_run_policy_snapshot(
     db_url_or_path: str | Path,
     *,
@@ -689,10 +725,10 @@ def load_inventory_policy_config(
     project_id: str,
     scenario_id: str,
 ) -> dict[str, Any]:
-    """一次性读取某情景的库存策略配置（扩展行 / 分配行 / 模板库），供继承解析器使用。
+    """一次性读取某情景的库存策略配置（扩展行 / 分配行 / 模板库 / 保底行），供继承解析器使用。
 
-    返回 ``{"extensions": [...], "assignments": [...], "templates": [...]}``；
-    三张表都为空时返回空列表，调用方据此跳过计划构建（等价于旧行为，旧案例结果不变）。
+    返回 ``{"extensions": [...], "assignments": [...], "templates": [...], "floors": [...]}``；
+    四张表都为空时返回空列表，调用方据此跳过计划构建（等价于旧行为，旧案例结果不变）。
     """
     engine = init_project_db(db_url_or_path)
     try:
@@ -723,6 +759,14 @@ def load_inventory_policy_config(
                     InventoryPolicyTemplateRow.version,
                 )
             ).all()
+            floor_rows = session.scalars(
+                select(InventoryPolicyFloorRow)
+                .where(InventoryPolicyFloorRow.scenario_pk == scen.id)
+                .order_by(
+                    InventoryPolicyFloorRow.facility_id,
+                    InventoryPolicyFloorRow.sku_id,
+                )
+            ).all()
             return {
                 "extensions": [
                     {col: getattr(r, col) for col in _POLICY_EXTENSION_COLUMNS} for r in ext_rows
@@ -732,6 +776,9 @@ def load_inventory_policy_config(
                 ],
                 "templates": [
                     {col: getattr(r, col) for col in _POLICY_TEMPLATE_COLUMNS} for r in tpl_rows
+                ],
+                "floors": [
+                    {col: getattr(r, col) for col in _POLICY_FLOOR_COLUMNS} for r in floor_rows
                 ],
             }
     finally:

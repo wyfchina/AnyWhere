@@ -18,6 +18,9 @@ class ReplenishmentPolicy(Protocol):
     ``order_qty`` / ``min_batch`` 为 P3.2 Slice C3-2 新增的可选参数：
     - ``order_qty``：独立订货批量（仅 (R,Q) 适用，Q3「独立批量优先」）；``None`` 表示沿用推导值；
     - ``min_batch``：最小生产批量，实际下单量向上取整到其整数倍（仅独立批量路径生效）。
+
+    ``min_stock_floor`` 为 P3.2 Slice C3-2b 新增：显式最低库存保底，**仅 DOS 在缺少需求依据
+    （零需求）时生效**，补到保底值即止；0 表示未配置（此时按 Q4 不补货并标注依据缺失）。
     """
 
     def compute_order_qty(
@@ -31,6 +34,7 @@ class ReplenishmentPolicy(Protocol):
         *,
         order_qty: float | None = None,
         min_batch: float = 1.0,
+        min_stock_floor: float = 0.0,
     ) -> float: ...
 
 
@@ -48,9 +52,10 @@ class SsReplenishmentPolicy:
         *,
         order_qty: float | None = None,
         min_batch: float = 1.0,
+        min_stock_floor: float = 0.0,
     ) -> float:
-        # 独立批量仅 (R,Q) 适用（Q3），(s,S) 忽略该参数
-        del order_qty, min_batch
+        # 独立批量仅 (R,Q) 适用（Q3），(s,S) 忽略该参数；保底仅 DOS 零需求生效
+        del order_qty, min_batch, min_stock_floor
         if S_level <= 0.0 and s_level <= 0.0:
             return max(0.0, -inv_pos)
         if inv_pos <= s_level + 1e-9:
@@ -73,7 +78,10 @@ class RqReplenishmentPolicy:
         *,
         order_qty: float | None = None,
         min_batch: float = 1.0,
+        min_stock_floor: float = 0.0,
     ) -> float:
+        # 保底仅 DOS 零需求生效，(R,Q) 忽略该参数
+        del min_stock_floor
         if S_level <= 0.0 and s_level <= 0.0:
             return max(0.0, -inv_pos)
         rop = s_level
@@ -116,12 +124,23 @@ class DosReplenishmentPolicy:
         *,
         order_qty: float | None = None,
         min_batch: float = 1.0,
+        min_stock_floor: float = 0.0,
     ) -> float:
         # 独立批量仅 (R,Q) 适用（Q3），DOS 忽略该参数
-        del order_qty, min_batch
+        del order_qty
         if avg_daily_demand <= DOS_MIN_DEMAND_EPS:
-            # Q4：零需求不补货（缺少需求依据），不再隐式回退到 (s,S) 静态行为。
-            # 业务若需保底库存，应另加显式的最低库存保底参数（本期不实现）。
+            # Q4：缺少需求依据时不再隐式回退到 (s,S) 静态行为。
+            if min_stock_floor > 0.0:
+                # ③ 显式最低库存保底：库存位置低于保底值即补到保底值（按最小生产批量取整），
+                # 绝不读取基础行的 s / S，避免回到隐式保底。
+                if inv_pos <= min_stock_floor + 1e-9:
+                    raw = max(0.0, min_stock_floor - inv_pos)
+                    mb = float(min_batch or 1.0)
+                    if mb > 1.0:
+                        raw = math.ceil(raw / mb - 1e-9) * mb
+                    return raw
+                return 0.0
+            # 未配置保底：不补货，由内核标注「缺少需求依据，未触发」
             return 0.0
         dyn_rop = max(0.25 * s_level, avg_daily_demand * (self.rop_days + lead_time_days))
         dyn_target = max(dyn_rop * 1.25, avg_daily_demand * (self.target_days + lead_time_days))

@@ -743,7 +743,7 @@ INVENTORY_REVIEW_MODES: tuple[str, ...] = ("continuous", "periodic")
 #: 策略分配作用域：情景运行级兜底 / 全局默认 / 站点默认
 INVENTORY_ASSIGNMENT_SCOPES: tuple[str, ...] = ("run_fallback", "global_default", "site_default")
 
-#: 取值来源标记：用户录入 / 旧版迁移 / 旧版迁移未确认 / 推导值 / 继承 / 模板
+#: 取值来源标记：用户录入 / 旧版迁移 / 旧版迁移未确认 / 推导值 / 继承 / 模板 / 未配置
 INVENTORY_VALUE_SOURCES: tuple[str, ...] = (
     "user_entered",
     "migrated",
@@ -751,6 +751,7 @@ INVENTORY_VALUE_SOURCES: tuple[str, ...] = (
     "derived",
     "inherited",
     "template",
+    "not_configured",
 )
 
 #: 迁移写入的来源标记（旧 s 拆为「再订货点 + 安全库存」，安全库存缺省 0 且未确认）
@@ -758,6 +759,8 @@ MIGRATED_REORDER_POINT_SOURCE: str = "migrated"
 MIGRATED_SAFETY_STOCK_SOURCE: str = "migrated_unconfirmed"
 DERIVED_ORDER_QTY_SOURCE: str = "derived"
 INHERITED_POLICY_SOURCE: str = "inherited"
+#: 显式最低库存保底未配置时的来源标记（保底只能由用户显式录入，系统绝不隐式生成）
+NO_FLOOR_SOURCE: str = "not_configured"
 
 
 # ---------------------------------------------------------------------------
@@ -944,4 +947,5 @@ __all__ = [
     "MIGRATED_SAFETY_STOCK_SOURCE",
     "DERIVED_ORDER_QTY_SOURCE",
     "INHERITED_POLICY_SOURCE",
+    "NO_FLOOR_SOURCE",
 ]

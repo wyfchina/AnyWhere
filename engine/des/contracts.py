@@ -140,6 +140,9 @@ class SingleRepResult:
     carrying_cost_safety_stock: float = 0.0
     dos_zero_demand_skipped: int = 0
     dos_zero_demand_pairs: list[str] = field(default_factory=list)
+    # --- P3.2 Slice C3-2b：缺少需求依据但按显式最低库存保底补货 ---
+    dos_floor_orders: int = 0
+    dos_floor_pairs: list[str] = field(default_factory=list)
     policy_clamped_pairs: list[str] = field(default_factory=list)
 
 

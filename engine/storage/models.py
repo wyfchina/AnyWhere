@@ -710,6 +710,35 @@ class InventoryPolicyExtensionRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class InventoryPolicyFloorRow(Base):
+    """显式最低库存保底（``inventory_policy_floors``，P3.2 Slice C3-2b）。
+
+    - 只在「缺少需求依据」（DOS 零需求）时生效：库存位置低于保底值即补到保底值，
+      不再隐式回退到基础行的 ``safety_stock_s`` / ``target_max_S``；
+    - **只能由用户显式录入**（``source`` 默认 ``user_entered``）：系统绝不隐式生成，
+      也不做迁移回填，因此旧案例行为不受影响；
+    - 保底**不会激活**既无基础行、也无其他配置的组合（Q2 红线）；
+    - 与既有 16 张表零 DDL，按（情景, 站点, 产品）唯一。
+    """
+
+    __tablename__ = "inventory_policy_floors"
+    __table_args__ = (
+        UniqueConstraint("scenario_pk", "facility_id", "sku_id", name="uq_inv_policy_floor"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    facility_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str] = mapped_column(String(128))
+    min_stock_floor: Mapped[float] = mapped_column(Float, default=0.0)
+    source: Mapped[str] = mapped_column(String(24), default="user_entered")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
 class RunPolicySnapshotRow(Base):
     """运行记录当时生效的库存策略解析快照（``run_policy_snapshots``）。
 

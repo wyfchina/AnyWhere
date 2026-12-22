@@ -52,6 +52,7 @@ RESOLVED_FIELDS: tuple[str, ...] = (
     "dos_target_days",
     "dos_rop_days",
     "safety_stock",
+    "min_stock_floor",
 )
 
 #: 扩展行按字段提供的来源标记列（其余字段回落到行级 ``source`` / ``user_entered``）
@@ -163,6 +164,8 @@ class PairPolicy:
     activated_by_default: bool
     explicit_review: bool
     configured: bool
+    #: 显式最低库存保底（仅在「缺少需求依据」即 DOS 零需求时生效；0 表示未配置）
+    min_stock_floor: float = 0.0
     field_levels: dict[str, str] = field(default_factory=dict)
     value_sources: dict[str, str] = field(default_factory=dict)
     template_code: str = ""
@@ -183,6 +186,7 @@ class PairPolicy:
             "dos_target_days": self.dos_target_days,
             "dos_rop_days": self.dos_rop_days,
             "safety_stock": self.safety_stock,
+            "min_stock_floor": self.min_stock_floor,
             "active": self.active,
             "has_base_row": self.has_base_row,
             "activated_by_default": self.activated_by_default,
@@ -233,6 +237,7 @@ class PolicyResolver:
         extensions: Any = None,
         assignments: Any = None,
         templates: Any = None,
+        floors: Any = None,
         run_defaults: RunLevelDefaults | None = None,
     ) -> None:
         self._run_defaults = run_defaults or RunLevelDefaults()
@@ -261,6 +266,12 @@ class PolicyResolver:
             self._templates[(code, version)] = row
             if bool(row.get("is_current")):
                 self._template_current[code] = version
+
+        self._floors: dict[tuple[str, str], dict[str, Any]] = {}
+        for row in _as_records(floors):
+            key = (_to_str(row.get("facility_id")) or "", _to_str(row.get("sku_id")) or "")
+            if key[0] and key[1]:
+                self._floors[key] = row
 
         self._used_templates: set[tuple[str, int]] = set()
         self._notes: list[str] = []
@@ -388,6 +399,16 @@ class PolicyResolver:
             ),
         )
 
+        # 显式最低库存保底（③）：只能由用户显式录入，按（站点, 产品）独立配置；
+        # 不参与「站点默认 / 全局默认 / 运行级兜底」继承，也**不会激活**无基础行组合（Q2 红线）。
+        floor_row = self._floors.get(key)
+        if floor_row is not None:
+            floor_val = _to_float(floor_row.get("min_stock_floor"))
+            if floor_val is not None:
+                floor_src = _to_str(floor_row.get("source")) or USER_ENTERED_SOURCE
+                resolved["min_stock_floor"] = (floor_val, LEVEL_INDEPENDENT, floor_src)
+        resolved.setdefault("min_stock_floor", (0.0, LEVEL_BASE_ROW, registry.NO_FLOOR_SOURCE))
+
         field_levels = {f: resolved[f][1] for f in RESOLVED_FIELDS}
         value_sources = {f: resolved[f][2] for f in RESOLVED_FIELDS}
         pair_notes: list[str] = []
@@ -433,6 +454,13 @@ class PolicyResolver:
             pair_notes.append("安全库存为负，已按 0 处理")
             safety_stock = 0.0
 
+        min_stock_floor = _to_float(resolved["min_stock_floor"][0]) or 0.0
+        if min_stock_floor < 0.0:
+            pair_notes.append("最低库存保底为负，已按 0 处理")
+            min_stock_floor = 0.0
+            field_levels["min_stock_floor"] = LEVEL_BASE_ROW
+            value_sources["min_stock_floor"] = registry.NO_FLOOR_SOURCE
+
         dos_target = _to_float(resolved["dos_target_days"][0]) or rd.dos_target_days
         dos_rop = _to_float(resolved["dos_rop_days"][0]) or rd.dos_rop_days
 
@@ -477,6 +505,7 @@ class PolicyResolver:
             dos_target_days=dos_target,
             dos_rop_days=dos_rop,
             safety_stock=safety_stock,
+            min_stock_floor=min_stock_floor,
             active=active,
             has_base_row=bool(has_base_row),
             activated_by_default=activated_by_default,
@@ -506,10 +535,13 @@ def build_policy_plan(
     safety_stock_pairs = 0
     activated_by_default = 0
     independent_field_pairs = 0
+    floor_pairs = 0
 
     for facility_id, sku_id, has_base_row in pairs:
         pol = resolver.resolve_pair(facility_id, sku_id, has_base_row=has_base_row)
         resolved[(facility_id, sku_id)] = pol
+        if pol.min_stock_floor > 0.0:
+            floor_pairs += 1
         if pol.active:
             active_pairs += 1
             counts[pol.field_levels.get("policy_type", LEVEL_BASE_ROW)] += 1
@@ -541,6 +573,7 @@ def build_policy_plan(
             "safety_stock_pairs": safety_stock_pairs,
             "activated_by_default_pairs": activated_by_default,
             "independent_field_pairs": independent_field_pairs,
+            "floor_pairs": floor_pairs,
         }
     )
 

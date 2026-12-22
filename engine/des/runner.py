@@ -307,6 +307,7 @@ def run_des_experiment(
         "other": round(carrying_total - carrying_ss, 2),
     }
     dos_zero_pairs = sorted({p for r in reps for p in r.dos_zero_demand_pairs})[:200]
+    dos_floor_pairs = sorted({p for r in reps for p in r.dos_floor_pairs})[:200]
     clamped_pairs = sorted({p for r in reps for p in r.policy_clamped_pairs})[:200]
     policy_summary: dict[str, Any] = {
         "plan_applied": policy_plan is not None,
@@ -314,6 +315,8 @@ def run_des_experiment(
         "dos_zero_demand_skipped": int(
             round(float(np.mean([r.dos_zero_demand_skipped for r in reps])))
         ),
+        "dos_floor_pairs": dos_floor_pairs,
+        "dos_floor_orders": int(round(float(np.mean([r.dos_floor_orders for r in reps])))),
         "clamped_pairs": clamped_pairs,
     }
     policy_snapshot: dict[str, Any] | None = None

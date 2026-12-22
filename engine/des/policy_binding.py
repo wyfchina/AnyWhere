@@ -36,6 +36,7 @@ class BoundPolicy:
     order_up_to_S: tuple[float | None, ...]
     dos_target_days: tuple[float, ...]
     dos_rop_days: tuple[float, ...]
+    min_stock_floor: tuple[float, ...]
     plan: PolicyPlan | None
 
 
@@ -56,6 +57,7 @@ def build_plan_for_network(
         extensions=cfg.get("extensions"),
         assignments=cfg.get("assignments"),
         templates=cfg.get("templates"),
+        floors=cfg.get("floors"),
         run_defaults=run_defaults,
     )
     return build_policy_plan(resolver, pairs)
@@ -81,6 +83,7 @@ def bind_policy_plan(
     order_up_to_S: list[float | None] = [None] * total
     dos_target_days: list[float] = [rd.dos_target_days] * total
     dos_rop_days: list[float] = [rd.dos_rop_days] * total
+    min_stock_floor: list[float] = [0.0] * total
 
     if plan is not None:
         for si in range(net.n_sites):
@@ -99,6 +102,7 @@ def bind_policy_plan(
                 order_up_to_S[idx] = pol.order_up_to_S
                 dos_target_days[idx] = pol.dos_target_days
                 dos_rop_days[idx] = pol.dos_rop_days
+                min_stock_floor[idx] = pol.min_stock_floor
 
     return BoundPolicy(
         active=tuple(active),
@@ -111,5 +115,6 @@ def bind_policy_plan(
         order_up_to_S=tuple(order_up_to_S),
         dos_target_days=tuple(dos_target_days),
         dos_rop_days=tuple(dos_rop_days),
+        min_stock_floor=tuple(min_stock_floor),
         plan=plan,
     )

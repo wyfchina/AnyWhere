@@ -94,6 +94,7 @@ def run_single_replication(
     pair_explicit_review = list(bound.explicit_review)
     pair_order_qty = list(bound.order_qty)
     pair_safety_stock = list(bound.safety_stock)
+    pair_min_floor = list(bound.min_stock_floor)
     policy_clamped_pairs: list[str] = []
     if policy_plan is not None:
         for idx in range(total_pairs):
@@ -112,6 +113,8 @@ def run_single_replication(
 
     # DOS 零需求不补货（Q4）的运行期标注
     dos_zero_state: dict[str, Any] = {"skipped": 0, "pairs": set()}
+    # ③ 显式最低库存保底生效（缺少需求依据但按保底补货）的运行期标注，与「未触发」区分
+    dos_floor_state: dict[str, Any] = {"orders": 0, "pairs": set()}
 
     ss_policy_obj = SsReplenishmentPolicy()
     rq_policy_obj = RqReplenishmentPolicy()
@@ -841,8 +844,14 @@ def run_single_replication(
         pidx = site_idx * n_skus + sku_idx
         if not pair_active[pidx] and extra_demand <= 0.0:
             return
-        if pair_policy_type[pidx] == "dos" and net.avg_daily_demand[pidx] <= DOS_MIN_DEMAND_EPS:
-            # Q4：DOS 零需求不补货，并标注「缺少需求依据，未触发」（不再隐式回退到 (s,S)）
+        no_demand_basis = (
+            pair_policy_type[pidx] == "dos"
+            and net.avg_daily_demand[pidx] <= DOS_MIN_DEMAND_EPS
+        )
+        floor_v = pair_min_floor[pidx]
+        if no_demand_basis and floor_v <= 0.0:
+            # Q4：DOS 零需求且未配置显式保底 → 不补货，并标注「缺少需求依据，未触发」
+            #（不再隐式回退到 (s,S)）
             dos_zero_state["skipped"] = int(dos_zero_state["skipped"]) + 1
             dos_zero_state["pairs"].add(f"{net.site_ids[site_idx]}/{net.sku_ids[sku_idx]}")
             return
@@ -870,8 +879,13 @@ def run_single_replication(
             batch_size=batch_size,
             order_qty=pair_order_qty[pidx],
             min_batch=batch_size,
+            min_stock_floor=floor_v,
         )
         if qty_to_ord > EPS:
+            if no_demand_basis:
+                # ③ 缺少需求依据但按显式保底补货：与「未触发」区分标注
+                dos_floor_state["orders"] = int(dos_floor_state["orders"]) + 1
+                dos_floor_state["pairs"].add(f"{net.site_ids[site_idx]}/{net.sku_ids[sku_idx]}")
             _request_interplant_supply(site_idx, sku_idx, qty_to_ord, now_h, now_h + 72.0)
 
     def _fulfill_customer_order(oi_idx: int, dc_idx: int, now_h: float) -> None:
@@ -1440,5 +1454,7 @@ def run_single_replication(
         carrying_cost_safety_stock=round(carrying_cost_safety_stock, 2),
         dos_zero_demand_skipped=int(dos_zero_state["skipped"]),
         dos_zero_demand_pairs=sorted(dos_zero_state["pairs"])[:200],
+        dos_floor_orders=int(dos_floor_state["orders"]),
+        dos_floor_pairs=sorted(dos_floor_state["pairs"])[:200],
         policy_clamped_pairs=sorted(policy_clamped_pairs)[:200],
     )

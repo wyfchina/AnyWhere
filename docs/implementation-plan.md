@@ -443,3 +443,25 @@
 * **已知限制**：`inventory_policy_extensions` 未补 `order_up_to_S` / `dos_target_days` / `dos_rop_days` 列（保持存储冻结），独立内联 (s,S) 的 S 目前无法表达；`/des/optimize`、`/des/variation`、`/des/risk-analysis`、`/des/compare-scenarios` 本轮未接入按组合计划；`safety_stock_mean` KPI 仍取再订货点均值（守红线，新增字段另计）；三种补货规则的最小同源样例目前只在引擎层（案例目录与 ALX 工作簿版本属 C3-3）；全量测试与 GraphHopper 集成未跑。
 
 * **下一步（待启动）**：C3-3 导出与界面（ALX 仿真导出取消 0.35 × s、Min = 再订货点、Safety stock = 用户填的安全库存、来源标注、按同案例 `bm_t1_single_chain` 重建 ALX 对标基线并新旧并排留证、策略配置表写入接口与界面）。
+
+### P3.2 Slice C3-2b：需求依据补齐（BOM 消耗）+ 显式最低库存保底（2026-12-22）
+
+* **触发与用户拍板**：C3-2 交付后暴露一个业务问题——含 BOM 的案例上 DOS 对工厂原料组合实际不可用（编译期日均需求只沿首选供货路径按**成品**传递，**不含 BOM 消耗**，工厂原料组合日均需求恒为 0，旧口径靠隐式回退 (s,S) 掩盖）。用户拍板「**② 为主、③ 补充**」：② 把 BOM 消耗（含多级）折算进工厂原料 / 半成品组合的日均需求，使 DOS 具备真实需求依据；③ 新增显式最低库存保底参数（零需求组合按保底补货，与「缺少需求依据」标注区分）。本轮是 C3-3 之前插入的一个补丁提交，版本数临时 +1；不改 ALX 导出、不改前端界面。
+
+* **② 需求依据补齐**：`engine/des/compiler.py` 在订单传播之后先快照 `propagated = list(avg_daily)`，再**只在 FACTORY 站点**上从订单驱动的原始需求出发递归展开 BOM（`_BOM_EXPLODE_MAX_DEPTH = 16`，按路径 `seen: frozenset[int]` 做环保护），组件需求累加到同站点组件组合并继续展开其自身 BOM；**不跨站点**传递组件需求；快照避免把上一步折算出的组件需求当作独立需求重复展开。
+
+* **③ 显式最低库存保底**：
+  * 存储：新增独立表 `inventory_policy_floors`（Q8-A 新增表、不动既有 16 张表；列 `id / scenario_pk / facility_id / sku_id / min_stock_floor / source / notes / created_at / updated_at`，唯一约束 `(scenario_pk, facility_id, sku_id)`）；**不做迁移回填、不隐式生成**，保底只能由用户显式录入（`source` 默认 `user_entered`）；该表**不登记**为规范字段模型表，`tables-summary` 与对象树契约不变。
+  * 解析：`min_stock_floor` 作为第 10 个 `RESOLVED_FIELDS` 字段，**仅独立配置级**（不参与站点默认 / 全局默认 / 运行级兜底继承，未配置时来源为 `not_configured`）；**不会激活**无基础行组合（Q2 红线）；负值按 0 并留 note。
+  * 引擎：仅在 **DOS 且日均需求 ≤ `DOS_MIN_DEMAND_EPS`** 时生效——库存位置低于保底值即补到保底值，并按最小生产批量向上取整，**绝不读取基础行 s / S**；未配置保底时保持 Q4「不补货 + 标注缺少需求依据」；(s,S) 与 (R,Q) 忽略保底；有需求依据时保底不介入。
+  * 标注：新增 `dos_floor_pairs` / `dos_floor_orders`，与 `dos_zero_demand_pairs` / `dos_zero_demand_skipped` 区分（前者「按显式保底补货」，后者「缺少需求依据，未触发」）。
+
+* **自动化验证**：新增 `tests/test_p3c3_policy_demand_basis.py`（15 项）；核心回归 11 文件 **145 项**、DES 回归 3 文件 **26 项**、广域回归 5 文件 **20 项** 全部通过（失败 0 / 错误 0 / 跳过 0，退出码 0）；`ruff check` 本轮 11 个改动文件 `All checks passed!`；本轮无前端改动，**未执行 `npm run build`**（不记 PASS）。日志见 `docs/evidence/p3c3/`（说明见 `README-c3-2b.md`）。
+
+* **基线对照（真实执行）**：以 `git worktree` 稀疏检出基线 `e1bf9fa`（C3-2）与当前工作树跑同一案例、同一组配置并逐叶节点比较——`ss` 连续、`rq` 连续、`ss` 7 天周期三组**逐位一致（0 处差异）**；`dos` 连续组 23 处差异，全部来自 ②：工厂原料组合获得真实需求依据后 DOS 恢复补料（订单准时率 0.5 → 1.0、完工 3 → 8 单、产量 387.63 → 1155.5、利润 33591.45 → 107643.1、持有成本 5159.0 → 14238.66），`dos_zero_demand_pairs` 由 `['PLT_01/RM_01']` 变为空。**口径提示**：该组与 C3-1 之前的隐式 (s,S) 回退版（利润 91690.6、持有 20371.72、库存均值 195.79）也不同——现在按真实 BOM 消耗补料，而不再按基础行 s=200 / S=600 备料，库存均值降至 128.19、持有成本下降约 30%，属口径变更而非回归。
+
+* **旧库零破坏验证（真实执行）**：用基线 `e1bf9fa` 的 engine 构建真实旧库副本（37 张表、无保底表），在当前 engine 下完成**升级 / 契约 / 录入交接 / 删表降级**四向验证：保底表按需创建且为 0 行（不回填），既有 37 张表建表 SQL、列集合、行数全程不变，`inventory_policies` 逐行内容摘要不变，`tables-summary` 契约不含保底表，唯一约束拒绝重复行，新建应用实例（模拟交接）后录入仍在，删表后既有功能仍可用且下次访问自愈重建**空表**（删表会丢失保底配置行，回滚前需先备份）。脚本 `docs/evidence/p3c3/verify_floor_table_zero_impact.py` 只操作副本，结束时校验传入案例目录逐文件哈希未变。
+
+* **已知限制**：保底仅独立配置级（未扩展到站点默认 / 全局默认 / 运行级兜底 / 模板，属「先小后大」的取舍）；保底仅对 DOS 零需求组合生效，不对 (s,S) / (R,Q) 或有需求依据的组合生效；② 不跨站点传递组件需求（跨站点半成品供给的组件需求不在本轮范围）；`inventory_policy_floors` 暂无写入接口与界面（属 C3-3）；本轮新增测试使用 `parallel_mode="serial"`，进程池（pickle）路径未单独验证；`inventory_policy_extensions` 仍缺 `order_up_to_S` / `dos_target_days` / `dos_rop_days` 列；`/des/optimize`、`/des/variation`、`/des/risk-analysis`、`/des/compare-scenarios` 仍未接入按组合计划；全量测试与 GraphHopper 集成未跑。
+
+* **下一步（待启动）**：C3-3 导出与界面（ALX 仿真导出取消 0.35 × s、Min = 再订货点、Safety stock = 用户填的安全库存、来源标注、按同案例 `bm_t1_single_chain` 重建 ALX 对标基线并新旧并排留证、策略配置表与保底表的写入接口与界面）。

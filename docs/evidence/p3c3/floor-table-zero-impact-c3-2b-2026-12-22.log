@@ -1,0 +1,32 @@
+旧库来源: C:\Users\吴一帆\AppData\Roaming\LarkShell\aha\users\d8b7a1d281e651080ed9751288866e5c\doubao\.doubao\agent_mode\workspace\.sessions\38460588393170946\agents\m_0cwrKtEKteN\scratch\old_db_e1bf9fa\project.sqlite
+旧库副本: C:\Users\吴一帆\AppData\Local\Temp\p3c2b_floor_efes87tl\project.sqlite
+案例副本: C:\Users\吴一帆\AppData\Local\Temp\p3c2b_floor_efes87tl\cases\bm_t1_single_chain（来源 C:\AI\Anylo\cases\benchmarks\bm_t1_single_chain）
+升级前：共 37 张表，inventory_policy_floors 不存在；全库库存策略行 2
+被测工程 / 情景：bm_t1_single_chain / BM_T1_Baseline
+
+[1/4] 升级：旧库首次访问按需建表，保底表为空（不回填）
+  ✓ inventory_policy_floors 已按需创建，列与预期一致，且为 0 行（系统绝不隐式生成保底）
+  ✓ [升级] 既有 37 张表（含 16 张业务表）：建表 SQL / 列集合 / 行数全部不变
+  ✓ inventory_policies 逐行内容摘要未变
+  ✓ 既有扩展行未被改动：全库 2 行、本情景 2 行
+  ✓ 迁移幂等：再次执行 created=0（扫描情景 1 个）
+  ✓ 读取接口返回空保底：旧案例行为与 C3-2b 之前完全一致
+
+[2/4] 契约：保底表不进入规范字段模型与 tables-summary
+  ✓ tables-summary 契约不变：不含保底表与 4 张策略配置表
+
+[3/4] 录入与交接：用户显式录入保底、唯一约束、跨实例可见
+  ✓ 唯一约束拒绝重复（情景, 站点, 产品）保底行
+  ✓ 读取接口与策略配置聚合均返回该行（来源 user_entered）
+  ✓ 新建应用实例（模拟重启/交接）后保底行仍在
+  ✓ [录入后] 既有 37 张表（含 16 张业务表）：建表 SQL / 列集合 / 行数全部不变
+
+[4/4] 删表降级：DROP 保底表后既有功能仍可用，下次访问按需重建空表
+  ✓ [删表后] 既有 37 张表（含 16 张业务表）：建表 SQL / 列集合 / 行数全部不变
+  ✓ 既有表预览仍 200 且有数据（缺表不阻塞既有功能）
+  ✓ 下次访问按需重建**空表**（自愈）；删表会丢失保底配置行，回滚需先备份
+  ✓ [重建后] 既有 37 张表（含 16 张业务表）：建表 SQL / 列集合 / 行数全部不变
+  ✓ [全程结束] 既有 37 张表（含 16 张业务表）：建表 SQL / 列集合 / 行数全部不变
+  ✓ 传入的案例目录逐文件哈希未变（脚本只写副本）
+
+结论：保底表升级 / 契约 / 录入交接 / 删表降级 四向均通过；既有表全程零 DDL、零行数变化。

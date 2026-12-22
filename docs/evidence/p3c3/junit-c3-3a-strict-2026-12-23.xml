@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="19.770" timestamp="2026-12-23T06:26:26.986377+08:00" hostname="WIN-DVIPDMVBVN8"><testcase classname="tests.test_des_benchmarks" name="test_alx_exporter_benchmark_strict_mode" time="15.305" /></testsuite></testsuites>

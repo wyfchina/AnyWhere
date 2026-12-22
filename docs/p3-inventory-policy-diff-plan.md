@@ -134,3 +134,21 @@
 **待 C3-3 处理**：保底参数在 ALX 侧无等价映射，导出时**不得静默填 0**，需按 §4 第 5 条的做法明确标注「无等价映射」与受影响记录。
 
 **验证**：见 `docs/evidence/p3c3/README-c3-2b.md`（新增单测 15 项；核心回归 145 项、DES 回归 26 项、广域回归 20 项全部通过；基线 `e1bf9fa` 逐叶节点对照；旧库四向零破坏验证）。
+
+## 8. 附录 C3-3a：ALX 导出取值、来源标注与阻断（2026-12-23，用户已拍板）
+
+**用户决策**：取消 `0.35 × s` 且**不保留兼容开关**；Min = 再订货点、Max = 目标上限、Safety stock = **用户填的安全库存**；(R,Q) / DOS 遇到即**阻断导出并列出受影响组合**（fail-closed，不近似成 (s,S)）；C3-3 拆 C3-3a（纯后端）/ C3-3b（接口与界面）分别验收。
+
+**取值来源**：导出行取值全部来自 `engine.inventory_policy` 的继承解析（与 DES 引擎同一套解析结果）；导出无「运行请求」，运行级取模块默认（等价于基础行 (s,S) 语义）；组合枚举与引擎一致（DC + 工厂 × 全部 SKU，`has_base_row` 取自既有 16 表）。
+
+**行集合**（保证无配置时基线工作簿不变）：既有 16 表基础行 ∪ 工厂 × 成品中无基础行的组合（未激活写 `InventoryPolicyOnDemand`，沿用旧行为；被配置激活写 (s,S) 行）∪ 其余被配置激活的组合（DC × 原料、DC × 成品无基础行等，新增能力）。
+
+**阻断（fail-closed）**：① 生效策略为 `rq` / `dos`（ALX 3.4.3 无等价映射，实测见 `docs/evidence/p3c3/alx-inventory-policy-types-c3-3a.md`）；② 显式周期检查（ALX 盘点列语义未实跑核对）；③ 组合已生效但缺少再订货点或目标上限。命中即抛 `AlxPolicyExportBlocked`，**不写工作簿、不写 sidecar**；导出端点返回 **422** 并逐条列出 `facility_id / sku_id / reason`。
+
+**来源标注**：逐值记录取值级别（`independent` / `site_default` / `global_default` / `run_fallback` / `run_config` / `base_row`）与来源标记（`user_entered` / `migrated` / `migrated_unconfirmed` / `derived` / `inherited` / `template` / `not_configured`），写入工作簿旁 `<名称>_policy_sources.csv`（21 列）；**不改动 ALX 工作簿结构**（不加表、不加列），以免影响 ALX 导入。
+
+**§7「待 C3-3 处理」的落实**：保底参数与独立批量在 ALX 侧无等价映射，导出**不静默填 0**，只在 sidecar 标注「无等价映射，未导出」（保底另注 Anylo 侧是否生效）。
+
+**未核对项（如实记录）**：未配置组合 Anylo 侧「不补货」与导出 `InventoryPolicyOnDemand` 的等价性未核对（`InventoryPolicyNoReplenishment` 样本仅 1 个文件，本轮不改）；ALX 对「Min 与 Safety stock 大小关系」的约束未核对；ALX 盘点列语义未核对。
+
+**验证**：见 `docs/evidence/p3c3/README-c3-3a.md`（新增单测 13 项 + 回归 38 项，合计 51 项全部通过；严格对标基线 **0 差异**；常规导出仅安全库存列 **2 处差异**；全量重建 8 个基准案例 **0 差异**）。

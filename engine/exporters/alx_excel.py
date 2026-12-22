@@ -30,6 +30,14 @@ from engine.exporters._alx_common import (
     select_manufacturing_edges_for_factory_sku,
     to_export_ccy,
 )
+from engine.exporters.alx_inventory_policy import (
+    ALX_POLICY_MIN_MAX_SAFETY_STOCK,
+    ALX_POLICY_ON_DEMAND,
+    ExportPairPolicy,
+    resolve_alx_inventory_policies,
+    sidecar_path_for,
+    write_policy_sources,
+)
 from engine.scenario_loader import CaseBundle
 
 
@@ -179,8 +187,20 @@ def export_case_to_alx_excel(
     benchmark_ftl_min_load_ratio: float | None = None,
     benchmark_include_fleets: bool = False,
     benchmark_risk_replications: int | None = None,
+    policy_config: dict[str, Any] | None = None,
 ) -> Path:
-    """将通用 ``CaseBundle`` 导出为严格对齐 anyLogistix 3.4.3 74-Sheet 规范的工作簿。"""
+    """将通用 ``CaseBundle`` 导出为严格对齐 anyLogistix 3.4.3 74-Sheet 规范的工作簿。
+
+    ``policy_config`` 为库存策略配置（形状同
+    ``engine.storage.repository.load_inventory_policy_config``），为空时等价于「只有既有
+    16 表基础行」。取值口径见 ``engine.exporters.alx_inventory_policy``：Min=再订货点、
+    Max=目标上限、Safety stock=用户填的安全库存（**不再有 0.35 × s 推导**）；存在 ALX 无等价
+    映射的组合（(R,Q) / DOS / 显式周期检查）时抛 ``AlxPolicyExportBlocked`` 且不写任何文件。
+    每个导出行的取值级别与来源标记写入工作簿旁的 ``<名称>_policy_sources.csv``。
+    """
+    policy_view = resolve_alx_inventory_policies(bundle, policy_config)
+    policy_view.raise_if_blocked()
+
     tpl = template_path or Path(bundle.manifest.alx_template_path)
     if not tpl.is_absolute():
         for base_dir in (bundle.case_dir.parent.parent, Path(__file__).resolve().parents[2]):
@@ -492,32 +512,33 @@ def export_case_to_alx_excel(
             )
     _replace_sheet_rows(wb, "Production", prod_rule_rows)
 
-    # 9. Inventory
+    # 9. Inventory（口径见 engine/exporters/alx_inventory_policy.py）
+    #    Min = 再订货点、Max = 目标上限、Safety stock = 用户填的安全库存（不再有 0.35 × s 推导）；
+    #    无 ALX 等价映射的组合（(R,Q) / DOS / 显式周期检查）已在函数入口阻断。
     inv_df = bundle.inventory_policies
     inv_excel_rows: list[list[Any]] = []
+    policy_source_rows: list[dict[str, Any]] = []
     inv_idx = 0
-    configured_inv: set[tuple[str, str]] = set()
-    for _, r in inv_df.iterrows():
+    min_split = 0.99 if benchmark_strict else 1.0
+    exported_pairs: set[tuple[str, str]] = set()
+
+    def _append_min_max_row(pair: ExportPairPolicy) -> None:
+        nonlocal inv_idx
         inv_idx += 1
-        fac_id = str(r["facility_id"])
-        sku_id = str(r["sku_id"])
-        configured_inv.add((fac_id, sku_id))
-        ss_min = float(r["safety_stock_s"])
-        ss_extra = 0.0 if benchmark_strict else round(ss_min * 0.35, 1)
-        min_split = 0.99 if benchmark_strict else 1.0
+        row_id = f"Inventory {inv_idx}"
         inv_excel_rows.append(
             [
-                f"Inventory {inv_idx}",
-                fac_id,
-                sku_id,
-                "InventoryPolicyMinMaxSafetyStock",
+                row_id,
+                pair.facility_id,
+                pair.sku_id,
+                ALX_POLICY_MIN_MAX_SAFETY_STOCK,
                 "Max",
-                float(r["target_max_S"]),
+                float(pair.max_value),
                 "Min",
-                ss_min,
+                float(pair.min_value),
                 "Safety stock",
-                ss_extra,
-                float(r["initial_on_hand"]),
+                float(pair.safety_stock),
+                float(pair.initial_on_hand),
                 False,
                 1.0,
                 horizon_start,
@@ -529,38 +550,65 @@ def export_case_to_alx_excel(
                 "Include",
             ]
         )
+        policy_source_rows.append(pair.sidecar_row(row_id))
+
+    def _append_on_demand_row(pair: ExportPairPolicy) -> None:
+        nonlocal inv_idx
+        inv_idx += 1
+        row_id = f"Inventory {inv_idx}"
+        inv_excel_rows.append(
+            [
+                row_id,
+                pair.facility_id,
+                pair.sku_id,
+                ALX_POLICY_ON_DEMAND,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                float(pair.initial_on_hand),
+                False,
+                1.0,
+                horizon_start,
+                "Quantity",
+                0.0,
+                "day",
+                min_split,
+                "(All periods)",
+                "Include",
+            ]
+        )
+        policy_source_rows.append(pair.sidecar_row(row_id))
+
+    # 9.1 既有 16 表基础行（顺序与旧导出一致）
+    for _, r in inv_df.iterrows():
+        key = (str(r["facility_id"]), str(r["sku_id"]))
+        exported_pairs.add(key)
+        _append_min_max_row(policy_view.pairs[key])
+
+    # 9.2 工厂 × 成品：无基础行时沿用按需补货（Anylo 侧未配置，等价性未核对，见来源标注）
     for _, fac in fac_df.iterrows():
         fid = str(fac["site_id"])
         for _, p in finished_df.iterrows():
-            sku_id = str(p["sku_id"])
-            if (fid, sku_id) in configured_inv:
+            key = (fid, str(p["sku_id"]))
+            if key in exported_pairs:
                 continue
-            inv_idx += 1
-            min_split = 0.99 if benchmark_strict else 1.0
-            inv_excel_rows.append(
-                [
-                    f"Inventory {inv_idx}",
-                    fid,
-                    sku_id,
-                    "InventoryPolicyOnDemand",
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    0.0,
-                    False,
-                    1.0,
-                    horizon_start,
-                    "Quantity",
-                    0.0,
-                    "day",
-                    min_split,
-                    "(All periods)",
-                    "Include",
-                ]
-            )
+            exported_pairs.add(key)
+            pair = policy_view.pairs[key]
+            if pair.alx_policy_type == ALX_POLICY_ON_DEMAND:
+                _append_on_demand_row(pair)
+            else:
+                _append_min_max_row(pair)
+
+    # 9.3 被策略配置激活、但不在既有覆盖范围内的组合（DC×原料、DC×成品无基础行等）
+    for key, pair in policy_view.pairs.items():
+        if key in exported_pairs or pair.alx_policy_type == ALX_POLICY_ON_DEMAND:
+            continue
+        exported_pairs.add(key)
+        _append_min_max_row(pair)
+
     _replace_sheet_rows(wb, "Inventory", inv_excel_rows)
 
     # 10. Sourcing & Sourcing Sources（严格由图边表或兼容规则生成）
@@ -1109,4 +1157,6 @@ def export_case_to_alx_excel(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(out_path)
     _patch_ooxml_for_alx(out_path)
+    # 来源标注随工作簿旁路输出，不改动 ALX 工作簿结构（避免影响导入）
+    write_policy_sources(sidecar_path_for(out_path), policy_source_rows)
     return out_path

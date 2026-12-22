@@ -1,0 +1,63 @@
+C3-3a 自动化验证（由 junit XML 生成；本环境 pytest 不输出末行汇总）
+
+== 新增单测 tests/test_p3c3_alx_export_policy.py ==
+文件: junit-c3-3a-new-2026-12-23.xml  tests=13 failures=0 errors=0 skipped=0 time=19.821s
+  [PASS] tests.test_p3c3_alx_export_policy::test_export_without_config_drops_035_factor (2.957s)
+  [PASS] tests.test_p3c3_alx_export_policy::test_strict_export_keeps_benchmark_shape (1.713s)
+  [PASS] tests.test_p3c3_alx_export_policy::test_sidecar_written_next_to_workbook (1.735s)
+  [PASS] tests.test_p3c3_alx_export_policy::test_user_entered_values_win_and_are_labelled (1.703s)
+  [PASS] tests.test_p3c3_alx_export_policy::test_floor_and_order_qty_are_annotated_not_exported (1.526s)
+  [PASS] tests.test_p3c3_alx_export_policy::test_unmapped_policy_type_blocks_export[rq] (0.006s)
+  [PASS] tests.test_p3c3_alx_export_policy::test_unmapped_policy_type_blocks_export[dos] (0.005s)
+  [PASS] tests.test_p3c3_alx_export_policy::test_explicit_periodic_review_blocks_export (0.006s)
+  [PASS] tests.test_p3c3_alx_export_policy::test_active_pair_without_sS_blocks_export (0.004s)
+  [PASS] tests.test_p3c3_alx_export_policy::test_blocked_export_lists_every_affected_pair (0.004s)
+  [PASS] tests.test_p3c3_alx_export_policy::test_resolution_covers_tracked_sites_times_all_skus (0.001s)
+  [PASS] tests.test_p3c3_alx_export_policy::test_global_default_activates_uncovered_pairs (1.653s)
+  [PASS] tests.test_p3c3_alx_export_policy::test_disabled_default_changes_nothing (1.703s)
+
+== 导出器相关回归（7 个文件） ==
+文件: junit-c3-3a-regression-2026-12-23.xml  tests=37 failures=0 errors=0 skipped=0 time=683.715s
+  [PASS] tests.test_engine_decoupling::test_engine_has_zero_case_hardcoding (1.605s)
+  [PASS] tests.test_engine_decoupling::test_universal_exporter_works_on_heterogeneous_case (2.556s)
+  [PASS] tests.test_engine_decoupling::test_scenario_overlay_derives_shock_and_mitigation (3.045s)
+  [PASS] tests.test_engine_decoupling::test_parse_real_alx_results_and_compare (2.083s)
+  [PASS] tests.test_graph_edges_universality::test_graph_edge_contracts_deny_by_default_and_legacy_deprecation (0.891s)
+  [PASS] tests.test_graph_edges_universality::test_100x12_enterprise_network_sop_solve_performance_and_constraints (2.828s)
+  [PASS] tests.test_graph_edges_universality::test_sop_constraint_hooks_moq_and_single_source (0.222s)
+  [PASS] tests.test_graph_edges_universality::test_100x12_sparse_alx_no_and_sim_export (5.861s)
+  [PASS] tests.test_graph_edges_universality::test_simio_single_factory_slice_and_multi_factory_isolation (0.445s)
+  [PASS] tests.test_m21_storage_lmo_sqlite::test_project_sqlite_bidirectional_sync_and_run_persistence (11.414s)
+  [PASS] tests.test_m21_storage_lmo_sqlite::test_alx_excel_lmo_readiness (1.687s)
+  [PASS] tests.test_m21_storage_lmo_sqlite::test_alx_sqlite_multi_scenario_export (0.733s)
+  [PASS] tests.test_m21_storage_lmo_sqlite::test_parse_live_base_shock_mitigation_runs (17.805s)
+  [PASS] tests.test_m41_api::test_alx_extended_parser_real_runs (18.434s)
+  [PASS] tests.test_m41_api::test_compare_run_snapshots_union_intersection_pareto (19.528s)
+  [PASS] tests.test_m41_api::test_fastapi_end_to_end_workbench_flow (45.308s)
+  [PASS] tests.test_m41_api::test_web_api_zero_case_hardcoding (1.373s)
+  [PASS] tests.test_m_s2_sop_alx_calibration::test_parse_real_alx_no_and_reconcile_mode_a_vs_b (2.365s)
+  [PASS] tests.test_m_s2_sop_alx_calibration::test_representative_week_calibration_propagation (0.698s)
+  [PASS] tests.test_m_s2_sop_alx_calibration::test_monthly_snapshot_rolling_sop (0.271s)
+  [PASS] tests.test_m_s2_sop_alx_calibration::test_fastapi_sop_endpoints_end_to_end (9.505s)
+  [PASS] tests.test_pure_distribution_pipelines::test_pure_distribution_network_all_pipelines (525.549s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_bom_consumption_creates_demand_basis_for_raw_material (0.039s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_multi_level_bom_is_exploded_with_cycle_guard (0.285s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_no_bom_keeps_zero_demand_basis (0.097s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_dos_run_no_longer_lacks_demand_basis_on_benchmark (0.140s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_floor_orders_up_to_floor_rounded_to_min_batch (0.001s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_floor_never_reads_base_row_s_or_S (0.001s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_floor_ignored_when_demand_basis_exists (0.000s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_no_floor_keeps_q4_no_replenishment (0.000s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_ss_and_rq_ignore_floor (0.000s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_resolver_floor_level_source_and_default (0.000s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_floor_does_not_activate_pair_without_base_row (0.000s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_floor_negative_is_clamped_with_note (0.001s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_floor_source_constant_and_not_a_field_model_table (0.000s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_floor_table_roundtrip_and_config (0.799s)
+  [PASS] tests.test_p3c3_policy_demand_basis::test_kernel_floor_replenishes_and_annotates (0.380s)
+
+== 严格对标导出回归 tests/test_des_benchmarks.py::test_alx_exporter_benchmark_strict_mode ==
+文件: junit-c3-3a-strict-2026-12-23.xml  tests=1 failures=0 errors=0 skipped=0 time=19.770s
+  [PASS] tests.test_des_benchmarks::test_alx_exporter_benchmark_strict_mode (15.305s)
+
+合计: tests=51 failures=0 errors=0 skipped=0

@@ -465,3 +465,25 @@
 * **已知限制**：保底仅独立配置级（未扩展到站点默认 / 全局默认 / 运行级兜底 / 模板，属「先小后大」的取舍）；保底仅对 DOS 零需求组合生效，不对 (s,S) / (R,Q) 或有需求依据的组合生效；② 不跨站点传递组件需求（跨站点半成品供给的组件需求不在本轮范围）；`inventory_policy_floors` 暂无写入接口与界面（属 C3-3）；本轮新增测试使用 `parallel_mode="serial"`，进程池（pickle）路径未单独验证；`inventory_policy_extensions` 仍缺 `order_up_to_S` / `dos_target_days` / `dos_rop_days` 列；`/des/optimize`、`/des/variation`、`/des/risk-analysis`、`/des/compare-scenarios` 仍未接入按组合计划；全量测试与 GraphHopper 集成未跑。
 
 * **下一步（待启动）**：C3-3 导出与界面（ALX 仿真导出取消 0.35 × s、Min = 再订货点、Safety stock = 用户填的安全库存、来源标注、按同案例 `bm_t1_single_chain` 重建 ALX 对标基线并新旧并排留证、策略配置表与保底表的写入接口与界面）。
+
+### P3.2 Slice C3-3a：ALX 导出取值、来源标注与阻断（2026-12-23）
+
+* **本轮范围**：C3 第三次提交的**前半段（纯后端）**——ALX 仿真导出的库存策略取值口径、来源标注、fail-closed 阻断，以及 ALX 对标基线重建与新旧并排留证；**不含** C3-3b（策略配置写入接口与「策略管理」界面），本轮无前端改动、**未执行 `npm run build`**（不记 PASS）。
+
+* **用户拍板**：取消 `0.35 × s` 且**不保留兼容开关**；Min = 再订货点、Max = 目标上限、Safety stock = **用户填的安全库存**；(R,Q) / DOS 遇到即**阻断导出并列出受影响组合**（fail-closed，不近似成 (s,S)）；C3-3 拆 C3-3a / C3-3b 分别验收；提交但不 push。
+
+* **新增 / 改动**：`engine/exporters/alx_inventory_policy.py`（新增：解析、阻断判定、来源标注与 sidecar 写出）；`engine/exporters/alx_excel.py`（新增 `policy_config` 入参、入口 fail-closed、`Inventory` 段按解析值写、**删除 0.35 × s**、新增「被配置激活但不在既有覆盖范围内」的组合导出行、结尾写 sidecar）；`web/api/routers/runs.py`（导出端点传入情景策略配置、阻断返回 422 并列出组合、`fmt` 新增 `policy_sources`）；`tests/test_p3c3_alx_export_policy.py`（新增 13 项）。
+
+* **口径落地**：① 导出行取值全部来自 `engine.inventory_policy` 的继承解析，与 DES 引擎同一套解析结果（导出无「运行请求」，运行级取模块默认，等价于基础行 (s,S) 语义）；② 组合枚举与引擎一致（DC + 工厂 × 全部 SKU，`has_base_row` 取自既有 16 表）；③ 行集合 = 基础行 ∪ 工厂×成品（未激活写 `InventoryPolicyOnDemand`，沿用旧行为）∪ 被配置激活的其余组合（新增能力），**无配置时基线工作簿不变**；④ 阻断条件三条——生效策略为 `rq` / `dos`、显式周期检查、组合已生效但缺 s/S，命中即抛 `AlxPolicyExportBlocked` 且**不写工作簿、不写 sidecar**；⑤ 来源标注写入工作簿旁 `<名称>_policy_sources.csv`（21 列，逐值记录取值级别与来源标记），**不改动 ALX 工作簿结构**；⑥ 保底与独立批量在 ALX 侧无等价映射，**只标注、不静默填 0**。
+
+* **自动化验证**：新增 `tests/test_p3c3_alx_export_policy.py`（13 项）；导出器相关回归 7 文件 **37 项**、严格对标导出回归 **1 项**，合计 **51 项**全部通过（失败 0 / 错误 0 / 跳过 0）；`ruff check` 本轮 4 个改动文件 `All checks passed!`。日志见 `docs/evidence/p3c3/`（说明见 `README-c3-3a.md`）。
+
+* **ALX 基线重建与新旧对照（真实执行）**：以 `git worktree` 稀疏检出基线 `9ec36ab`（C3-2b）为旧侧、当前工作区为新侧，同案例 `bm_t1_single_chain`、同模板导出严格 / 常规两版并逐表逐格比对——现有基线 vs 旧代码严格 **0 差异**（证明案例目录仍与官方构建器输出一致）、旧严格 vs 新严格 **0 差异**（**严格对标基线数值完全不变**）、旧常规 vs 新常规 **2 处差异且全部在 `Inventory` 安全库存列**（`J2 42 → 0`、`J3 70 → 0`，即取消 0.35 × s）。另在临时根目录做**全量重建核对**：8 个基准案例包 **113 个文件逐文件哈希一致**、8 个 ALX 输入 **0 差异**；确认无副作用后在主仓库正式重建，8 个工作簿各自新增来源标注 sidecar，重建后 `git status --porcelain` 仅剩本轮 4 个代码 / 测试文件。基线工作簿位于 `output/`（被 `.gitignore` 忽略），不入库。
+
+* **导出端点**：`GET /projects/{pid}/scenarios/{sid}/export-alx` 新增 `fmt=policy_sources`；阻断时返回 **422**，`detail.blockers` 逐条给出 `facility_id / sku_id / reason`。
+
+* **本轮自行决定（可回退，待用户确认）**：**显式周期检查也阻断导出**——ALX `Periodic Check` / `Period` / `First Periodic Check` 列语义未在 ALX 3.4.3 实跑核对，导出固定写连续检查会与 Anylo 不一致；若用户更希望「按未验证映射导出并标注」，改 `engine/exporters/alx_inventory_policy.py` 中一处判断即可。sidecar 落地形式（工作簿旁同名 CSV + `fmt=policy_sources`）同属可回退的默认选择。
+
+* **已知缺口**：未配置组合 Anylo 侧是「不补货」而导出仍写 `InventoryPolicyOnDemand`（等价性未核对；ALX `InventoryPolicyNoReplenishment` 样本仅 1 个文件，本轮不改）；DC × 成品无基础行且未被激活时仍不写任何行；ALX 对「Min 与 Safety stock 大小关系」的约束未核对（安全库存大于再订货点时在 sidecar 提示）；`inventory_policy_extensions` 仍缺 `order_up_to_S` / `dos_target_days` / `dos_rop_days` 列；`/des/optimize`、`/des/variation`、`/des/risk-analysis`、`/des/compare-scenarios` 仍未接入按组合计划；`safety_stock_mean` KPI 仍取再订货点均值；进程池（pickle）路径未单独验证；全量测试与 GraphHopper 集成未跑。
+
+* **下一步（待启动）**：C3-3b 策略配置写入接口与独立页面「策略管理」（本期仅库存：按站点 × 产品编辑独立配置——策略类型 / 再订货点 / 安全库存 / 独立批量 / 保底，支持恢复继承与逐项来源徽标；默认值与运行级兜底只读展示；不做策略库模板写入、不做试算图、不做批量应用；含 UI 取证）。

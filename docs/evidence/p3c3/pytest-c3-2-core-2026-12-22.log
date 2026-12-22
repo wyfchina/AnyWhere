@@ -1,0 +1,72 @@
+........................................................................ [ 55%]
+..........................................................               [100%]
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+tests/test_p3c3_policy_engine.py::test_legacy_invariance_plan_none_equals_empty_plan
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1797946944762746800 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_safety_stock_carrying_cost_basis_a_and_split
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1797946944844937900 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_dos_zero_demand_pair_skipped_and_annotated
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1797946944952388200 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_independent_batch_takes_effect_in_engine
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1797946945039646100 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_explicit_periodic_review_blocks_event_driven_replenishment
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1797946945283433100 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_target_below_reorder_point_is_clamped_and_recorded
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1797946945351047800 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_three_replenishment_rules_and_mixed_plan_conserve
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1797946945430076100 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_engine_decoupling.py::test_universal_exporter_works_on_heterogeneous_case
+  C:\AI\Anylo\tests\test_engine_decoupling.py:171: DeprecationWarning: 案例 hetero_case 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(case_dir, "shock")
+
+tests/test_engine_decoupling.py: 7 warnings
+tests/test_m_s1_sop_18m.py: 2 warnings
+tests/test_m_s2_sop_alx_calibration.py: 3 warnings
+  C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\openpyxl\styles\stylesheet.py:237: UserWarning: Workbook contains no default style, apply openpyxl's default
+    warn("Workbook contains no default style, apply openpyxl's default")
+
+tests/test_m_s1_sop_18m.py::test_hetero_sop_strategies_conflict_and_hybrid_granularity
+  C:\AI\Anylo\tests\test_m_s1_sop_18m.py:170: DeprecationWarning: 案例 sop_hetero 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(cdir, "baseline")
+
+tests/test_m_s1_sop_18m.py::test_alx_no_and_gfa_exporters_ooxml_and_no_template_leak
+  C:\AI\Anylo\tests\test_m_s1_sop_18m.py:218: DeprecationWarning: 案例 sop_hetero 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(cdir, "baseline")
+
+tests/test_m_s2_sop_alx_calibration.py::test_representative_week_calibration_propagation
+  C:\AI\Anylo\tests\test_m_s2_sop_alx_calibration.py:62: DeprecationWarning: 案例 sop_hetero 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(cdir, "baseline")
+
+tests/test_m_s2_sop_alx_calibration.py::test_monthly_snapshot_rolling_sop
+  C:\AI\Anylo\tests\test_m_s2_sop_alx_calibration.py:90: DeprecationWarning: 案例 sop_hetero 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(cdir, "baseline")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+
+共 130 项（junit 统计），失败 0、错误 0、跳过 0，进程退出码 0

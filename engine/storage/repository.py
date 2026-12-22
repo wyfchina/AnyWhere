@@ -684,6 +684,60 @@ def get_run_policy_snapshot(
         engine.dispose()
 
 
+def load_inventory_policy_config(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> dict[str, Any]:
+    """一次性读取某情景的库存策略配置（扩展行 / 分配行 / 模板库），供继承解析器使用。
+
+    返回 ``{"extensions": [...], "assignments": [...], "templates": [...]}``；
+    三张表都为空时返回空列表，调用方据此跳过计划构建（等价于旧行为，旧案例结果不变）。
+    """
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            ext_rows = session.scalars(
+                select(InventoryPolicyExtensionRow)
+                .where(InventoryPolicyExtensionRow.scenario_pk == scen.id)
+                .order_by(
+                    InventoryPolicyExtensionRow.facility_id,
+                    InventoryPolicyExtensionRow.sku_id,
+                )
+            ).all()
+            asg_rows = session.scalars(
+                select(InventoryPolicyAssignmentRow)
+                .where(InventoryPolicyAssignmentRow.scenario_pk == scen.id)
+                .order_by(
+                    InventoryPolicyAssignmentRow.scope,
+                    InventoryPolicyAssignmentRow.facility_id,
+                    InventoryPolicyAssignmentRow.id,
+                )
+            ).all()
+            tpl_rows = session.scalars(
+                select(InventoryPolicyTemplateRow)
+                .where(InventoryPolicyTemplateRow.project_id == project_id)
+                .order_by(
+                    InventoryPolicyTemplateRow.template_code,
+                    InventoryPolicyTemplateRow.version,
+                )
+            ).all()
+            return {
+                "extensions": [
+                    {col: getattr(r, col) for col in _POLICY_EXTENSION_COLUMNS} for r in ext_rows
+                ],
+                "assignments": [
+                    {col: getattr(r, col) for col in _POLICY_ASSIGNMENT_COLUMNS} for r in asg_rows
+                ],
+                "templates": [
+                    {col: getattr(r, col) for col in _POLICY_TEMPLATE_COLUMNS} for r in tpl_rows
+                ],
+            }
+    finally:
+        engine.dispose()
+
+
 def get_scenario_table_schema(table_name: str) -> list[dict[str, Any]]:
     """返回指定主数据表的列定义。
 
@@ -2324,6 +2378,8 @@ def save_des_run_to_db(
                 "replication_bands": des_result.replication_bands,
                 "des_config": des_result.config.model_dump(),
                 "conservation_audit": audit_dict,
+                "carrying_cost_summary": des_result.carrying_cost_summary,
+                "policy_summary": des_result.policy_summary,
                 "elapsed_seconds": des_result.elapsed_seconds,
                 "orders_per_second": des_result.orders_per_second,
                 "capabilities": sorted(caps),
@@ -2344,6 +2400,35 @@ def save_des_run_to_db(
                     summary_json=json.dumps(summary_payload, ensure_ascii=False),
                 )
             )
+
+            # 运行快照（P3.2 Slice C3-2）：记录本次运行当时生效的库存策略解析结果
+            if des_result.policy_snapshot is not None:
+                snap = session.scalar(
+                    select(RunPolicySnapshotRow).where(RunPolicySnapshotRow.run_id == rid)
+                )
+                snap_payload = json.dumps(
+                    des_result.policy_snapshot, ensure_ascii=False, default=str
+                )
+                snap_versions = json.dumps(
+                    des_result.policy_snapshot.get("template_versions", {}) or {},
+                    ensure_ascii=False,
+                    default=str,
+                )
+                if snap is None:
+                    session.add(
+                        RunPolicySnapshotRow(
+                            run_id=rid,
+                            project_id=project_id,
+                            scenario_id=scenario_id,
+                            snapshot_json=snap_payload,
+                            template_versions_json=snap_versions,
+                        )
+                    )
+                else:
+                    snap.project_id = project_id
+                    snap.scenario_id = scenario_id
+                    snap.snapshot_json = snap_payload
+                    snap.template_versions_json = snap_versions
 
             kpi_rows: list[RunKpiRow] = [
                 RunKpiRow(run_id=rid, metric_group="pnl", metric_key=k, metric_value=float(v), unit="CNY")

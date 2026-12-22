@@ -16,7 +16,16 @@ from engine.des.compiler import (
     compute_lane_freight,
 )
 from engine.des.contracts import ConservationAudit, DesConfig, SingleRepResult
-from engine.des.policies import build_policy_slots
+from engine.des.policies import (
+    DOS_MIN_DEMAND_EPS,
+    DosReplenishmentPolicy,
+    ReplenishmentPolicy,
+    RqReplenishmentPolicy,
+    SsReplenishmentPolicy,
+    build_policy_slots,
+)
+from engine.des.policy_binding import bind_policy_plan
+from engine.inventory_policy import PolicyPlan
 
 # 整数事件常量（避免事件堆字符串比较与分配开销）
 EV_EVENT_START = 1
@@ -42,8 +51,13 @@ def run_single_replication(
     config: DesConfig,
     seed: int,
     replication_idx: int = 1,
+    policy_plan: PolicyPlan | None = None,
 ) -> SingleRepResult:
-    """运行单次离散事件仿真复制（完全基于扁平索引数组与 heapq）。"""
+    """运行单次离散事件仿真复制（完全基于扁平索引数组与 heapq）。
+
+    ``policy_plan`` 为 P3.2 Slice C3-2 引入的按组合库存策略计划；``None`` 时完全等价于旧行为
+    （整场运行单一策略 + 全局盘点周期），保证旧案例结果不变。
+    """
     rng = random.Random(int(seed))
     rep_policy, src_policy, prod_policy, cons_policy = build_policy_slots(config)
 
@@ -71,6 +85,61 @@ def run_single_replication(
                     if net.has_policy[idx]:
                         s_arr[idx] = round(s_arr[idx] * ms, 4)
                         S_arr[idx] = max(s_arr[idx], round(S_arr[idx] * mt, 4))
+
+    # 1b. 库存策略计划绑定（P3.2 Slice C3-2）：按组合生效的策略类型 / 盘点周期 / 独立批量 / 安全库存
+    bound = bind_policy_plan(net, policy_plan, config)
+    pair_active = list(bound.active)
+    pair_policy_type = list(bound.policy_type)
+    pair_review_period_h = list(bound.review_period_h)
+    pair_explicit_review = list(bound.explicit_review)
+    pair_order_qty = list(bound.order_qty)
+    pair_safety_stock = list(bound.safety_stock)
+    policy_clamped_pairs: list[str] = []
+    if policy_plan is not None:
+        for idx in range(total_pairs):
+            rop_v = bound.reorder_point[idx]
+            if rop_v is not None:
+                s_arr[idx] = rop_v
+            up_v = bound.order_up_to_S[idx]
+            if up_v is not None:
+                S_arr[idx] = up_v
+            if S_arr[idx] < s_arr[idx]:
+                # 与编译期口径一致：目标上限不得低于再订货点，按 max 修正并留痕（不静默）
+                S_arr[idx] = s_arr[idx]
+                policy_clamped_pairs.append(
+                    f"{net.site_ids[idx // n_skus]}/{net.sku_ids[idx % n_skus]}"
+                )
+
+    # DOS 零需求不补货（Q4）的运行期标注
+    dos_zero_state: dict[str, Any] = {"skipped": 0, "pairs": set()}
+
+    ss_policy_obj = SsReplenishmentPolicy()
+    rq_policy_obj = RqReplenishmentPolicy()
+    dos_policy_cache: dict[tuple[float, float], DosReplenishmentPolicy] = {}
+
+    def _policy_for(pidx: int) -> ReplenishmentPolicy:
+        """按组合取补货策略实例（无计划时等价于旧行为：整场运行单一策略）。"""
+        if policy_plan is None:
+            return rep_policy
+        ptype = pair_policy_type[pidx]
+        if ptype == "rq":
+            return rq_policy_obj
+        if ptype == "dos":
+            key = (bound.dos_target_days[pidx], bound.dos_rop_days[pidx])
+            obj = dos_policy_cache.get(key)
+            if obj is None:
+                obj = DosReplenishmentPolicy(target_days=key[0], rop_days=key[1])
+                dos_policy_cache[key] = obj
+            return obj
+        return ss_policy_obj
+
+    def _event_review_allowed(pidx: int) -> bool:
+        """事件触发的即时评审是否允许。
+
+        显式声明为「周期检查」的组合在未到检查时点不产生补货（INV-04）；
+        取值来自运行请求全局设置的组合保持旧行为（不改变已确认版本的历史结果）。
+        """
+        return not (pair_explicit_review[pidx] and pair_review_period_h[pidx] > 0.0)
 
     opening = list(net.init_on_hand)
     on_hand = list(net.init_on_hand)
@@ -135,9 +204,18 @@ def run_single_replication(
     tracked_sites = (*net.dc_indices, *net.factory_indices)
     policy_pairs = [idx for idx in range(total_pairs) if net.has_policy[idx]]
     n_active_pairs = max(1, len(policy_pairs))
-    policy_pairs_by_site = [
-        (si, [ki for ki in range(n_skus) if net.has_policy[si * n_skus + ki]])
+    # 盘点分组：按组合生效的盘点周期分组（0 = 连续检查），组内保持「站点 → 产品」的旧遍历顺序
+    review_order = [
+        si * n_skus + ki
         for si in tracked_sites
+        for ki in range(n_skus)
+        if pair_active[si * n_skus + ki]
+    ]
+    _pairs_by_period: dict[float, list[int]] = {}
+    for pidx in review_order:
+        _pairs_by_period.setdefault(pair_review_period_h[pidx], []).append(pidx)
+    review_groups: list[tuple[float, list[int]]] = [
+        (period_h, _pairs_by_period[period_h]) for period_h in sorted(_pairs_by_period)
     ]
     fac_fixed_facility_sum = sum(net.fac_fixed_facility_daily)
     fac_fixed_other_sum = sum(net.fac_fixed_other_daily)
@@ -154,6 +232,7 @@ def run_single_replication(
     changeover_cost = 0.0
     transportation_cost = 0.0
     carrying_cost = 0.0
+    carrying_cost_safety_stock = 0.0
     stockout_penalty_cost = 0.0
     facility_cost = fac_fixed_facility_sum * float(horizon_days)
     other_cost_total = fac_fixed_other_sum * float(horizon_days)
@@ -367,16 +446,27 @@ def run_single_replication(
     for oi_idx in range(total_orders_cnt):
         _push_ev(net.order_created_h[oi_idx], EV_ORDER_ARRIVE, oi_idx, 0, 0.0)
 
-    # 预调度周期盘点与日度库存快照
-    if config.review_period_days > 0:
-        step_h = float(config.review_period_days * 24)
-        t = 0.0
-        while t <= horizon_h + 1e-9:
-            _push_ev(t, EV_REVIEW, -1, -1, 0.0)
-            t += step_h
+    # 预调度周期盘点与日度库存快照（按盘点分组调度；连续检查组只在初期做一次启动评审）
+    if review_groups:
+        for g_idx, (period_h, _g_pairs) in enumerate(review_groups):
+            if period_h > 0.0:
+                t = 0.0
+                while t <= horizon_h + 1e-9:
+                    _push_ev(t, EV_REVIEW, g_idx, -1, 0.0)
+                    t += period_h
+            else:
+                # 初期做一次库存启动评审，确保低于 ROP 的初始仓主动补货
+                _push_ev(0.0, EV_REVIEW, g_idx, -1, 0.0)
     else:
-        # 初期做一次库存启动评审，确保低于 ROP 的初始仓主动补货
-        _push_ev(0.0, EV_REVIEW, -1, -1, 0.0)
+        # 无生效组合时保持旧行为：仍按运行级盘点周期触发（只做待排工单检查）
+        step_h = float(config.review_period_days * 24)
+        if step_h > 0.0:
+            t = 0.0
+            while t <= horizon_h + 1e-9:
+                _push_ev(t, EV_REVIEW, -1, -1, 0.0)
+                t += step_h
+        else:
+            _push_ev(0.0, EV_REVIEW, -1, -1, 0.0)
 
     for d_idx in range(horizon_days):
         _push_ev(float((d_idx + 1) * 24) - 1e-4, EV_DAILY_SNAP, d_idx, 0, 0.0)
@@ -603,7 +693,8 @@ def run_single_replication(
                             if on_hand[rm_pair] - reserved[rm_pair] + EPS < wo[2] * comp_q:
                                 missing_rms.add(rm_idx)
                 for rm_idx in missing_rms:
-                    _review_site_sku(fac_idx, rm_idx, now_h, extra_demand=0.0)
+                    if _event_review_allowed(fac_idx * n_skus + rm_idx):
+                        _review_site_sku(fac_idx, rm_idx, now_h, extra_demand=0.0)
                 continue
 
             pick_pos = prod_policy.pick_work_order_pos(
@@ -665,7 +756,8 @@ def run_single_replication(
 
             # 加工过程中同时主动触发原材料补货评审，降低下次缺料等待
             for rm_idx, _ in net.bom_by_sku[sku_idx]:
-                _review_site_sku(fac_idx, rm_idx, now_h, extra_demand=0.0)
+                if _event_review_allowed(fac_idx * n_skus + rm_idx):
+                    _review_site_sku(fac_idx, rm_idx, now_h, extra_demand=0.0)
 
             _push_ev(finish_h, EV_PROD_COMPLETE, lidx, sku_idx, wo_qty)
 
@@ -735,7 +827,8 @@ def run_single_replication(
                         if inv_pos_f < already_queued - EPS:
                             _trigger_factory_production(ori, sku_idx, already_queued - inv_pos_f, now_h, due_h, dest_idx)
                     else:
-                        _review_site_sku(ori, sku_idx, now_h, extra_demand=rem)
+                        if _event_review_allowed(ori_pair):
+                            _review_site_sku(ori, sku_idx, now_h, extra_demand=rem)
 
     def _add_rm_transport_stats(dkm: float, co2_val: float) -> None:
         nonlocal shipments_count, total_distance_km, co2_total, load_factor_sum
@@ -746,7 +839,12 @@ def run_single_replication(
 
     def _review_site_sku(site_idx: int, sku_idx: int, now_h: float, extra_demand: float = 0.0) -> None:
         pidx = site_idx * n_skus + sku_idx
-        if not net.has_policy[pidx] and extra_demand <= 0.0:
+        if not pair_active[pidx] and extra_demand <= 0.0:
+            return
+        if pair_policy_type[pidx] == "dos" and net.avg_daily_demand[pidx] <= DOS_MIN_DEMAND_EPS:
+            # Q4：DOS 零需求不补货，并标注「缺少需求依据，未触发」（不再隐式回退到 (s,S)）
+            dos_zero_state["skipped"] = int(dos_zero_state["skipped"]) + 1
+            dos_zero_state["pairs"].add(f"{net.site_ids[site_idx]}/{net.sku_ids[sku_idx]}")
             return
         avail = max(0.0, on_hand[pidx] - reserved[pidx])
         pending_cust = cust_backorder_qty[pidx]
@@ -762,13 +860,16 @@ def run_single_replication(
 
         opts = net.sourcing_table[pidx]
         lt_days = (opts[0].transit_hours / 24.0) if opts else 1.0
-        qty_to_ord = rep_policy.compute_order_qty(
+        batch_size = config.production_batch_size if net.site_types[site_idx] == "FACTORY" else 1.0
+        qty_to_ord = _policy_for(pidx).compute_order_qty(
             inv_pos=inv_pos,
             s_level=s_arr[pidx],
             S_level=S_arr[pidx],
             avg_daily_demand=net.avg_daily_demand[pidx],
             lead_time_days=lt_days,
-            batch_size=config.production_batch_size if net.site_types[site_idx] == "FACTORY" else 1.0,
+            batch_size=batch_size,
+            order_qty=pair_order_qty[pidx],
+            min_batch=batch_size,
         )
         if qty_to_ord > EPS:
             _request_interplant_supply(site_idx, sku_idx, qty_to_ord, now_h, now_h + 72.0)
@@ -836,7 +937,7 @@ def run_single_replication(
                 satisfied_orders_cnt += 1
                 if deliv_h <= due_h + 1e-6:
                     on_time_orders_cnt += 1
-                if config.review_period_days == 0:
+                if pair_review_period_h[dc_pair] <= 0.0:
                     _review_site_sku(dc_idx, sku_idx, now_h)
                 return
 
@@ -864,7 +965,7 @@ def run_single_replication(
                         exp_t = min(horizon_h - 1e-3, max(now_h + 1.0, net.order_due_h[oi_idx] + config.backorder_grace_hours))
                         _push_ev(exp_t, EV_BACKORDER_EXPIRE, oi_idx, dc_idx, 0.0)
 
-        if config.review_period_days == 0:
+        if pair_review_period_h[dc_pair] <= 0.0:
             _review_site_sku(dc_idx, sku_idx, now_h)
 
     def _drain_pending_backorders(site_idx: int, sku_idx: int, now_h: float) -> None:
@@ -961,9 +1062,9 @@ def run_single_replication(
             _try_flush_lane_pool(a, now_h, is_end_flush=False)
 
         elif etype == EV_REVIEW:
-            for si, skus_p in policy_pairs_by_site:
-                for ki in skus_p:
-                    _review_site_sku(si, ki, now_h)
+            if a >= 0:
+                for pidx in review_groups[a][1]:
+                    _review_site_sku(pidx // n_skus, pidx % n_skus, now_h)
             # 强制检查待排工单
             for fi in net.factory_indices:
                 _try_dispatch_factory_lines(fi, now_h)
@@ -1029,6 +1130,7 @@ def run_single_replication(
             # 按周期累加当日全网总库存及日库存持有/可变场地费用（覆盖 DC 与工厂原料/待发成品）
             day_inv = 0.0
             day_hold = 0.0
+            day_hold_ss = 0.0
             day_fac_var = 0.0
             for si in tracked_sites:
                 base = si * n_skus
@@ -1040,17 +1142,27 @@ def run_single_replication(
                     oh_v = on_hand[idx_pair]
                     if oh_v > EPS:
                         s_oh += oh_v
+                    ss_v = pair_safety_stock[idx_pair]
+                    # 口径 A：计提基数取「实际库存与安全库存取大」，不重复计算；
+                    # 「其中：安全库存占用」仅作拆分展示（= min(基数, 安全库存) × 费率），不改变总额。
+                    base_v = oh_v if ss_v <= 0.0 else max(oh_v, ss_v)
+                    if base_v > EPS:
                         if has_explicit_car:
-                            day_hold += oh_v * car_rate
+                            day_hold += base_v * car_rate
+                            if ss_v > 0.0:
+                                day_hold_ss += min(base_v, ss_v) * car_rate
                         else:
                             hrate = net.annual_holding_rate[idx_pair]
-                            day_hold += oh_v * net.sku_unit_value[ki] * (hrate / 365.0)
+                            day_hold += base_v * net.sku_unit_value[ki] * (hrate / 365.0)
+                            if ss_v > 0.0:
+                                day_hold_ss += min(base_v, ss_v) * net.sku_unit_value[ki] * (hrate / 365.0)
                 day_inv += s_oh
                 u_fac = net.fac_unit_facility_daily[si]
                 if u_fac > 0.0:
                     fac_qty = site_peak_oh[si] if config.facility_cost_basis == "running_peak" else s_oh
                     day_fac_var += fac_qty * u_fac
             carrying_cost += day_hold
+            carrying_cost_safety_stock += day_hold_ss
             facility_cost += day_fac_var
             daily_cost[d_idx] += day_hold + day_fac_var + fac_fixed_facility_sum + fac_fixed_other_sum
             daily_inv_sum[d_idx] = day_inv
@@ -1325,4 +1437,8 @@ def run_single_replication(
         tts_days=tts_days,
         alx_ttr_days=round(alx_ttr_days, 3),
         triggered_event_targets=triggered_targets,
+        carrying_cost_safety_stock=round(carrying_cost_safety_stock, 2),
+        dos_zero_demand_skipped=int(dos_zero_state["skipped"]),
+        dos_zero_demand_pairs=sorted(dos_zero_state["pairs"])[:200],
+        policy_clamped_pairs=sorted(policy_clamped_pairs)[:200],
     )

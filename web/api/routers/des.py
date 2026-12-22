@@ -24,8 +24,13 @@ from engine.des import (
     run_scenario_comparison,
     suggest_default_risk_specs,
 )
+from engine.des.compiler import compile_case_to_des_network
+from engine.des.policy_binding import build_plan_for_network
+from engine.inventory_policy import RunLevelDefaults
 from engine.storage.repository import (
+    get_run_policy_snapshot,
     load_bundle_from_db,
+    load_inventory_policy_config,
     save_des_run_to_db,
     update_scenario_table_in_db,
 )
@@ -98,7 +103,21 @@ def run_des_endpoint(
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    res = run_des_experiment(bundle, config=req.config)
+    # P3.2 Slice C3-2：读取库存策略配置并解析为按组合计划；无任何配置时完全保持旧行为
+    try:
+        policy_config = load_inventory_policy_config(cfg.project_db, req.project_id, req.scenario_id)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    if any(policy_config.values()):
+        net = compile_case_to_des_network(bundle)
+        plan = build_plan_for_network(
+            net, policy_config, RunLevelDefaults.from_des_config(req.config)
+        )
+        res = run_des_experiment(bundle, config=req.config, network=net, policy_plan=plan)
+    else:
+        res = run_des_experiment(bundle, config=req.config)
+
     persisted_run_id: str | None = None
     if req.persist_to_db:
         persisted_run_id = save_des_run_to_db(
@@ -137,7 +156,21 @@ def run_des_endpoint(
         "replication_bands": res.replication_bands,
         "conservation_audit": asdict(res.conservation_audit),
         "replications_summary": res.replications_summary,
+        "carrying_cost_summary": res.carrying_cost_summary,
+        "policy_summary": res.policy_summary,
     }
+
+
+@router.get("/runs/{run_id}/policy-snapshot")
+def get_des_run_policy_snapshot(
+    run_id: str,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """读取某次运行当时生效的库存策略解析快照（未写入快照时返回 404）。"""
+    snap = get_run_policy_snapshot(cfg.project_db, run_id)
+    if snap is None:
+        raise HTTPException(status_code=404, detail=f"运行 {run_id} 没有库存策略快照")
+    return snap
 
 
 @router.post("/optimize")

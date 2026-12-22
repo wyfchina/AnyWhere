@@ -8,9 +8,17 @@ from typing import Protocol
 from engine.des.compiler import CompiledDesNetwork, LaneSpec, SourcingOption
 from engine.des.contracts import DesConfig
 
+#: DOS 判定「零需求」的阈值（日均需求 <= 该值视为缺少需求依据，Q4 不补货）
+DOS_MIN_DEMAND_EPS = 1e-9
+
 
 class ReplenishmentPolicy(Protocol):
-    """补货策略插槽协议：给定库存位置与政策参数，返回本轮补货数量。"""
+    """补货策略插槽协议：给定库存位置与政策参数，返回本轮补货数量。
+
+    ``order_qty`` / ``min_batch`` 为 P3.2 Slice C3-2 新增的可选参数：
+    - ``order_qty``：独立订货批量（仅 (R,Q) 适用，Q3「独立批量优先」）；``None`` 表示沿用推导值；
+    - ``min_batch``：最小生产批量，实际下单量向上取整到其整数倍（仅独立批量路径生效）。
+    """
 
     def compute_order_qty(
         self,
@@ -20,6 +28,9 @@ class ReplenishmentPolicy(Protocol):
         avg_daily_demand: float,
         lead_time_days: float,
         batch_size: float,
+        *,
+        order_qty: float | None = None,
+        min_batch: float = 1.0,
     ) -> float: ...
 
 
@@ -34,7 +45,12 @@ class SsReplenishmentPolicy:
         avg_daily_demand: float,
         lead_time_days: float,
         batch_size: float,
+        *,
+        order_qty: float | None = None,
+        min_batch: float = 1.0,
     ) -> float:
+        # 独立批量仅 (R,Q) 适用（Q3），(s,S) 忽略该参数
+        del order_qty, min_batch
         if S_level <= 0.0 and s_level <= 0.0:
             return max(0.0, -inv_pos)
         if inv_pos <= s_level + 1e-9:
@@ -54,10 +70,26 @@ class RqReplenishmentPolicy:
         avg_daily_demand: float,
         lead_time_days: float,
         batch_size: float,
+        *,
+        order_qty: float | None = None,
+        min_batch: float = 1.0,
     ) -> float:
         if S_level <= 0.0 and s_level <= 0.0:
             return max(0.0, -inv_pos)
         rop = s_level
+        if order_qty is not None and order_qty > 0.0:
+            # 独立批量优先（Q3）：用户填了就用它；实际下单量 = 独立批量 × 批数，
+            # 并向上取整到最小生产批量的整数倍（推导值路径保持旧行为不变）。
+            if inv_pos > rop + 1e-9:
+                return 0.0
+            fixed_q = float(order_qty)
+            deficit = max(1e-6, rop - inv_pos)
+            n_batches = max(1, math.ceil(deficit / fixed_q))
+            raw = n_batches * fixed_q
+            mb = float(min_batch or 1.0)
+            if mb > 1.0:
+                raw = math.ceil(raw / mb - 1e-9) * mb
+            return raw
         fixed_q = max(S_level - s_level, batch_size, 1.0)
         if inv_pos <= rop + 1e-9:
             deficit = max(1e-6, rop - inv_pos)
@@ -81,13 +113,18 @@ class DosReplenishmentPolicy:
         avg_daily_demand: float,
         lead_time_days: float,
         batch_size: float,
+        *,
+        order_qty: float | None = None,
+        min_batch: float = 1.0,
     ) -> float:
-        if avg_daily_demand > 1e-9:
-            dyn_rop = max(0.25 * s_level, avg_daily_demand * (self.rop_days + lead_time_days))
-            dyn_target = max(dyn_rop * 1.25, avg_daily_demand * (self.target_days + lead_time_days))
-        else:
-            dyn_rop = s_level
-            dyn_target = max(s_level, S_level)
+        # 独立批量仅 (R,Q) 适用（Q3），DOS 忽略该参数
+        del order_qty, min_batch
+        if avg_daily_demand <= DOS_MIN_DEMAND_EPS:
+            # Q4：零需求不补货（缺少需求依据），不再隐式回退到 (s,S) 静态行为。
+            # 业务若需保底库存，应另加显式的最低库存保底参数（本期不实现）。
+            return 0.0
+        dyn_rop = max(0.25 * s_level, avg_daily_demand * (self.rop_days + lead_time_days))
+        dyn_target = max(dyn_rop * 1.25, avg_daily_demand * (self.target_days + lead_time_days))
         if dyn_target <= 0.0:
             return max(0.0, -inv_pos)
         if inv_pos <= dyn_rop + 1e-9:

@@ -9,6 +9,7 @@ import {
   LineShiftInspector,
   OrderInspector,
   ProductInspector,
+  ShiftTierInspector,
   SiteInspector,
   type InspectorProps,
 } from './StudioTableInspectors'
@@ -30,6 +31,7 @@ const INSPECTORS: Record<string, ComponentType<InspectorProps>> = {
   products: ProductInspector,
   demand_orders: OrderInspector,
   production_lines: LineShiftInspector,
+  production_shift_tiers: ShiftTierInspector,
 }
 
 /** 右侧条件抽屉：按表滑出，按需展示字段、换算、跨表关联与前置警示。 */

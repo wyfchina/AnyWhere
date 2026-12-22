@@ -8,7 +8,7 @@ import type {
 } from '../../api/types'
 import { ReferenceCombobox } from './ReferenceCombobox'
 import { resolveVisibleColumns } from './studioNav'
-import { formatIssue, isBlockPaste, isColumnRequired } from './studioUtils'
+import { formatIssue, boolToken, isBlockPaste, isColumnRequired } from './studioUtils'
 
 interface StudioDataGridProps {
   tableName: string
@@ -281,8 +281,17 @@ export function StudioDataGrid({
 
                   if (!editMode) {
                     const label = labelByValue.get(col)?.[strVal]
+                    const boolShown = meta?.dtype === 'bool' ? boolToken(v) : null
                     const shown =
-                      viewMode === 'business' && label ? `${label} (${strVal})` : strVal
+                      viewMode !== 'business'
+                        ? strVal
+                        : boolShown !== null
+                          ? boolShown === 'true'
+                            ? '是'
+                            : '否'
+                          : label
+                            ? `${label} (${strVal})`
+                            : strVal
                     return (
                       <td
                         key={col}
@@ -329,6 +338,21 @@ export function StudioDataGrid({
                           ))}
                           {strVal !== '' && !enumOptions.includes(strVal) && (
                             <option value={strVal}>{strVal}（不在枚举内）</option>
+                          )}
+                        </select>
+                      ) : meta?.dtype === 'bool' ? (
+                        <select
+                          value={boolToken(v) ?? strVal}
+                          disabled={readOnly}
+                          onChange={(e) => onCellChange(origIdx, col, e.target.value)}
+                          title={cellTitle}
+                          className={`h-7 min-w-[100px] w-full rounded border px-2 text-xs outline-none focus:border-[var(--accent-primary)] ${borderCls}`}
+                        >
+                          {!required && <option value="">（空）</option>}
+                          <option value="true">是</option>
+                          <option value="false">否</option>
+                          {strVal !== '' && boolToken(v) === null && (
+                            <option value={strVal}>{strVal}（非布尔值）</option>
                           )}
                         </select>
                       ) : refItems && refItems.length > 0 ? (

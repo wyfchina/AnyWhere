@@ -45,6 +45,7 @@ from engine.storage.models import (
     OrderTraceRow,
     PlantProductionOrderRow,
     ProductionLineRow,
+    ProductionShiftTierRow,
     ProductRow,
     ProjectRow,
     RunKpiRow,
@@ -66,6 +67,7 @@ from engine.validation_service import (
     coerce_rows,
     rebase_table_issues,
     validate_bundle,
+    validate_frame,
 )
 
 if TYPE_CHECKING:
@@ -947,6 +949,150 @@ def update_scenario_table_in_db(
         "written_csv_path": written_csv_path,
         "csv_sync_pending": bool(write_back_csv and written_csv_path is None),
         "csv_sync_error": csv_sync_error,
+    }
+
+
+#: Q8-A 新增独立表：产线班次阶梯（不参与 CaseBundle / Excel 模板 / 案例 CSV 双向同步）
+PRODUCTION_SHIFT_TIERS_TABLE = "production_shift_tiers"
+
+
+def _production_shift_tier_columns() -> list[str]:
+    """规范字段模型声明的列顺序（唯一规则来源）。"""
+    return [f.name for f in registry.get_table(PRODUCTION_SHIFT_TIERS_TABLE).fields]
+
+
+def _resolve_scenario_row(session: Session, project_id: str, scenario_id: str) -> ScenarioRow:
+    """按（项目, 场景 ID 或场景名）定位场景行；缺失时抛 ``KeyError``。"""
+    scen = session.scalar(
+        select(ScenarioRow).where(
+            ScenarioRow.project_id == project_id,
+            (ScenarioRow.scenario_id == scenario_id) | (ScenarioRow.scenario_name == scenario_id),
+        )
+    )
+    if scen is None:
+        raise KeyError(f"项目 {project_id} 中未找到场景: {scenario_id}")
+    return scen
+
+
+def load_production_shift_tiers(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> pd.DataFrame:
+    """读取工程库中某场景的产线班次阶梯行（列顺序以规范字段模型为准）。"""
+    cols = _production_shift_tier_columns()
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            rows = session.scalars(
+                select(ProductionShiftTierRow)
+                .where(ProductionShiftTierRow.scenario_pk == scen.id)
+                .order_by(ProductionShiftTierRow.id)
+            ).all()
+            data = [{col: getattr(r, col) for col in cols} for r in rows]
+            return pd.DataFrame(data, columns=cols)
+    finally:
+        engine.dispose()
+
+
+def update_production_shift_tiers_in_db(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    rows: list[dict[str, Any]],
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """强校验并原子替换某场景的产线班次阶梯行。
+
+    - 规则一律来自 ``engine/schema_registry.py``，由统一校验服务执行；本函数不定义业务规则；
+    - 主键（产线, 期间）冲突整批拒绝；存在 ``ERROR`` 时不写库；
+    - 该表没有案例 CSV 映射，因此不写案例目录、不产生「待回写」标记；
+    - 复合主键中的 ``period_id`` 可空且声明了默认值，提交时按规范字段模型回填。
+    """
+    table_name = PRODUCTION_SHIFT_TIERS_TABLE
+    coerced_df, report = coerce_rows(table_name, rows, apply_defaults=True)
+    if not report.blocking:
+        base_bundle = load_bundle_from_db(db_url_or_path, project_id, scenario_id)
+        fk_report = validate_frame(
+            table_name,
+            coerced_df,
+            context={"production_lines": base_bundle.production_lines},
+        )
+        report.extend(
+            rebase_table_issues(
+                fk_report,
+                table_name=table_name,
+                row_index_map=report.row_index_map,
+                drop_codes=ROW_LEVEL_CODES,
+            )
+        )
+    report.log_warnings()
+    errors = report.error_messages()
+
+    if report.blocking:
+        return {
+            "valid": False,
+            "saved": False,
+            "dry_run": dry_run,
+            "errors": errors,
+            "warnings": report.warning_messages(),
+            "report": report.to_dict(),
+            "row_count": len(rows),
+            "locally_edited": False,
+            "written_csv_path": None,
+            "csv_sync_pending": False,
+            "csv_sync_error": None,
+        }
+
+    if dry_run:
+        return {
+            "valid": True,
+            "saved": False,
+            "dry_run": True,
+            "errors": [],
+            "warnings": report.warning_messages(),
+            "report": report.to_dict(),
+            "row_count": int(len(coerced_df)),
+            "locally_edited": False,
+            "written_csv_path": None,
+            "csv_sync_pending": False,
+            "csv_sync_error": None,
+        }
+
+    cols = _production_shift_tier_columns()
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            session.execute(
+                delete(ProductionShiftTierRow).where(ProductionShiftTierRow.scenario_pk == scen.id)
+            )
+            objs = [
+                ProductionShiftTierRow(
+                    scenario_pk=scen.id,
+                    **{col: _sanitize_scalar(rec.get(col)) for col in cols},
+                )
+                for rec in coerced_df.to_dict("records")
+            ]
+            if objs:
+                session.add_all(objs)
+            session.commit()
+    finally:
+        engine.dispose()
+
+    return {
+        "valid": True,
+        "saved": True,
+        "dry_run": False,
+        "errors": [],
+        "warnings": report.warning_messages(),
+        "report": report.to_dict(),
+        "row_count": int(len(coerced_df)),
+        "locally_edited": False,
+        "written_csv_path": None,
+        "csv_sync_pending": False,
+        "csv_sync_error": None,
     }
 
 

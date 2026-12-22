@@ -80,7 +80,7 @@ class FieldRule:
 
     name: str
     display_name: str
-    dtype: str = "string"  # string | int | float | datetime | json | number_map | object_list
+    dtype: str = "string"  # string | int | float | bool | datetime | json | number_map | object_list
     required: bool = True
     unit: str | None = None
     enum: tuple[str, ...] | None = None
@@ -533,7 +533,13 @@ PRODUCTION_SHIFT_TIERS = TableRule(
         "period_id 留空或为 DEFAULT 表示产线默认行，某期间无专属行时回退到默认行"
     ),
     fields=(
-        FieldRule("line_id", "产线编码", description="产线唯一编码", key=True),
+        FieldRule(
+            "line_id",
+            "产线编码",
+            references="production_lines.line_id",
+            description="产线唯一编码（须存在于 production_lines）",
+            key=True,
+        ),
         FieldRule(
             "period_id",
             "期间",
@@ -556,6 +562,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="int",
             ge=1,
             le=3,
+            required=False,
             default=2,
             has_default=True,
             description="日常开班数",
@@ -566,6 +573,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="int",
             ge=1,
             le=3,
+            required=False,
             default=3,
             has_default=True,
             description="加班可开到的班次数",
@@ -576,6 +584,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             gt=0.0,
             unit="h",
+            required=False,
             default=192.0,
             has_default=True,
             description="单班月度名义工时",
@@ -586,6 +595,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             gt=0.0,
             le=1.0,
+            required=False,
             default=0.94,
             has_default=True,
             description="代表周标定后的有效产能占名义产能比例",
@@ -611,6 +621,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             ge=0.0,
             unit="CNY/月",
+            required=False,
             default=28000.0,
             has_default=True,
         ),
@@ -620,6 +631,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             ge=0.0,
             unit="h/月",
+            required=False,
             default=60.0,
             has_default=True,
         ),
@@ -629,12 +641,14 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             ge=0.0,
             unit="CNY/h",
+            required=False,
             default=180.0,
             has_default=True,
         ),
         FieldRule(
             "subcontract_allowed",
             "允许委外",
+            dtype="bool",
             required=False,
             default=True,
             has_default=True,
@@ -646,6 +660,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             ge=0.0,
             unit="件/月",
+            required=False,
             default=0.0,
             has_default=True,
         ),
@@ -655,8 +670,18 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             ge=0.0,
             unit="CNY/件",
+            required=False,
             default=30.0,
             has_default=True,
+        ),
+    ),
+    cross_field_rules=(
+        CrossFieldRule(
+            code="E_CROSS_FIELD",
+            left="max_shifts",
+            right="base_shifts",
+            message="最大班次数不得小于基础班次数（max_shifts < base_shifts）",
+            hint="加班可开到的班次数必须 >= 日常开班数（与 S&OP 契约 ProductionShiftTierRecord 一致）",
         ),
     ),
 )

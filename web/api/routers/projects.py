@@ -35,7 +35,9 @@ from engine.storage.repository import (
     get_locally_edited_tables,
     get_scenario_table_schema,
     load_bundle_from_db,
+    load_production_shift_tiers,
     sync_case_to_db,
+    update_production_shift_tiers_in_db,
     update_scenario_table_in_db,
 )
 from engine.topology import describe_topology
@@ -51,6 +53,9 @@ from web.api.deps import get_app_config, get_db_session
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 _VALID_TABLES = set(VALID_SCENARIO_TABLES)
+
+#: Q8-A 新增独立表：已建库表、可在线编辑，但不属于 CaseBundle / Excel 模板 / 案例 CSV
+_Q8A_TABLES: tuple[str, ...] = ("production_shift_tiers",)
 
 
 class LoadExampleRequest(BaseModel):
@@ -444,6 +449,7 @@ def derive_scenario(
 _REFERENCE_LABEL_BADGE: dict[str, tuple[str, str]] = {
     "sites": ("site_name", "site_type"),
     "products": ("sku_name", "product_family"),
+    "production_lines": ("line_name", "factory_id"),
 }
 
 
@@ -474,6 +480,31 @@ def _build_reference_items(ref_df: pd.DataFrame, ref_field: str, ref_table: str)
     return items[:500]
 
 
+def _build_references(
+    bundle: Any,
+    table_name: str,
+) -> tuple[dict[str, list[str]], dict[str, list[dict[str, Any]]]]:
+    """按规范字段模型的外键声明构造 ``reference_options`` 与 ``reference_items``。"""
+    reference_options: dict[str, list[str]] = {}
+    reference_items: dict[str, list[dict[str, Any]]] = {}
+    if not registry.has_table(table_name):
+        return reference_options, reference_items
+    for f in registry.get_table(table_name).fields:
+        if not f.references:
+            continue
+        ref_table, _, ref_field = f.references.partition(".")
+        ref_df = getattr(bundle, ref_table, None)
+        if isinstance(ref_df, pd.DataFrame) and ref_field in ref_df.columns:
+            values = {
+                str(v).strip()
+                for v in ref_df[ref_field].tolist()
+                if v is not None and not (isinstance(v, float) and math.isnan(v)) and str(v).strip()
+            }
+            reference_options[f.name] = sorted(values)[:500]
+            reference_items[f.name] = _build_reference_items(ref_df, ref_field, ref_table)
+    return reference_options, reference_items
+
+
 @router.get("/{project_id}/scenarios/{scenario_id}/tables-summary")
 def get_scenario_tables_summary(
     project_id: str,
@@ -482,9 +513,10 @@ def get_scenario_tables_summary(
 ) -> dict[str, Any]:
     """Slice A：一次返回全部库表汇总、已登记待入库实体状态与工程拓扑特征。
 
-    - ``tables``：先按 ``VALID_SCENARIO_TABLES`` 给出 16 张库表，再追加已在
-      ``engine/schema_registry.py`` 登记但尚未建库表的实体（如 ``production_shift_tiers``、
-      情景参数对象），后者 ``db_editable=false``、``row_count=0``、``csv_file=null``；
+    - ``tables``：先按 ``VALID_SCENARIO_TABLES`` 给出 16 张库表，再给出 Q8-A 新增独立表
+      （``production_shift_tiers``：已建库表、``db_editable=true``、无案例 CSV 映射），
+      最后追加已在 ``engine/schema_registry.py`` 登记但尚未建库表的实体（情景参数对象等），
+      后者 ``db_editable=false``、``row_count=0``、``csv_file=null``；
     - ``csv_sync_pending``：P3.1.2 的「回写失败待同步」状态不落库，仅存在于最近一次保存响应，
       因此汇总口径恒为 ``false``；「库内已改、CSV 未回写」的持久化标记见 ``locally_edited``；
     - ``topology``：工厂/产线有无、是否纯分销与统一工作制口径（见 ``engine/topology.py``）。
@@ -511,8 +543,22 @@ def get_scenario_tables_summary(
             }
         )
 
+    for name in _Q8A_TABLES:
+        df = load_production_shift_tiers(cfg.project_db, project_id, scenario_id)
+        tables.append(
+            {
+                "table_name": name,
+                "row_count": int(len(df)),
+                "in_registry": True,
+                "db_editable": True,
+                "locally_edited": False,
+                "csv_sync_pending": False,
+                "csv_file": None,
+            }
+        )
+
     for name in registry.list_table_names():
-        if name in _VALID_TABLES:
+        if name in _VALID_TABLES or name in _Q8A_TABLES:
             continue
         tables.append(
             {
@@ -534,6 +580,44 @@ def get_scenario_tables_summary(
     }
 
 
+def _get_q8a_table_preview(
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+    offset: int,
+    limit: int,
+    cfg: AppConfig,
+) -> dict[str, Any]:
+    """Q8-A 独立表预览（响应结构与 16 张主数据表一致；该表无案例 CSV，``csv_file`` 为空）。"""
+    try:
+        bundle = load_bundle_from_db(cfg.project_db, project_id, scenario_id)
+        df = load_production_shift_tiers(cfg.project_db, project_id, scenario_id)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    total = int(len(df))
+    sliced = df.iloc[offset : offset + limit]
+    rows = [_clean_record(r) for r in sliced.to_dict("records")]
+    reference_options, reference_items = _build_references(bundle, table_name)
+
+    return {
+        "project_id": project_id,
+        "scenario_id": scenario_id,
+        "table_name": table_name,
+        "columns": list(df.columns),
+        "column_schema": registry.describe_table(table_name),
+        "table_meta": registry.describe_table_meta(table_name),
+        "reference_options": reference_options,
+        "reference_items": reference_items,
+        "locally_edited": False,
+        "csv_file": "",
+        "total_rows": total,
+        "offset": offset,
+        "limit": limit,
+        "rows": rows,
+    }
+
+
 @router.get("/{project_id}/scenarios/{scenario_id}/tables/{table_name}")
 def get_scenario_table_preview(
     project_id: str,
@@ -543,6 +627,8 @@ def get_scenario_table_preview(
     limit: int = Query(default=100, ge=1, le=5000),
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
+    if table_name in _Q8A_TABLES:
+        return _get_q8a_table_preview(project_id, scenario_id, table_name, offset, limit, cfg)
     if table_name not in _VALID_TABLES:
         raise HTTPException(status_code=400, detail=f"未知表名: {table_name}")
     try:
@@ -557,23 +643,9 @@ def get_scenario_table_preview(
     edited_tables = get_locally_edited_tables(cfg.project_db, project_id, scenario_id)
 
     table_meta: dict[str, Any] | None = None
-    reference_options: dict[str, list[str]] = {}
-    reference_items: dict[str, list[dict[str, Any]]] = {}
     if registry.has_table(table_name):
         table_meta = registry.describe_table_meta(table_name)
-        for f in registry.get_table(table_name).fields:
-            if not f.references:
-                continue
-            ref_table, _, ref_field = f.references.partition(".")
-            ref_df = getattr(bundle, ref_table, None)
-            if isinstance(ref_df, pd.DataFrame) and ref_field in ref_df.columns:
-                values = {
-                    str(v).strip()
-                    for v in ref_df[ref_field].tolist()
-                    if v is not None and not (isinstance(v, float) and math.isnan(v)) and str(v).strip()
-                }
-                reference_options[f.name] = sorted(values)[:500]
-                reference_items[f.name] = _build_reference_items(ref_df, ref_field, ref_table)
+    reference_options, reference_items = _build_references(bundle, table_name)
 
     return {
         "project_id": project_id,
@@ -601,22 +673,41 @@ def update_scenario_table(
     req: UpdateTableRequest,
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
-    if table_name not in _VALID_TABLES:
-        raise HTTPException(status_code=400, detail=f"未知表名: {table_name}")
-    try:
-        res = update_scenario_table_in_db(
-            db_url_or_path=cfg.project_db,
-            project_id=project_id,
-            scenario_id=scenario_id,
-            table_name=table_name,
-            rows=req.rows,
-            dry_run=req.dry_run,
-            write_back_csv=req.write_back_csv,
-        )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if table_name in _Q8A_TABLES:
+        if req.write_back_csv:
+            raise HTTPException(
+                status_code=400,
+                detail=f"表 {table_name} 无案例 CSV 映射，不支持回写 CSV",
+            )
+        try:
+            res = update_production_shift_tiers_in_db(
+                db_url_or_path=cfg.project_db,
+                project_id=project_id,
+                scenario_id=scenario_id,
+                rows=req.rows,
+                dry_run=req.dry_run,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    else:
+        if table_name not in _VALID_TABLES:
+            raise HTTPException(status_code=400, detail=f"未知表名: {table_name}")
+        try:
+            res = update_scenario_table_in_db(
+                db_url_or_path=cfg.project_db,
+                project_id=project_id,
+                scenario_id=scenario_id,
+                table_name=table_name,
+                rows=req.rows,
+                dry_run=req.dry_run,
+                write_back_csv=req.write_back_csv,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if not res["valid"] and not req.dry_run:
         raise HTTPException(

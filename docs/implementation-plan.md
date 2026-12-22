@@ -361,3 +361,25 @@
 * **Slice C 前决策（2026-12-22 已确认）**：① 「待回写 / 回写失败」状态**落库**（Q8-A 新增存储，Slice C 实施）；② 接受汇总接口 `csv_file` 返回裸文件名，规格样例已改为「返回 `base/` 目录下的文件名」；③ 接受对象树按接口如实显示 🔵，规格表该列已改为「目标徽标」；④ 库存策略差异方案 `docs/p3-inventory-policy-diff-plan.md`（v4）Q1–Q5 全部确认：运行级兜底存进情景、新增默认值默认关闭、独立批量优先并向上取整到最小生产批量、DOS 零需求不补货并标注依据缺失；旧 s 拆为「再订货点 + 安全库存」（安全库存缺省 0）、取消导出中 0.35 × s 的推导、**不保留兼容开关**（ALX 对标基线需重建）、**安全库存计入库存持有成本**（口径 A：基数取「实际库存与安全库存取大」，不重复计算，成本明细单列「其中：安全库存占用」）。
 
 * **Slice C 启动条件已满足（2026-12-22）**：安全库存持有成本按**口径 A** 计提（基数取「实际库存与安全库存取大」，不重复计算，成本明细单列「其中：安全库存占用」）；产线班次阶梯新表（`production_shift_tiers`）**同意按零破坏方案推进**（Q8-A 新表入库，含旧库升级 / 回滚 / 重建三向验证）。Slice C 范围：库存策略继承（含「待回写 / 回写失败」状态落库）、专有矩阵 / 地图、`production_shift_tiers` 入库。
+
+### P3.2 Slice C1：产线班次阶梯 Q8-A 入库与在线编辑（2026-12-22）
+
+* **Slice C 执行顺序与提交约定（用户拍板）**：Slice C 按 **C1 → C4（先小后大）** 推进；**C3（库存策略继承）拆成「落库与迁移 → 引擎与成本 → 导出与界面」三次提交、分别验收**；C3 的 ALX 对标基线重建要求**口径一致**（同案例、其余参数一致，仅安全库存一项按新口径，新旧两版并排留证）。
+
+* **C1 范围**：`production_shift_tiers` 按 Q8-A 新增独立库表并开放在线编辑（后端读写与校验 + 前端第 4 子页签由只读 🔵 升为可编辑 🟢）；**既有 16 张表零 DDL**。
+
+* **后端**：`engine/schema_registry.py`（`line_id` 外键声明、`subcontract_allowed` 改 `dtype="bool"`、新增 `max_shifts >= base_shifts` 跨字段规则、9 个有默认值字段补 `required=False`）、`engine/validation_service.py`（bool 分支 + `coerce_rows(apply_defaults=False)`，既有 16 张表不传）、`engine/storage/models.py`（`ProductionShiftTierRow`）、`engine/storage/repository.py`（`load_production_shift_tiers` / `update_production_shift_tiers_in_db`：整表原子替换、阻断不写库、不写 CSV 与 `scenario_table_edits`）、`web/api/routers/projects.py`（`_Q8A_TABLES`、汇总 / 预览 / PUT 的 Q8-A 分支，`write_back_csv=true` 返回 400）。
+
+* **前端**：`studioNav.ts`（核心列 / 冻结列）、`studioUtils.ts` + `StudioDataGrid.tsx`（布尔字段「是/否」下拉与读态展示）、`StudioTableInspectors.tsx`（`Field` 布尔下拉、产线抽屉改为「已入库 · 可按期间编辑」并新增跳转、新增 `ShiftTierInspector`）、`StudioInspectorDrawer.tsx`（注册抽屉）、`StudioWorkspace.tsx`（无 CSV 映射时隐藏回写复选框、回写重试门控、切换表复位回写勾选、独立库表提示）。
+
+* **自动化验证**：C1 两文件 36 项通过；核心回归 7 文件 92 项、广域回归 5 文件 20 项均通过（退出码 0）；`ruff check` 7 个后端改动文件 `All checks passed!`；`npm run build`（`tsc -b && vite build`）通过。
+
+* **旧库三向验证**：基于真实旧库副本完成**升级 / 删表降级 / 重建**三向验证，既有 16 张表的建表 SQL、列集合、行数全程不变；删表会丢失该表数据（系统按需自愈重建空表），回滚前需先备份。
+
+* **UI 逐项证据**：两轮 Playwright + Edge headless 采集。第 1 轮 29 PASS / 1 FAIL（FAIL 为脚本断言过宽，误把对象树图例的 🔵 文案当成残留只读面板，已修正断言）；第 2 轮 **30 PASS / 0 FAIL / 2 INFO**，`consoleErrors=2` 为故意触发的两次 422，`pageErrors=0`。证据与可复现步骤见 `docs/evidence/p3c/README.md`。
+
+* **本轮对已登记规则的改动**：`line_id` 增加外键声明；`subcontract_allowed` 改为 bool；新增 `max_shifts >= base_shifts` 跨字段规则；9 个已声明默认值的字段由必填改为可空（与 S&OP 契约 `ProductionShiftTierRecord` 及既有表约定对齐）。
+
+* **已知限制**：保存成功后网格仍显示提交前草稿（服务端回填的默认值需刷新可见，属既有保存流程行为，本轮未改）；派生场景不继承班次阶梯行；该表未接入 CaseBundle / Excel 模板 / 案例 CSV / S&OP 包与 ALX 导出；不在 `APPROVED_TABLE_NAMES`；全量测试与 GraphHopper 集成未跑。
+
+* **下一步（待启动）**：C2（「待回写 / 回写失败」状态落库）、C3（库存策略继承，三次提交分别验收，含 ALX 对标基线口径一致重建）、C4（专有矩阵 / 地图）。

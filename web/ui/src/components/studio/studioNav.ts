@@ -204,6 +204,18 @@ const CORE_COLUMNS: Record<string, string[]> = {
     'order_created_at',
     'customer_due_at',
   ],
+  // Q8-A 独立库表：主键（产线 + 期间）+ 班次/工时 + 有效产能系数 + 委外开关
+  production_shift_tiers: [
+    'line_id',
+    'period_id',
+    'season_code',
+    'base_shifts',
+    'max_shifts',
+    'hours_per_shift_month',
+    'calibrated_effective_cap_ratio',
+    'calibration_source',
+    'subcontract_allowed',
+  ],
 }
 
 export function pickCoreColumns(tableName: string, columns: string[]): string[] {
@@ -234,6 +246,7 @@ const FROZEN_COLUMNS: Record<string, string[]> = {
   events: ['event_id', 'name'],
   sourcing_rules: ['destination_id', 'sku_id'],
   supplier_catalog: ['supplier_id', 'raw_sku_id'],
+  production_shift_tiers: ['line_id', 'period_id'],
 }
 
 export function pickFrozenColumns(tableName: string, columns: string[]): string[] {

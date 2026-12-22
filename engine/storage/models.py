@@ -161,6 +161,36 @@ class ChangeoverRow(Base):
     changeover_cost_cny: Mapped[float] = mapped_column(Float)
 
 
+class ProductionShiftTierRow(Base):
+    """产线班次阶梯与有效产能（``production_shift_tiers``，Q8-A 新增独立表）。
+
+    业务主键为（产线, 期间），由规范字段模型与统一校验服务保证唯一；本表只新增，
+    不修改任何既有表列。列集合与 ``engine/schema_registry.py::PRODUCTION_SHIFT_TIERS`` 对齐。
+    """
+
+    __tablename__ = "production_shift_tiers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    line_id: Mapped[str] = mapped_column(String(128))
+    period_id: Mapped[str] = mapped_column(String(32), default="DEFAULT")
+    season_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    base_shifts: Mapped[int] = mapped_column(Integer, default=2)
+    max_shifts: Mapped[int] = mapped_column(Integer, default=3)
+    hours_per_shift_month: Mapped[float] = mapped_column(Float, default=192.0)
+    calibrated_effective_cap_ratio: Mapped[float] = mapped_column(Float, default=0.94)
+    calibration_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    representative_weeks: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    extra_shift_fixed_cost_cny_per_month: Mapped[float] = mapped_column(Float, default=28000.0)
+    max_overtime_hours_per_month: Mapped[float] = mapped_column(Float, default=60.0)
+    overtime_cost_cny_per_hour: Mapped[float] = mapped_column(Float, default=180.0)
+    subcontract_allowed: Mapped[bool] = mapped_column(Boolean, default=True)
+    subcontract_max_units_per_month: Mapped[float] = mapped_column(Float, default=0.0)
+    subcontract_premium_cny_per_unit: Mapped[float] = mapped_column(Float, default=30.0)
+
+
 class TransportLaneRow(Base):
     __tablename__ = "transport_lanes"
 

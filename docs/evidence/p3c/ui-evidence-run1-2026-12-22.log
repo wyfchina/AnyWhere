@@ -1,0 +1,33 @@
+PASS | [C1-1] 第 4 子页签可打开 | 
+FAIL | [C1-1] 不再显示「规范已登记 · 待入库接入」只读说明 | 
+PASS | [C1-1] 编辑工具条可见（新增行 / 保存入库） | 
+PASS | [C1-1] 显示独立库表提示 | 
+PASS | [C1-1] 无「同时回写案例 CSV」复选框（该表无 CSV 映射） | 
+PASS | [C1-1] 汇总接口如实返回 db_editable=true / in_registry=true / csv_file=null | {"table_name":"production_shift_tiers","row_count":0,"in_registry":true,"db_editable":true,"locally_edited":false,"csv_sync_pending":false,"csv_file":null}
+PASS | [C1-2] 外键下拉按中文名检索并写回规范编码 | {"shown":"苏州一号高速线 (LINE_SZ_1)"}
+PASS | [C1-2] 允许委外为是/否下拉（含空值项） | {"options":["（空）","是","否"]}
+PASS | [C1-3] 抽屉徽标为 🟢 规范覆盖 | 
+PASS | [C1-3] 提示留空字段回填默认值 | 
+PASS | [C1-3] 提示服务端跨字段规则 | 
+PASS | [C1-3] 提示 5 天工作制 | 
+PASS | [C1-3] 提示系数来源 / 代表周 / 季节字段 | 
+PASS | [C1-4] 保存成功且服务端回填默认值落盘 | {"line_id":"LINE_SZ_1","period_id":"DEFAULT","season_code":null,"base_shifts":2,"max_shifts":3,"hours_per_shift_month":192,"calibrated_effective_cap_ratio":0.94,"calibration_source":null,"representative_weeks":null,"extra_shift_fixed_cost_cny_per_month":28000,"max_overtime_hours_per_month":60,"overtime_cost_cny_per_hour":180,"subcontract_allowed":true,"subcontract_max_units_per_month":0,"subcontra
+INFO | [C1-4] 保存后网格仍显示提交前草稿（服务端回填值需刷新后可见） | {"说明":"已知限制：保存成功后草稿不回填服务端归一化结果，刷新后可见"}
+PASS | [C1-5] 刷新后仍显示已保存行（含 DEFAULT / 2 / 3） | 
+PASS | [C1-5] 抽屉显示基础班次月名义工时 384.0 h | 
+PASS | [C1-5] 抽屉显示最大班次月名义工时 576.0 h | 
+PASS | [C1-5] 抽屉显示有效产能工时 361.0 h | 
+PASS | [C1-6] 阻断后库内仍为原值（max_shifts=3） | {"line_id":"LINE_SZ_1","period_id":"DEFAULT","season_code":null,"base_shifts":2,"max_shifts":3,"hours_per_shift_month":192,"calibrated_effective_cap_ratio":0.94,"calibration_source":null,"representative_weeks":null,"extra_shift_fixed_cost_cny_per_month":28000,"max_overtime_hours_per_month":60,"overtime_cost_cny_per_hour":180,"subcontract_allowed":true,"subcontract_max_units_per_month":0,"subcontra
+PASS | [C1-6] 面板提示「保存已被服务端阻断，未写库」 | 
+PASS | [C1-6] 面板显示跨字段错误文案 | 
+PASS | [C1-6] 点击报错后聚焦到出错单元格 | 
+PASS | [C1-7] 整批拒绝且库内仍为 1 行 | {"total_rows":1}
+PASS | [C1-7] 面板提示主键重复 | 
+PASS | [C1-7] 保存成功且库内 2 行 | {"rows":[{"line_id":"LINE_SZ_1","period_id":"DEFAULT"},{"line_id":"LINE_SZ_1","period_id":"2027-02"}]}
+PASS | [C1-8] 产线抽屉显示「已入库 · 可按期间编辑」 | 
+PASS | [C1-8] 存在跳转按钮 | 
+PASS | [C1-8] 跳转后进入班次阶梯并带筛选 | 
+PASS | [C1-9] 工程视角表头出现规范英文列名 | 
+PASS | [C1-9] 工程视角仍无回写复选框 | 
+
+=== 汇总：PASS 29 / FAIL 1 / INFO 1；consoleErrors=2 pageErrors=0

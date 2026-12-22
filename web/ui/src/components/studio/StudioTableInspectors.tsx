@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ReferenceItem, TableColumnSchema, TableMeta } from '../../api/types'
 import { CAPABILITY_META } from './studioNav'
+import { boolToken, isColumnRequired } from './studioUtils'
 
 /** 跨表辅助数据（前端辅助预检用，未加载时为 null）。 */
 export interface StudioCrossData {
@@ -74,6 +75,7 @@ function Field({
   const meta = schemaByName.get(field)
   const value = text(row[field])
   const readOnly = !editable || meta?.editable === false
+  const isBool = meta?.dtype === 'bool'
   return (
     <label className="block text-[11px]">
       <span className="flex items-center gap-1 text-[var(--text-muted)]">
@@ -85,17 +87,37 @@ function Field({
           </span>
         )}
       </span>
-      <input
-        type="text"
-        value={value}
-        readOnly={readOnly}
-        onChange={(e) => onChangeField(field, e.target.value)}
-        className={`mt-0.5 h-7 w-full rounded border px-2 text-xs outline-none focus:border-[var(--accent-primary)] ${
-          highlight
-            ? 'border-[var(--danger)]/60 bg-[var(--danger-soft)]/30'
-            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]'
-        } ${readOnly ? 'cursor-not-allowed opacity-70' : ''}`}
-      />
+      {isBool ? (
+        <select
+          value={boolToken(value) ?? value}
+          disabled={readOnly}
+          onChange={(e) => onChangeField(field, e.target.value)}
+          className={`mt-0.5 h-7 w-full rounded border px-2 text-xs outline-none focus:border-[var(--accent-primary)] ${
+            highlight
+              ? 'border-[var(--danger)]/60 bg-[var(--danger-soft)]/30'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]'
+          } ${readOnly ? 'cursor-not-allowed opacity-70' : ''}`}
+        >
+          {!isColumnRequired(meta) && <option value="">（空）</option>}
+          <option value="true">是</option>
+          <option value="false">否</option>
+          {value !== '' && boolToken(value) === null && (
+            <option value={value}>{value}（非布尔值）</option>
+          )}
+        </select>
+      ) : (
+        <input
+          type="text"
+          value={value}
+          readOnly={readOnly}
+          onChange={(e) => onChangeField(field, e.target.value)}
+          className={`mt-0.5 h-7 w-full rounded border px-2 text-xs outline-none focus:border-[var(--accent-primary)] ${
+            highlight
+              ? 'border-[var(--danger)]/60 bg-[var(--danger-soft)]/30'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]'
+          } ${readOnly ? 'cursor-not-allowed opacity-70' : ''}`}
+        />
+      )}
     </label>
   )
 }
@@ -762,7 +784,8 @@ export function OrderInspector(props: InspectorProps) {
 }
 
 export function LineShiftInspector(props: InspectorProps) {
-  const { row, schemaByName, editable, onChangeField, workdaysPerWeek, viewMode } = props
+  const { row, schemaByName, editable, onChangeField, workdaysPerWeek, viewMode, onJumpToTable } =
+    props
   if (!row) return null
   const dailyHours = num(row.daily_shift_hours)
   const rate = num(row.rate_units_per_hour)
@@ -802,19 +825,307 @@ export function LineShiftInspector(props: InspectorProps) {
         </div>
       </Section>
       <Section title="班次阶梯与有效产能">
-        <div className="rounded border border-dashed border-[var(--border-strong)] px-2 py-1.5 text-[11px] text-[var(--text-secondary)]">
-          <span>{CAPABILITY_META.registered_pending.dot}</span> 产线班次阶梯
+        <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] px-2 py-1.5 text-[11px] text-[var(--text-secondary)]">
+          <span>{CAPABILITY_META.registry.dot}</span> 产线班次阶梯
           {viewMode === 'engineering' ? '（production_shift_tiers）' : ''}
-          <b>规范已登记 · 待入库接入</b>：本轮只读展示，库表接入后开放按期间编辑。
+          <b>已入库 · 可按期间编辑</b>：班次、工时、有效产能系数与委外契约在独立库表中按「产线 + 期间」维护。
+          <div className="mt-1.5">
+            <button
+              type="button"
+              onClick={() => onJumpToTable('production_shift_tiers', text(row.line_id))}
+              className="rounded border border-[var(--accent-primary)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-primary-soft)]"
+            >
+              打开该产线的班次阶梯
+            </button>
+          </div>
           {viewMode === 'engineering' && (
             <div className="mt-1 text-[10px] text-[var(--text-muted)]">
-              字段与规则以 engine/schema_registry.py::PRODUCTION_SHIFT_TIERS 为准；库表接入属 Slice C（Q8-A）。
+              字段与规则以 engine/schema_registry.py::PRODUCTION_SHIFT_TIERS 为准；该表无案例 CSV 映射，保存只写工程库。
             </div>
           )}
         </div>
       </Section>
       <Section title="加工成本">
         <Field field="processing_cost_cny_per_unit" row={row} schemaByName={schemaByName} editable={editable} onChangeField={onChangeField} />
+      </Section>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// production_shift_tiers（Q8-A 独立库表：产线 × 期间）
+// ---------------------------------------------------------------------------
+export function ShiftTierInspector(props: InspectorProps) {
+  const {
+    row,
+    schemaByName,
+    tableMeta,
+    referenceItems,
+    editable,
+    onChangeField,
+    viewMode,
+    workdaysPerWeek,
+    onJumpToTable,
+  } = props
+  if (!row) return null
+
+  const lineId = text(row.line_id)
+  const periodId = text(row.period_id)
+  const baseShifts = num(row.base_shifts)
+  const maxShifts = num(row.max_shifts)
+  const hoursPerShift = num(row.hours_per_shift_month)
+  const ratio = num(row.calibrated_effective_cap_ratio)
+  const overtimeHours = num(row.max_overtime_hours_per_month)
+  const overtimeCost = num(row.overtime_cost_cny_per_hour)
+  const subcontractAllowed = boolToken(row.subcontract_allowed)
+  const subcontractMax = num(row.subcontract_max_units_per_month)
+
+  const baseHours =
+    baseShifts !== null && hoursPerShift !== null ? baseShifts * hoursPerShift : null
+  const maxHours = maxShifts !== null && hoursPerShift !== null ? maxShifts * hoursPerShift : null
+  const effectiveHours = baseHours !== null && ratio !== null ? baseHours * ratio : null
+  const extraShifts = baseShifts !== null && maxShifts !== null ? maxShifts - baseShifts : null
+  const overtimeCapCost =
+    overtimeHours !== null && overtimeCost !== null ? overtimeHours * overtimeCost : null
+  const shiftsOk = baseShifts === null || maxShifts === null || maxShifts >= baseShifts
+
+  const crossRules = tableMeta?.cross_field_rules ?? []
+  const desc = (field: string): string => schemaByName.get(field)?.description ?? ''
+  const isEmpty = (field: string): boolean => {
+    const v = row[field]
+    return v === null || v === undefined || String(v) === ''
+  }
+  const defaultText = (field: string): string => {
+    const meta = schemaByName.get(field)
+    if (!meta?.has_default) return ''
+    if (meta.dtype === 'bool') return boolToken(meta.default) === 'true' ? '是' : '否'
+    return String(meta.default ?? '')
+  }
+  const emptyWithDefaults = Object.keys(row).filter(
+    (field) => schemaByName.get(field)?.has_default && isEmpty(field),
+  )
+
+  return (
+    <div className="space-y-2">
+      {emptyWithDefaults.length > 0 && (
+        <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] px-2 py-1 text-[10px] text-[var(--text-muted)]">
+          留空字段将按规范字段模型回填默认值：
+          {emptyWithDefaults
+            .map((field) => `${labelOf(field, schemaByName, viewMode)}=${defaultText(field)}`)
+            .join('、')}
+        </div>
+      )}
+
+      <Section title="产线与期间">
+        <Field
+          field="line_id"
+          row={row}
+          schemaByName={schemaByName}
+          editable={editable}
+          onChangeField={onChangeField}
+        />
+        <div className="text-[10px] text-[var(--text-muted)]">
+          产线：{refLabel('line_id', row.line_id, referenceItems) || '未选择'}
+        </div>
+        <Field
+          field="period_id"
+          row={row}
+          schemaByName={schemaByName}
+          editable={editable}
+          onChangeField={onChangeField}
+        />
+        <div className="text-[10px] text-[var(--text-muted)]">
+          {periodId === '' || periodId === 'DEFAULT'
+            ? '当前为产线默认行：某期间没有专属行时回退到本行。'
+            : `当前为期间专属行（${periodId}）：仅该期间使用本行参数。`}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => onJumpToTable('production_lines', lineId)}
+            className="rounded border border-[var(--border-subtle)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]"
+          >
+            查看产线资源
+          </button>
+        </div>
+      </Section>
+
+      <Section title={`班次与月度名义产能（${workdaysPerWeek} 天工作制）`}>
+        <div className="grid grid-cols-2 gap-1.5">
+          <Field
+            field="base_shifts"
+            row={row}
+            schemaByName={schemaByName}
+            editable={editable}
+            onChangeField={onChangeField}
+          />
+          <Field
+            field="max_shifts"
+            row={row}
+            schemaByName={schemaByName}
+            editable={editable}
+            onChangeField={onChangeField}
+          />
+        </div>
+        <Field
+          field="hours_per_shift_month"
+          row={row}
+          schemaByName={schemaByName}
+          editable={editable}
+          onChangeField={onChangeField}
+        />
+        <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] px-2 py-1.5 text-[11px]">
+          {baseHours === null ? (
+            <span className="text-[var(--text-muted)]">班次数或每班月工时缺失，无法换算</span>
+          ) : (
+            <div className="space-y-0.5">
+              <div>
+                基础班次月名义工时：<b className="num">{baseShifts}</b> 班 ×{' '}
+                <b className="num">{hoursPerShift}</b> h = <b className="num">{baseHours.toFixed(1)}</b> h
+              </div>
+              {maxHours !== null && extraShifts !== null && (
+                <div>
+                  最大班次月名义工时：<b className="num">{maxShifts}</b> 班 ×{' '}
+                  <b className="num">{hoursPerShift}</b> h = <b className="num">{maxHours.toFixed(1)}</b> h
+                  （可加开 <b className="num">{extraShifts}</b> 班）
+                </div>
+              )}
+              {effectiveHours !== null && (
+                <div>
+                  基础班次有效产能工时：<b className="num">{baseHours.toFixed(1)}</b> h × 系数{' '}
+                  <b className="num">{ratio}</b> = <b className="num">{effectiveHours.toFixed(1)}</b> h
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="text-[10px] text-[var(--text-muted)]">
+          本表按月登记班次与工时；{workdaysPerWeek} 天工作制下周末不排产。
+        </div>
+        {crossRules.length > 0 && (
+          <div className="text-[10px] text-[var(--text-muted)]">
+            服务端跨字段规则：
+            {crossRules
+              .map((rule) =>
+                viewMode === 'engineering'
+                  ? `${rule.left} ≥ ${rule.right}（${rule.code}）`
+                  : `${labelOf(rule.left, schemaByName, viewMode)} ≥ ${labelOf(rule.right, schemaByName, viewMode)}`,
+              )
+              .join('；')}
+          </div>
+        )}
+        {shiftsOk === false && (
+          <div className="rounded border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-2 py-1 text-[10px] text-[var(--danger)]">
+            最大班次数小于基础班次数，保存将被服务端阻断。
+          </div>
+        )}
+      </Section>
+
+      <Section title="有效产能系数与标定来源">
+        <Field
+          field="calibrated_effective_cap_ratio"
+          row={row}
+          schemaByName={schemaByName}
+          editable={editable}
+          onChangeField={onChangeField}
+        />
+        <Field
+          field="calibration_source"
+          row={row}
+          schemaByName={schemaByName}
+          editable={editable}
+          onChangeField={onChangeField}
+        />
+        {desc('calibration_source') && (
+          <div className="text-[10px] text-[var(--text-muted)]">{desc('calibration_source')}</div>
+        )}
+        <div className="grid grid-cols-2 gap-1.5">
+          <Field
+            field="representative_weeks"
+            row={row}
+            schemaByName={schemaByName}
+            editable={editable}
+            onChangeField={onChangeField}
+          />
+          <Field
+            field="season_code"
+            row={row}
+            schemaByName={schemaByName}
+            editable={editable}
+            onChangeField={onChangeField}
+          />
+        </div>
+        {desc('season_code') && (
+          <div className="text-[10px] text-[var(--text-muted)]">{desc('season_code')}</div>
+        )}
+      </Section>
+
+      <Section title="加开班次与加班">
+        <Field
+          field="extra_shift_fixed_cost_cny_per_month"
+          row={row}
+          schemaByName={schemaByName}
+          editable={editable}
+          onChangeField={onChangeField}
+        />
+        <div className="grid grid-cols-2 gap-1.5">
+          <Field
+            field="max_overtime_hours_per_month"
+            row={row}
+            schemaByName={schemaByName}
+            editable={editable}
+            onChangeField={onChangeField}
+          />
+          <Field
+            field="overtime_cost_cny_per_hour"
+            row={row}
+            schemaByName={schemaByName}
+            editable={editable}
+            onChangeField={onChangeField}
+          />
+        </div>
+        {overtimeCapCost !== null && (
+          <div className="text-[10px] text-[var(--text-muted)]">
+            试算：月最大加班工时 × 加班小时成本 = <b className="num">{overtimeCapCost.toFixed(0)}</b>{' '}
+            CNY/月（上限口径，非实际发生额）。
+          </div>
+        )}
+      </Section>
+
+      <Section title="委外补产能">
+        <Field
+          field="subcontract_allowed"
+          row={row}
+          schemaByName={schemaByName}
+          editable={editable}
+          onChangeField={onChangeField}
+        />
+        <div className="grid grid-cols-2 gap-1.5">
+          <Field
+            field="subcontract_max_units_per_month"
+            row={row}
+            schemaByName={schemaByName}
+            editable={editable}
+            onChangeField={onChangeField}
+          />
+          <Field
+            field="subcontract_premium_cny_per_unit"
+            row={row}
+            schemaByName={schemaByName}
+            editable={editable}
+            onChangeField={onChangeField}
+          />
+        </div>
+        {subcontractAllowed === 'false' && (
+          <div className="text-[10px] text-[var(--text-muted)]">
+            当前行不允许委外：委外上限与单件溢价仅在允许委外时才有意义。
+          </div>
+        )}
+        {subcontractAllowed !== 'false' && subcontractMax === 0 && (
+          <div className="text-[10px] text-[var(--text-muted)]">
+            月委外上限为 0：即使允许委外，本行可提供的委外补产能为 0。
+          </div>
+        )}
       </Section>
     </div>
   )

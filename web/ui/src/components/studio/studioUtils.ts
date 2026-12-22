@@ -7,6 +7,18 @@ export function isColumnRequired(col: TableColumnSchema | undefined): boolean {
   return !col.nullable
 }
 
+/**
+ * 布尔字段（规范字段模型 `dtype="bool"`）识别：服务端接受 bool / 0·1 / "true"·"false"（大小写不敏感）。
+ * 前端只用于展示与下拉取值，不改写单元格原值；无法识别时返回 null，由调用方保留原值展示。
+ */
+export function boolToken(value: unknown): 'true' | 'false' | null {
+  if (value === null || value === undefined || value === '') return null
+  const raw = String(value).trim().toLowerCase()
+  if (raw === 'true' || raw === '1') return 'true'
+  if (raw === 'false' || raw === '0') return 'false'
+  return null
+}
+
 /** 把单条结构化问题渲染为一行可读文本。 */
 export function formatIssue(issue: ValidationIssue): string {
   const loc = [issue.table, issue.row_id, issue.field].filter(Boolean).join(' ')

@@ -158,6 +158,9 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
     return map
   }, [columnSchema])
   const tableMeta = tableQuery.data?.table_meta ?? null
+  /** 案例 CSV 映射：Q8-A 独立库表为空（保存只写工程库，不提供回写） */
+  const csvFile = tableQuery.data?.csv_file ?? ''
+  const hasCsvMapping = Boolean(csvFile)
   const referenceOptions = tableQuery.data?.reference_options ?? {}
   const referenceItems = tableQuery.data?.reference_items ?? {}
   const readRows = tableQuery.data?.rows ?? []
@@ -199,6 +202,8 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
     setFutureStack([])
     setPasteOpen(false)
     setPasteText('')
+    // 回写勾选与具体表绑定：切换表 / 情景时必须复位，避免把上一张表的勾选带到无 CSV 映射的表
+    setWriteBackCsv(false)
     clearValidation()
   }, [clearValidation])
 
@@ -394,7 +399,9 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
       apiClient.updateTable(projectId, scenarioId, tableName, {
         rows: opts.rows ?? draftRows,
         dry_run: opts.dryRun,
-        write_back_csv: opts.dryRun ? false : (opts.writeBack ?? writeBackCsv),
+        write_back_csv: opts.dryRun
+          ? false
+          : (opts.writeBack ?? (hasCsvMapping && writeBackCsv)),
       }),
     onSuccess: (res, opts) => {
       setReport(res.report ?? null)
@@ -463,6 +470,10 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
 
   const handleRetryCsvSync = async () => {
     if (!isDbTable) return
+    if (!hasCsvMapping) {
+      pushToast('info', '该表无案例 CSV 映射，无需回写')
+      return
+    }
     try {
       let rows = draftRows
       if (!editMode) {
@@ -753,6 +764,13 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
               </div>
             )}
 
+            {/* 独立库表提示：无案例 CSV 映射时的保存语义（由汇总/预览接口如实派生，不前端硬编码表名） */}
+            {isDbTable && !hasCsvMapping && (
+              <div className="text-[10px] text-[var(--text-muted)]">
+                独立库表（无案例 CSV 映射）：留空字段按规范字段模型回填默认值；保存为整表替换，批内主键重复整批拒绝。
+              </div>
+            )}
+
             {/* 读态分页 / 进入编辑 */}
             {isDbTable && !editMode && (
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
@@ -842,25 +860,30 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
                   <RotateCcw className="h-3.5 w-3.5" />
                   放弃改动
                 </button>
-                <label
-                  className="flex items-center gap-1 text-[var(--text-muted)]"
-                  title={
-                    tableQuery.data?.csv_file
-                      ? `勾选后将覆盖 cases/<case_id>/base/${tableQuery.data.csv_file}`
-                      : undefined
-                  }
-                >
-                  <input
-                    type="checkbox"
-                    checked={writeBackCsv}
-                    onChange={(e) => setWriteBackCsv(e.target.checked)}
-                  />
-                  <span>
-                    {viewMode === 'engineering'
-                      ? `同时回写案例 base/${tableQuery.data?.csv_file || `${tableName}.csv`}`
-                      : '同时回写案例 CSV（目标文件见悬浮提示）'}
+                {hasCsvMapping ? (
+                  <label
+                    className="flex items-center gap-1 text-[var(--text-muted)]"
+                    title={`勾选后将覆盖 cases/<case_id>/base/${csvFile}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={writeBackCsv}
+                      onChange={(e) => setWriteBackCsv(e.target.checked)}
+                    />
+                    <span>
+                      {viewMode === 'engineering'
+                        ? `同时回写案例 base/${csvFile}`
+                        : '同时回写案例 CSV（目标文件见悬浮提示）'}
+                    </span>
+                  </label>
+                ) : (
+                  <span
+                    className="text-[var(--text-muted)]"
+                    title="该表为独立库表，没有案例 CSV 映射；保存只写工程库"
+                  >
+                    独立库表：无案例 CSV 映射，仅保存工程库
                   </span>
-                </label>
+                )}
                 <span className="ml-auto flex items-center gap-1.5">
                   <button
                     type="button"
@@ -1039,7 +1062,7 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
         csvSyncPending={csvSyncPending}
         csvSyncError={csvSyncError}
         retrying={saveMutation.isPending}
-        canRetry={isDbTable}
+        canRetry={isDbTable && hasCsvMapping}
         report={report}
         currentTable={tableName}
         viewMode={viewMode}

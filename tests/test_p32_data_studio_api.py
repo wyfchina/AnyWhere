@@ -81,10 +81,15 @@ def test_tables_summary_covers_16_tables_and_registered_pending_entities(studio_
     # 16 张库表必须全部出现且不重复
     for table_name in VALID_SCENARIO_TABLES:
         assert names.count(table_name) == 1, table_name
-    # 已登记但未建库表的实体（含 production_shift_tiers）追加在库表之后
-    pending = [item for item in summary["tables"] if item["table_name"] not in set(VALID_SCENARIO_TABLES)]
+    # 已登记但未建库表的实体（情景参数对象等）追加在库表之后
+    pending = [item for item in summary["tables"] if not item["db_editable"]]
     pending_names = {item["table_name"] for item in pending}
-    assert "production_shift_tiers" in pending_names
+    # Q8-A（C1）：产线班次阶梯已建库表并可在线编辑，不再属于待入库实体
+    assert "production_shift_tiers" not in pending_names
+    shift_tiers = _entry(summary, "production_shift_tiers")
+    assert shift_tiers["in_registry"] is True
+    assert shift_tiers["db_editable"] is True
+    assert shift_tiers["csv_file"] is None
     assert pending_names <= set(registry.list_table_names())
     for item in pending:
         assert item["in_registry"] is True

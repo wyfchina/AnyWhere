@@ -39,7 +39,10 @@ from engine.storage.models import (
     GovernanceReviewRow,
     GovernanceSignOffRow,
     InterplantDcFlowRow,
+    InventoryPolicyAssignmentRow,
+    InventoryPolicyExtensionRow,
     InventoryPolicyRow,
+    InventoryPolicyTemplateRow,
     LastmileScheduleRow,
     ManufacturingEdgeRow,
     OrderTraceRow,
@@ -49,6 +52,7 @@ from engine.storage.models import (
     ProductRow,
     ProjectRow,
     RunKpiRow,
+    RunPolicySnapshotRow,
     RunTimeseriesRow,
     ScenarioCsvSyncStateRow,
     ScenarioRow,
@@ -397,18 +401,287 @@ def sync_case_to_db(
             for name in names:
                 bundle = load_case_scenario(case_dir, name)
                 project_id = bundle.manifest.case_id
-                _upsert_bundle_in_session(
+                spk = _upsert_bundle_in_session(
                     session,
                     bundle,
                     name,
                     preserve_local_edits=preserve_local_edits,
                 )
+                _backfill_policy_extensions_in_session(session, spk)
                 synced.append(bundle.scenario_id)
             session.commit()
     finally:
         engine.dispose()
 
     return {"project_id": project_id, "scenarios": synced}
+
+
+# ---------------------------------------------------------------------------
+# P3.2 Slice C3-1：库存策略扩展落库与旧 s 迁移（零 DDL，仅新增独立表）
+# ---------------------------------------------------------------------------
+INVENTORY_POLICY_EXTENSIONS_TABLE = "inventory_policy_extensions"
+INVENTORY_POLICY_ASSIGNMENTS_TABLE = "inventory_policy_assignments"
+INVENTORY_POLICY_TEMPLATES_TABLE = "inventory_policy_templates"
+RUN_POLICY_SNAPSHOTS_TABLE = "run_policy_snapshots"
+
+_POLICY_EXTENSION_COLUMNS: tuple[str, ...] = (
+    "facility_id",
+    "sku_id",
+    "policy_type",
+    "policy_source",
+    "review_mode",
+    "review_period_days",
+    "reorder_point",
+    "reorder_point_source",
+    "safety_stock",
+    "safety_stock_source",
+    "order_qty",
+    "order_qty_source",
+    "template_code",
+    "template_version",
+    "notes",
+)
+
+_POLICY_ASSIGNMENT_COLUMNS: tuple[str, ...] = (
+    "scope",
+    "facility_id",
+    "enabled",
+    "policy_type",
+    "review_mode",
+    "review_period_days",
+    "reorder_point",
+    "order_up_to_S",
+    "order_qty",
+    "dos_target_days",
+    "dos_rop_days",
+    "safety_stock",
+    "template_code",
+    "template_version",
+    "source",
+    "notes",
+)
+
+_POLICY_TEMPLATE_COLUMNS: tuple[str, ...] = (
+    "template_code",
+    "version",
+    "is_current",
+    "template_name",
+    "policy_type",
+    "review_mode",
+    "review_period_days",
+    "reorder_point",
+    "order_up_to_S",
+    "order_qty",
+    "dos_target_days",
+    "dos_rop_days",
+    "safety_stock",
+    "safety_stock_method",
+    "description",
+)
+
+
+def _backfill_policy_extensions_in_session(session: Session, scenario_pk: int) -> int:
+    """为该情景缺失扩展行的库存策略行补齐「旧版迁移」扩展行（幂等，不改既有表）。
+
+    迁移口径（差异方案 v4 ⑤）：旧 ``safety_stock_s`` 归位为再订货点（来源 ``migrated``，
+    值仍留在基础行、扩展行留空表示沿用）；安全库存缺省 0 并标记 ``migrated_unconfirmed``；
+    策略类型留空表示继承情景运行级策略，独立批量留空表示沿用推导值。
+    """
+    policy_rows = session.scalars(
+        select(InventoryPolicyRow)
+        .where(InventoryPolicyRow.scenario_pk == scenario_pk)
+        .order_by(InventoryPolicyRow.id)
+    ).all()
+    if not policy_rows:
+        return 0
+    existing = {
+        (str(facility_id), str(sku_id))
+        for facility_id, sku_id in session.execute(
+            select(
+                InventoryPolicyExtensionRow.facility_id,
+                InventoryPolicyExtensionRow.sku_id,
+            ).where(InventoryPolicyExtensionRow.scenario_pk == scenario_pk)
+        ).all()
+    }
+    created = 0
+    for row in policy_rows:
+        key = (str(row.facility_id), str(row.sku_id))
+        if key in existing:
+            continue
+        session.add(
+            InventoryPolicyExtensionRow(
+                scenario_pk=scenario_pk,
+                facility_id=row.facility_id,
+                sku_id=row.sku_id,
+                policy_type=None,
+                policy_source=registry.INHERITED_POLICY_SOURCE,
+                review_mode=None,
+                review_period_days=None,
+                reorder_point=None,
+                reorder_point_source=registry.MIGRATED_REORDER_POINT_SOURCE,
+                safety_stock=0.0,
+                safety_stock_source=registry.MIGRATED_SAFETY_STOCK_SOURCE,
+                order_qty=None,
+                order_qty_source=registry.DERIVED_ORDER_QTY_SOURCE,
+            )
+        )
+        existing.add(key)
+        created += 1
+    return created
+
+
+def migrate_inventory_policy_extensions(db_url_or_path: str | Path) -> dict[str, Any]:
+    """幂等补齐全部情景的库存策略扩展行（旧 s → 再订货点 + 安全库存 0）。
+
+    - 只向新增的 ``inventory_policy_extensions`` 写行，**不修改既有 16 张表任何列与数据**；
+    - 已有扩展行一律保留（用户录入与来源标记不被迁移覆盖）；
+    - 可重复执行；返回扫描情景数与新建行数。
+    """
+    engine = init_project_db(db_url_or_path)
+    scenarios = 0
+    created = 0
+    try:
+        with Session(engine) as session:
+            scenario_pks = session.scalars(select(ScenarioRow.id).order_by(ScenarioRow.id)).all()
+            for scenario_pk in scenario_pks:
+                created += _backfill_policy_extensions_in_session(session, int(scenario_pk))
+                scenarios += 1
+            session.commit()
+    finally:
+        engine.dispose()
+    return {"scenarios": scenarios, "created": created}
+
+
+def load_inventory_policy_extensions(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> pd.DataFrame:
+    """读取某情景的库存策略扩展行（列顺序固定；无行时返回空表）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            rows = session.scalars(
+                select(InventoryPolicyExtensionRow)
+                .where(InventoryPolicyExtensionRow.scenario_pk == scen.id)
+                .order_by(
+                    InventoryPolicyExtensionRow.facility_id,
+                    InventoryPolicyExtensionRow.sku_id,
+                )
+            ).all()
+            data = [{col: getattr(r, col) for col in _POLICY_EXTENSION_COLUMNS} for r in rows]
+            return pd.DataFrame(data, columns=list(_POLICY_EXTENSION_COLUMNS))
+    finally:
+        engine.dispose()
+
+
+def get_inventory_policy_assignments(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> list[dict[str, Any]]:
+    """读取某情景的策略分配行（运行级兜底 / 全局默认 / 站点默认），按作用域与站点排序。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            rows = session.scalars(
+                select(InventoryPolicyAssignmentRow)
+                .where(InventoryPolicyAssignmentRow.scenario_pk == scen.id)
+                .order_by(
+                    InventoryPolicyAssignmentRow.scope,
+                    InventoryPolicyAssignmentRow.facility_id,
+                    InventoryPolicyAssignmentRow.id,
+                )
+            ).all()
+            return [{col: getattr(r, col) for col in _POLICY_ASSIGNMENT_COLUMNS} for r in rows]
+    finally:
+        engine.dispose()
+
+
+def load_inventory_policy_templates(
+    db_url_or_path: str | Path,
+    project_id: str,
+) -> list[dict[str, Any]]:
+    """读取某工程的策略库模板（含全部历史版本），按模板编码与版本排序。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            rows = session.scalars(
+                select(InventoryPolicyTemplateRow)
+                .where(InventoryPolicyTemplateRow.project_id == project_id)
+                .order_by(
+                    InventoryPolicyTemplateRow.template_code,
+                    InventoryPolicyTemplateRow.version,
+                )
+            ).all()
+            return [{col: getattr(r, col) for col in _POLICY_TEMPLATE_COLUMNS} for r in rows]
+    finally:
+        engine.dispose()
+
+
+def save_run_policy_snapshot(
+    db_url_or_path: str | Path,
+    *,
+    run_id: str,
+    project_id: str,
+    scenario_id: str,
+    snapshot: dict[str, Any],
+    template_versions: dict[str, Any] | None = None,
+) -> None:
+    """写入（或覆盖）某次运行当时生效的库存策略解析快照。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.scalar(
+                select(RunPolicySnapshotRow).where(RunPolicySnapshotRow.run_id == run_id)
+            )
+            payload = json.dumps(snapshot, ensure_ascii=False, default=str)
+            versions = json.dumps(template_versions or {}, ensure_ascii=False, default=str)
+            if row is None:
+                session.add(
+                    RunPolicySnapshotRow(
+                        run_id=run_id,
+                        project_id=project_id,
+                        scenario_id=scenario_id,
+                        snapshot_json=payload,
+                        template_versions_json=versions,
+                    )
+                )
+            else:
+                row.project_id = project_id
+                row.scenario_id = scenario_id
+                row.snapshot_json = payload
+                row.template_versions_json = versions
+            session.commit()
+    finally:
+        engine.dispose()
+
+
+def get_run_policy_snapshot(
+    db_url_or_path: str | Path,
+    run_id: str,
+) -> dict[str, Any] | None:
+    """读取某次运行的库存策略快照；不存在时返回 ``None``。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.scalar(
+                select(RunPolicySnapshotRow).where(RunPolicySnapshotRow.run_id == run_id)
+            )
+            if row is None:
+                return None
+            return {
+                "run_id": row.run_id,
+                "project_id": row.project_id,
+                "scenario_id": row.scenario_id,
+                "snapshot": json.loads(row.snapshot_json or "{}"),
+                "template_versions": json.loads(row.template_versions_json or "{}"),
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+    finally:
+        engine.dispose()
 
 
 def get_scenario_table_schema(table_name: str) -> list[dict[str, Any]]:

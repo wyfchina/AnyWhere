@@ -598,6 +598,138 @@ class ScenarioCsvSyncStateRow(Base):
     last_attempt_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class InventoryPolicyTemplateRow(Base):
+    """库存策略库模板（含版本，追加式）（``inventory_policy_templates``）。
+
+    - 按（工程, 模板编码, 版本）唯一；**修改模板只能追加新版本**，历史版本不可改写；
+    - 运行记录通过 ``run_policy_snapshots`` 记下当时生效的模板版本，保证历史运行可复现解释；
+    - 枚举取值（策略类型 / 检查方式）唯一来源为 ``engine/schema_registry.py``。
+    """
+
+    __tablename__ = "inventory_policy_templates"
+    __table_args__ = (
+        UniqueConstraint("project_id", "template_code", "version", name="uq_inv_policy_tpl_ver"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("projects.project_id", ondelete="CASCADE"), index=True
+    )
+    template_code: Mapped[str] = mapped_column(String(64))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=True)
+    template_name: Mapped[str] = mapped_column(String(128), default="")
+    policy_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    review_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    review_period_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reorder_point: Mapped[float | None] = mapped_column(Float, nullable=True)
+    order_up_to_S: Mapped[float | None] = mapped_column(Float, nullable=True)
+    order_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    dos_target_days: Mapped[float | None] = mapped_column(Float, nullable=True)
+    dos_rop_days: Mapped[float | None] = mapped_column(Float, nullable=True)
+    safety_stock: Mapped[float | None] = mapped_column(Float, nullable=True)
+    safety_stock_method: Mapped[str] = mapped_column(String(32), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class InventoryPolicyAssignmentRow(Base):
+    """库存策略作用域默认值与情景运行级兜底（``inventory_policy_assignments``）。
+
+    - ``scope`` 取值：``run_fallback``（情景运行级兜底，Q1「存进情景」）/ ``global_default`` /
+      ``site_default``；后两者 ``enabled`` **默认关闭**（Q2），无行组合仍不主动补货；
+    - 任何作用域默认值都**不得覆盖** ``inventory_policy_extensions`` 中的独立配置；
+    - ``facility_id`` 用空串（而非 NULL）表达「无站点」，保证唯一约束在 SQLite 下生效。
+    """
+
+    __tablename__ = "inventory_policy_assignments"
+    __table_args__ = (
+        UniqueConstraint("scenario_pk", "scope", "facility_id", name="uq_inv_policy_assign"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    scope: Mapped[str] = mapped_column(String(24))
+    facility_id: Mapped[str] = mapped_column(String(128), default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    policy_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    review_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    review_period_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reorder_point: Mapped[float | None] = mapped_column(Float, nullable=True)
+    order_up_to_S: Mapped[float | None] = mapped_column(Float, nullable=True)
+    order_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    dos_target_days: Mapped[float | None] = mapped_column(Float, nullable=True)
+    dos_rop_days: Mapped[float | None] = mapped_column(Float, nullable=True)
+    safety_stock: Mapped[float | None] = mapped_column(Float, nullable=True)
+    template_code: Mapped[str] = mapped_column(String(64), default="")
+    template_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str] = mapped_column(String(24), default="user_entered")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class InventoryPolicyExtensionRow(Base):
+    """每行（站点×产品）库存策略扩展与来源标记（``inventory_policy_extensions``）。
+
+    - 与既有 ``inventory_policies``（7 列不动）按（站点, 产品）关联，**不改旧表任何列**；
+    - ``policy_type`` 为空表示「继承」（沿用情景运行级策略），保证旧案例行为不变；
+    - ``reorder_point`` 为空表示沿用基础行旧 ``safety_stock_s``（来源标记 ``migrated``），
+      独立配置需要覆盖时才填数值；
+    - ``safety_stock`` 迁移缺省 0 并标记 ``migrated_unconfirmed``（旧 s 拆为再订货点 + 安全库存）；
+    - 各 ``*_source`` 字段供界面如实标注「用户录入 / 旧版迁移 / 推导值」。
+    """
+
+    __tablename__ = "inventory_policy_extensions"
+    __table_args__ = (
+        UniqueConstraint("scenario_pk", "facility_id", "sku_id", name="uq_inv_policy_ext"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    facility_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str] = mapped_column(String(128))
+    policy_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    policy_source: Mapped[str] = mapped_column(String(24), default="inherited")
+    review_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    review_period_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reorder_point: Mapped[float | None] = mapped_column(Float, nullable=True)
+    reorder_point_source: Mapped[str] = mapped_column(String(24), default="migrated")
+    safety_stock: Mapped[float] = mapped_column(Float, default=0.0)
+    safety_stock_source: Mapped[str] = mapped_column(String(24), default="migrated_unconfirmed")
+    order_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    order_qty_source: Mapped[str] = mapped_column(String(24), default="derived")
+    template_code: Mapped[str] = mapped_column(String(64), default="")
+    template_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class RunPolicySnapshotRow(Base):
+    """运行记录当时生效的库存策略解析快照（``run_policy_snapshots``）。
+
+    - 每次运行写入一条，记录各（站点, 产品）组合最终生效的来源、参数与模板版本；
+    - 保证「后来修改模板或默认值」不改变历史运行的可复现解释；
+    - 与 ``simulation_runs`` 一致按字符串记录工程/情景，不建外键，避免运行台账与配置表相互牵连。
+    """
+
+    __tablename__ = "run_policy_snapshots"
+    __table_args__ = (UniqueConstraint("run_id", name="uq_run_policy_snapshot"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(String(128), index=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128), index=True)
+    snapshot_json: Mapped[str] = mapped_column(Text, default="{}")
+    template_versions_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
 class GovernanceReviewRow(Base):
     """分权式 AI 异常诊断、合规审计与前提证伪审查记录（``governance_reviews``）。"""
 

@@ -405,3 +405,23 @@
 * **待拍板（可回退）**：① 状态存储采用「Q8-A 新增独立表」而非「复用 `scenario_table_edits` 加列」；② 保留独立库内重试入口 `csv-resync`；③ 是否单独修「保存成功后草稿不回填服务端值」——本轮未做。
 
 * **下一步（待启动）**：C3（库存策略继承，拆「落库与迁移 → 引擎与成本 → 导出与界面」三次提交分别验收，含 ALX 对标基线口径一致重建）、C4（专有矩阵 / 地图）。
+
+### P3.2 Slice C3-1：库存策略落库与旧 s 迁移（2026-12-22）
+
+* **C3 拆分与本轮范围**：C3 按用户拍板拆成「落库与迁移 → 引擎与成本 → 导出与界面」三次提交、分别验收；本轮**只做落库与迁移**（新增 4 张独立表 + 幂等迁移 + 读取 / 运行快照存取），**不改引擎行为、不改接口契约、不改前端**；**既有 16 张表零 DDL**。
+
+* **新增库表（Q8-A 独立表，不动既有 `inventory_policies` 7 列）**：`inventory_policy_templates`（策略库模板，按「工程 + 模板编码 + 版本」唯一，修改只能追加版本）；`inventory_policy_assignments`（作用域默认值与情景运行级兜底：`run_fallback` / `global_default` / `site_default`，`enabled` **默认关闭**，`facility_id` 用空串表达「无站点」以保证 SQLite 唯一约束生效）；`inventory_policy_extensions`（每行「站点 × 产品」扩展与来源标记：`policy_type` 空=继承、`reorder_point` 空=沿用基础行旧 `safety_stock_s`、`safety_stock` 迁移缺省 0、`order_qty` 空=推导值，各带 `*_source`）；`run_policy_snapshots`（运行记录当时生效的解析快照与模板版本，保证历史运行可复现解释）。
+
+* **迁移口径（差异方案 v4 ⑤）**：旧 `safety_stock_s` 归位为**再订货点**（来源 `migrated`，值仍留在既有 7 列、扩展行留空表示沿用）；**安全库存缺省 0** 并标记 `migrated_unconfirmed`；策略类型留空表示继承情景运行级策略；独立批量留空表示沿用推导值。迁移**幂等**、不覆盖已有扩展行（用户录入保留）、覆盖新增组合、**不静默删除**无基础行的孤儿扩展行。
+
+* **规则唯一来源**：策略类型 / 检查方式 / 作用域 / 来源标记枚举与迁移标记常量集中定义在 `engine/schema_registry.py`（`INVENTORY_POLICY_TYPES` / `INVENTORY_REVIEW_MODES` / `INVENTORY_ASSIGNMENT_SCOPES` / `INVENTORY_VALUE_SOURCES` 及四个迁移标记常量），仓储层只引用不另建副本；4 张配置表**刻意不登记为规范字段模型表**，以免改变 `tables-summary` 与对象树契约（单测与三向脚本均已断言）。
+
+* **接入点**：`sync_case_to_db` 同步后按情景补齐；应用启动（`web/api/main.py` lifespan）执行一次幂等迁移，失败只记 warning、不阻断启动。
+
+* **自动化验证**：新增 `tests/test_p3c3_policy_storage.py`（11 项）；核心回归 9 文件 **114 项**、广域回归 5 文件 **20 项** 均通过（退出码 0）；`ruff check` 6 个文件 `All checks passed!`；本轮无前端改动，**未执行 `npm run build`**（不记 PASS）。日志见 `docs/evidence/p3c3/`。
+
+* **旧库三向验证**：基于真实旧库副本（33 张表、无 4 张新表）完成**升级 / 删表降级 / 重建**三向验证：既有 16 张表建表 SQL、列集合、行数全程不变，`inventory_policies` 逐行内容摘要不变；`tables-summary` 契约不含新表；删表会丢失策略配置行（系统按需自愈重建空表），重建后需重新执行迁移（重启服务或显式调用 `migrate_inventory_policy_extensions`），回滚前需先备份；脚本只操作副本，结束时校验传入案例目录逐文件哈希未变。
+
+* **已知限制**：本轮只落库与迁移，**引擎尚未读取这些表**（旧案例行为不变，扩展行对 DES 无影响）；`run_policy_snapshots` 尚未在运行链路写入（属 C3-2）；配置表暂无写入接口与界面（属 C3-3）；孤儿扩展行会被保留并在后续接口中标注，不自动清理；启动迁移失败只记 warning；全量测试与 GraphHopper 集成未跑。
+
+* **下一步（待启动）**：C3-2 引擎与成本（继承解析顺序、独立批量优先并向上取整最小生产批量、DOS 零需求不补货并标注「缺少需求依据」、安全库存按**口径 A** 计入持有成本并在成本明细单列「其中：安全库存占用」、运行快照写入）、C3-3 导出与界面（ALX 导出取消 0.35 × s、来源标注、ALX 对标基线按同案例 `bm_t1_single_chain` 重建并新旧并排留证）。

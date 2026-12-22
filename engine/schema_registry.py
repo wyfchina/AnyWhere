@@ -732,6 +732,35 @@ DEFERRED_ENTITIES: dict[str, str] = {
 
 
 # ---------------------------------------------------------------------------
+# 库存策略扩展模型枚举（P3.2 Slice C3；唯一规则来源，仓储层与接口一律引用此处）
+# ---------------------------------------------------------------------------
+#: 补货策略类型（与 ``DesConfig.replenishment_policy`` 取值保持一致）
+INVENTORY_POLICY_TYPES: tuple[str, ...] = ("ss", "rq", "dos")
+
+#: 库存检查方式：连续检查 / 周期检查
+INVENTORY_REVIEW_MODES: tuple[str, ...] = ("continuous", "periodic")
+
+#: 策略分配作用域：情景运行级兜底 / 全局默认 / 站点默认
+INVENTORY_ASSIGNMENT_SCOPES: tuple[str, ...] = ("run_fallback", "global_default", "site_default")
+
+#: 取值来源标记：用户录入 / 旧版迁移 / 旧版迁移未确认 / 推导值 / 继承 / 模板
+INVENTORY_VALUE_SOURCES: tuple[str, ...] = (
+    "user_entered",
+    "migrated",
+    "migrated_unconfirmed",
+    "derived",
+    "inherited",
+    "template",
+)
+
+#: 迁移写入的来源标记（旧 s 拆为「再订货点 + 安全库存」，安全库存缺省 0 且未确认）
+MIGRATED_REORDER_POINT_SOURCE: str = "migrated"
+MIGRATED_SAFETY_STOCK_SOURCE: str = "migrated_unconfirmed"
+DERIVED_ORDER_QTY_SOURCE: str = "derived"
+INHERITED_POLICY_SOURCE: str = "inherited"
+
+
+# ---------------------------------------------------------------------------
 # 只读访问接口（供校验服务、仓储层、API 与前端元数据使用）
 # ---------------------------------------------------------------------------
 def has_table(name: str) -> bool:
@@ -907,4 +936,12 @@ __all__ = [
     "describe_table_meta",
     "enum_values",
     "pydantic_field_kwargs",
+    "INVENTORY_POLICY_TYPES",
+    "INVENTORY_REVIEW_MODES",
+    "INVENTORY_ASSIGNMENT_SCOPES",
+    "INVENTORY_VALUE_SOURCES",
+    "MIGRATED_REORDER_POINT_SOURCE",
+    "MIGRATED_SAFETY_STOCK_SOURCE",
+    "DERIVED_ORDER_QTY_SOURCE",
+    "INHERITED_POLICY_SOURCE",
 ]

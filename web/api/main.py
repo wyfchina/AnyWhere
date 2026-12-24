@@ -24,10 +24,8 @@ from web.api.routers import (
     reports,
     routing,
     runs,
-    simio,
     sop,
     studio,
-    twin,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -86,8 +84,6 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     api_router.include_router(studio.router)
     api_router.include_router(reports.router)
     api_router.include_router(jobs.router)
-    api_router.include_router(simio.router)
-    api_router.include_router(twin.router)
     api_router.include_router(sop.router)
     api_router.include_router(routing.router)
     api_router.include_router(des.router)

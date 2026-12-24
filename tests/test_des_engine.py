@@ -512,6 +512,10 @@ def test_des_api_and_db_persistence_integration(tmp_path: Path) -> None:
         assert len(meta["replenishment_policies"]) == 3
         assert len(meta["sourcing_policies"]) == 4
 
+        # P3.3 运行前输入硬门禁：先确认输入版本
+        ok = client.post("/api/projects/sandbox_24w/scenarios/Anylo_Sandbox_24W_SIM/confirm")
+        assert ok.status_code == 200, ok.text
+
         r_run = client.post(
             "/api/des/run",
             json={
@@ -597,6 +601,9 @@ def test_des_alx_accounting_alignment_and_reconcile_endpoint(tmp_path: Path) -> 
         auto_bootstrap=False,
     )
     with TestClient(create_app(cfg)) as client:
+        # P3.3 运行前输入硬门禁：先确认输入版本
+        ok = client.post(f"/api/projects/sandbox_24w/scenarios/{bundle.scenario_id}/confirm")
+        assert ok.status_code == 200, ok.text
         r_des = client.post(
             "/api/des/run",
             json={
@@ -750,6 +757,9 @@ def test_des_wildcard_routing_running_peak_and_alx_tw_inventory(tmp_path: Path) 
             auto_bootstrap=False,
         )
         with TestClient(create_app(cfg)) as client:
+            # P3.3 运行前输入硬门禁：先确认输入版本
+            ok = client.post(f"/api/projects/sandbox_24w/scenarios/{bundle.scenario_id}/confirm")
+            assert ok.status_code == 200, ok.text
             r_des = client.post(
                 "/api/des/run",
                 json={

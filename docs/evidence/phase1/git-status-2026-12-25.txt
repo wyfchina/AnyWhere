@@ -1,0 +1,94 @@
+# git status --porcelain=v1（提交前最终工作树，2026-12-25 导出）
+# 仓库 C:\AI\Anylo，分支 refactor/phase1-no-first-cleanup
+# 共 90 项
+
+ M data/README.md
+D  data/simio_template/Anylo_ISA95_Reference.backup
+D  data/simio_template/Anylo_ISA95_Reference.spfx
+ M docs/implementation-plan.md
+ M engine/adapters/__init__.py
+ M engine/adapters/_calendar.py
+D  engine/adapters/simio_isa95_mapper.py
+D  engine/adapters/simio_shopfloor.py
+D  engine/adapters/simio_transports.py
+ M engine/calibration/calibrator.py
+ M engine/calibration/evaluator.py
+ M engine/erp/connector.py
+ M engine/erp/gate.py
+D  engine/orchestrator.py
+ M engine/solvers/__init__.py
+D  engine/solvers/interplant_fast.py
+ M engine/sop/contracts.py
+ M engine/sop/rolling.py
+ M engine/storage/models.py
+ M engine/storage/repository.py
+D  engine/twin/__init__.py
+D  engine/twin/alerts.py
+D  engine/twin/countermeasures.py
+D  engine/twin/snapshot.py
+ M output/README.md
+D  scripts/run_digital_twin.py
+D  scripts/run_fast_loop.py
+D  scripts/run_simio_exchange.py
+ M tests/test_ai_governance.py
+ M tests/test_blackbox_invariants.py
+ M tests/test_des_benchmarks.py
+ M tests/test_des_engine.py
+ M tests/test_des_experiments.py
+ M tests/test_graph_edges_universality.py
+ M tests/test_m22_shopfloor_solvers.py
+ M tests/test_m23_orchestrator.py
+ M tests/test_m32_clustering.py
+ M tests/test_m33_calibration.py
+ M tests/test_m41_api.py
+D  tests/test_m51_simio_adapter.py
+ M tests/test_m52_contracts_ext.py
+D  tests/test_m6_digital_twin.py
+ M tests/test_m_s2_sop_alx_calibration.py
+ M tests/test_m_s4_erp_tactical_loop.py
+ M tests/test_p32_damping_materials_granularity.py
+ M tests/test_p3c3_policy_engine.py
+ M tests/test_pure_distribution_pipelines.py
+ M tests/test_routing_and_gfa.py
+ M tests/test_solver_backends_and_iis.py
+ M web/api/main.py
+ M web/api/routers/des.py
+ M web/api/routers/projects.py
+ M web/api/routers/routing.py
+ M web/api/routers/runs.py
+D  web/api/routers/simio.py
+ M web/api/routers/sop.py
+ M web/api/routers/studio.py
+D  web/api/routers/twin.py
+ M web/ui/src/App.tsx
+ M web/ui/src/api/client.ts
+ M web/ui/src/api/types.ts
+ M web/ui/src/components/AppShell.tsx
+ M web/ui/src/components/des/DesCompareTab.tsx
+ M web/ui/src/components/des/DesRiskAnalysisTab.tsx
+ M web/ui/src/components/des/DesVariationTab.tsx
+ M web/ui/src/components/studio/StudioDataGrid.tsx
+ M web/ui/src/components/studio/StudioValidationBar.tsx
+ M web/ui/src/components/studio/StudioWorkspace.tsx
+ M web/ui/src/pages/DataStudioPage.tsx
+ M web/ui/src/pages/DesWorkbenchPage.tsx
+D  web/ui/src/pages/DigitalTwinPage.tsx
+ M web/ui/src/pages/FinancialsPage.tsx
+ M web/ui/src/pages/GovernancePage.tsx
+ M web/ui/src/pages/OverviewPage.tsx
+D  web/ui/src/pages/ShopfloorTracePage.tsx
+D  web/ui/src/pages/SimioLabPage.tsx
+ M web/ui/src/pages/SopWorkbenchPage.tsx
+ M web/ui/src/store/workspaceStore.ts
+ M web/ui/tsconfig.app.tsbuildinfo
+?? docs/evidence/phase1/
+?? docs/phase1-no-first-delivery.md
+?? engine/no/
+?? engine/run_gate.py
+?? engine/sop/fast_loop.py
+?? engine/sop/interplant.py
+?? tests/test_no_modules_capacity_damping.py
+?? tests/test_no_postprocess_kpi_gate.py
+?? tests/test_p33_run_gate.py
+?? web/api/run_gate.py
+?? web/ui/src/components/RunGateBar.tsx

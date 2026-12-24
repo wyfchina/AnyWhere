@@ -11,7 +11,7 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { apiClient } from '../api/client'
 import type { AsyncJob, CalibrationSignoffResult, ProjectItem, ScenarioNode } from '../api/types'
 import { EChartBox } from '../components/EChartBox'
@@ -40,6 +40,16 @@ export function DataStudioPage({
   const [activeTab, setActiveTab] = useState<StudioTab>('tables')
   const [scenarioId, setScenarioId] = useState<string>('')
   const effectiveScenarioId = scenarioId || scenarios[0]?.scenario_id || ''
+
+  // P3.3：从 NO / DES 运行页一键跳回出错单元格时，先切到目标情景（工坊内部再定位到单元格）
+  const studioJump = useWorkspaceStore((s) => s.studioJump)
+  useEffect(() => {
+    if (!studioJump || !project) return
+    if (studioJump.projectId !== project.project_id) return
+    if (studioJump.scenarioId && studioJump.scenarioId !== effectiveScenarioId) {
+      setScenarioId(studioJump.scenarioId)
+    }
+  }, [studioJump, project, effectiveScenarioId])
 
   // Tab 2: 规范数据集体检 (M3.1)
   const etlMutation = useMutation({

@@ -33,7 +33,7 @@
 
 * **默认产品决策**：首期优先完成站点、产品、订单、运输车道、库存策略和场景参数的表格化维护；Excel 保留；AI 接入不是 P3 首期前置条件，只允许待审草稿且必须经过同一确定性校验。冲突行默认预览后拒绝隐式覆盖。需变更这些默认值时由产品方明确确认。
 
-* **运行门禁（2026-12-20 依评审定稿，硬性）**：存在任一 `ERROR`、数据版本未确认、或存在本地未回写编辑时，运行入口一律拒绝启动，**不提供任何 “仍要运行 / 强制运行” 选项**；`WARNING` 只能展示与留痕，不得作为放行依据。实现中若出现可绕过 `ERROR` 或未确认状态的开关，视为验收失败。
+* **运行门禁（2026-12-20 依评审定稿，2026-12-24 依 Phase 1 复核修订口径，硬性）**：存在任一 `ERROR`、CSV 回写待同步（`csv_sync_pending`）、输入版本未确认、或确认后数据已修改（`DATA_CHANGED`）时，运行入口一律拒绝启动，**不提供任何 “仍要运行 / 强制运行” 选项**；`WARNING` 只能展示与留痕，不得作为放行依据。**本地未回写编辑（仅库内修改、尚未回写 CSV）不阻断运行**（2026-12-24 产品方拍板维持现状）。判定优先级为 `VALIDATION_ERROR` 422 > `CSV_SYNC_PENDING` 409 > `NOT_CONFIRMED` 409 > `DATA_CHANGED` 409 > `OK` 200。实现中若出现可绕过 `ERROR` 或未确认状态的开关，视为验收失败。
 
 * **数据契约权威（2026-12-20 依评审定稿，落点已确认 Q6-A）**：以**规范字段模型**为唯一业务真相源，落点 `engine/schema_registry.py`；ORM、Pydantic、CaseBundle、Excel 工作簿一律降级为持久化 / 交换映射，**不得另立运行时业务规则**。**职责边界**：字段模型是规则的唯一定义来源，统一校验服务只**执行**这些规则，不得维护第二份规则定义；执行层发现规则缺失只能提出登记请求，不得就地硬编码。字段定义、校验逻辑、映射冲突按 `docs/p3-input-experience-handoff.md` §2.1 的裁决规则处理，冲突未裁决前不得实现。
 
@@ -52,7 +52,7 @@
 | P3.0 | 现状审计与契约决策：调用链、文件清单、差距表、范围与落点与迁移决策均已定稿                                                                                                   | **已完成** |
 | P3.1 | 规范字段模型（`engine/schema_registry.py`，**仅已批准六类 + 情景参数**）+ 统一校验服务（`ValidationReport`：稳定错误码 + 表 / 行 / 字段 /severity）+ 阻断语义；校验器只执行 registry 规则 | **已实现、独立验收主体通过**（2026-12-21）；**P3.1.1 两项返修已完成、待复核**（见 `docs/p3-1-1-review-fixes.md`） |
 | P3.2 | 数据工坊：表格与对象联动、跨表草稿与原子提交、矩阵与地图编辑、库存策略配置与执行验证（情景向导归 P3.3） | 交互 Q1–Q17 已确认，待实现与验收 |
-| P3.3 | 情景向导与运行门禁：**硬阻断**，无强制运行选项                                                                                                               | 待实现     |
+| P3.3 | 情景向导与运行门禁：**硬阻断**，无强制运行选项                                                                                                               | **运行门禁已实现、待独立复核**（2026-12-24，NO-First Phase 1）；情景向导未纳入本轮     |
 | P3.4 | AI 草稿：只交接口边界，本轮不实现                                                                                                                      | 延期      |
 
 > 现状调用链与涉及文件、规格差距表、首期范围表、数据兼容 / 迁移与回滚方案、测试计划、未决问题 Q1–Q9 的完整交接包见 
@@ -487,3 +487,29 @@
 * **已知缺口**：未配置组合 Anylo 侧是「不补货」而导出仍写 `InventoryPolicyOnDemand`（等价性未核对；ALX `InventoryPolicyNoReplenishment` 样本仅 1 个文件，本轮不改）；DC × 成品无基础行且未被激活时仍不写任何行；ALX 对「Min 与 Safety stock 大小关系」的约束未核对（安全库存大于再订货点时在 sidecar 提示）；`inventory_policy_extensions` 仍缺 `order_up_to_S` / `dos_target_days` / `dos_rop_days` 列；`/des/optimize`、`/des/variation`、`/des/risk-analysis`、`/des/compare-scenarios` 仍未接入按组合计划；`safety_stock_mean` KPI 仍取再订货点均值；进程池（pickle）路径未单独验证；全量测试与 GraphHopper 集成未跑。
 
 * **下一步（待启动）**：C3-3b 策略配置写入接口与独立页面「策略管理」（本期仅库存：按站点 × 产品编辑独立配置——策略类型 / 再订货点 / 安全库存 / 独立批量 / 保底，支持恢复继承与逐项来源徽标；默认值与运行级兜底只读展示；不做策略库模板写入、不做试算图、不做批量应用；含 UI 取证）。
+
+### NO-First Phase 1：删支线、6 页导航与 P3.3 运行前输入硬门禁（2026-12-24）
+
+* **范围与基线**：按 `docs/no-first-architecture-v2.md` 与本轮任务书执行 Phase 1（步骤 0–3）。步骤 0 将 `feat/p3-2-data-studio-ab`（实际顶端 `58eb244`，比任务书多 1 个文档提交）合入 `main`，合并提交 `9db6b30`，附注标签 `archive/pre-no-first-v1` 指向该提交，并从 `main` 建 `refactor/phase1-no-first-cleanup`；**全部仅本地，未 push**，重构分支本轮无提交。
+
+* **步骤 1（删支线）**：先按红线汇报 4 处实质冲突并经用户拍板（orchestrator 迁移、`OperationalSnapshot` 迁入 `engine/sop/contracts.py`、6 个测试同步改造、阻尼与 5 天工作制迁入 `engine/no/modules/capacity_damping.py`），再删除 Simio L2、运营数字孪生、旧厂际快循环共 21 个文件及对应路由、测试与前端页面；未建 `legacy/`。
+
+* **步骤 2（6 页导航）**：一级导航收口为「决策总览与方案对比 / 模型数据与体检 / 路网与绿地选址（GFA）/ 网络优化与 S&OP（NO）/ 风险仿真压测（DES）/ 批跑自动化与治理」，分「决策与数据」「规划、压测与治理」两组；删除 3 个下线页面并清理 import、路由、invalidate 与客户端方法。
+
+* **步骤 3（P3.3 硬门禁）**：Q8-A 只新增 `scenario_confirmations` 表；`engine/run_gate.py` 提供输入哈希（版本 `p33-input-v1`）、情景校验、门禁判定与确认；`web/api/run_gate.py::enforce_run_gate` 不接受任何跳过或强制参数；14 个运行入口已挂门禁；新增 `GET .../run-gate` 与 `POST .../confirm`；前端工坊状态条、NO / DES 门禁条与一键跳回出错单元格已接入。
+
+* **自动化验证**：`pytest tests -q -p no:cacheprovider` 全量 **286 项 / 1 失败 / 0 错误 / 0 跳过**（38 个测试文件），新增 `tests/test_p33_run_gate.py` 22 项全通过；`ruff check .` 为 `All checks passed!`；`npm run build` 退出码 0。唯一失败为 `tests/test_routing_and_gfa.py::test_routing_and_gfa_api_endpoints`（GraphHopper 容器 `Exited (143)`、`localhost:8989/health` 不可达），失败断言未改动、未记 PASS。日志 `docs/evidence/phase1/pytest-full-2026-12-24.log` 与同名 `.xml`。该环境失败已于 2026-12-25 单独重跑通过，见「路网测试重跑」条。
+
+* **旧库三向验证**：真实旧库副本升级 / 回滚 / 再升级 / 重建 **16 PASS / 0 FAIL**，源库 SHA-256 前后一致（`docs/evidence/phase1/q8a-real-old-db-three-way.md`）。
+
+* **UI 逐项证据**：Playwright-core + Edge headless，隔离库 + 真实 `sandbox_24w` 案例副本 + 独立 uvicorn 8021，共 9 轮；最终轮 **45 PASS / 0 FAIL / 0 INFO**，`consoleErrors=0`、`pageErrors=0`。过程中修复三处真实缺陷：门禁报告被编辑态清空、跳转焦点在只读态丢失、默认「精简核心列」下目标列不渲染。复核阶段另将左侧导航「网络优化与 S&OP」改为短文案显示（右侧保留 `NO` 徽标）并重采第 9 轮证据。证据见 `docs/evidence/phase1/ui/`，最终轮日志为 `p1_gate_run9.log`。
+
+* **文档同步**：`data/README.md`（删除 `data/simio_template/` 并加下线说明）、`output/README.md`（移除 Simio 交换目录描述、注明求解链迁移）；其他文档的过期引用未改，清单见 `docs/evidence/phase1/residual-search.md`。
+
+* **偏离与处置**：旧快循环求解链迁为 `engine/sop/interplant.py` 与 `engine/sop/fast_loop.py` 以保留 `/runs/monte-carlo` 与 calibrator，Phase 1 暂留、登记为 Phase 2 `NO-L1` 承接后即刻删除；`test_m23_orchestrator.py` 保留并改导入、`test_m41_api.py` 第 3 段直接调用保留求解器；库存策略配置四表只进哈希、不进 ERROR 校验，补登记规范字段规则排入 Phase 2 初期独立小任务。
+
+* **复核拍板（2026-12-25）**：① 门禁维持只阻断 `ERROR`、`csv_sync_pending`、未确认与 `DATA_CHANGED`，本地未回写编辑不阻断（本文件红线措辞已同步为该口径）；② 迁至 `engine/sop/` 的旧求解链 Phase 1 暂留以保住现有调用链，Phase 2 `NO-L1` 承接后即刻删除；③ 不挂门禁入口清单认可、保持不变；④ 库存策略配置四表补登记规范字段规则，排入 Phase 2 初期独立小任务，不阻塞本轮收尾；⑤ 其他文档过期引用留待 Phase 2 统一处理（活跃主文档更新指向 `docs/no-first-architecture-v2.md`，旧阶段文档顶部加归档声明，不逐行重写）；⑥ 左侧导航「网络优化与 S&OP」改为短文案显示并重新构建通过；⑦ GraphHopper 恢复后单独重跑 `tests/test_routing_and_gfa.py`，结果见下条。
+
+* **路网测试重跑（2026-12-25）**：`anylo-graphhopper` 恢复健康（`/health` 返回 200）后单独执行 `pytest tests/test_routing_and_gfa.py -q -p no:cacheprovider`，junit 权威结果 **5 项 / 0 失败 / 0 错误 / 0 跳过**，总耗时 3524.234 秒；全量回归中唯一的失败项已解除。证据 `docs/evidence/phase1/pytest-routing-rerun-2026-12-25.xml` 与同名 `.log`。
+
+* **交付报告**：`docs/phase1-no-first-delivery.md`（含 5 项验收材料与红线自查）。

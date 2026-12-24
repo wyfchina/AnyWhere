@@ -4,7 +4,6 @@ import {
   ArrowUpDown,
   Download,
   GitBranch,
-  Play,
   Plus,
   Sparkles,
   Star,
@@ -17,12 +16,15 @@ import type {
   CompareRow,
   CompareScope,
   CompareViewStyle,
+  OverviewTab,
   ProjectItem,
   ScenarioNode,
 } from '../api/types'
 import { EChartBox } from '../components/EChartBox'
 import { KpiCard, formatMetricValue } from '../components/KpiCard'
 import { useWorkspaceStore } from '../store/workspaceStore'
+import { FinancialsPage } from './FinancialsPage'
+import { OperationsCarbonPage } from './OperationsCarbonPage'
 
 interface OverviewPageProps {
   project: ProjectItem | undefined
@@ -47,6 +49,13 @@ const GROUP_LABELS: Record<CompareRow['group'], string> = {
   risk: '风险事件与牛鞭效应',
 }
 
+/** 决策总览内部子页签：原「财务 P&L 与对账」「库存、运输与碳排」两个一级页面并入此处。 */
+const OVERVIEW_TABS: Array<{ id: OverviewTab; label: string }> = [
+  { id: 'summary', label: '总览与方案对比' },
+  { id: 'financials', label: '财务 P&L 与对账' },
+  { id: 'operations', label: '库存、运输与碳排' },
+]
+
 export function OverviewPage({
   project,
   scenarios,
@@ -69,7 +78,8 @@ export function OverviewPage({
     setCompareViewStyle,
     setDeriveModalOpen,
     setImportAlxTarget,
-    setJobsOpen,
+    overviewTab,
+    setOverviewTab,
     pushToast,
   } = useWorkspaceStore()
 
@@ -132,23 +142,6 @@ export function OverviewPage({
   }, [scenarios])
 
   const [desBusyScenario, setDesBusyScenario] = useState<string | null>(null)
-
-  const handleRunFastLoop = async (scenarioId: string) => {
-    if (!project) return
-    try {
-      const job = await apiClient.triggerFastLoop({
-        project_id: project.project_id,
-        scenario_id: scenarioId,
-        max_iters: 4,
-        seed: 42,
-      })
-      pushToast('info', `已提交快循环任务 ${job.job_id.slice(0, 14)}`)
-      setJobsOpen(true)
-      onRefreshAll()
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : '快循环触发失败')
-    }
-  }
 
   const handleRunNativeDes = async (scenarioId: string) => {
     if (!project || desBusyScenario) return
@@ -401,14 +394,6 @@ export function OverviewPage({
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2 text-[11px]">
         <button
           type="button"
-          onClick={() => handleRunFastLoop(sc.scenario_id)}
-          className="inline-flex items-center gap-1 rounded bg-[var(--bg-surface)] px-2 py-1 font-medium text-[var(--text-secondary)] hover:text-[var(--accent-primary)]"
-        >
-          <Play className="h-3 w-3" />
-          快循环
-        </button>
-        <button
-          type="button"
           onClick={() => handleRunNativeDes(sc.scenario_id)}
           disabled={desBusyScenario === sc.scenario_id}
           className="inline-flex items-center gap-1 rounded bg-[var(--bg-surface)] px-2 py-1 font-medium text-[var(--text-secondary)] hover:text-[var(--accent-primary)] disabled:opacity-50"
@@ -441,8 +426,48 @@ export function OverviewPage({
     </div>
   )
 
+  const tabBar = (
+    <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="决策总览子页签">
+      {OVERVIEW_TABS.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          aria-selected={overviewTab === t.id}
+          onClick={() => setOverviewTab(t.id)}
+          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+            overviewTab === t.id
+              ? 'bg-[var(--accent-primary)] text-white'
+              : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  )
+
+  if (overviewTab === 'financials') {
+    return (
+      <div className="space-y-5">
+        {tabBar}
+        <FinancialsPage project={project} comparison={comparison} />
+      </div>
+    )
+  }
+
+  if (overviewTab === 'operations') {
+    return (
+      <div className="space-y-5">
+        {tabBar}
+        <OperationsCarbonPage comparison={comparison} />
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-5">
+      {tabBar}
       {/* 顶部 6 项核心 KPI 摘要带 */}
       <section aria-label="核心 KPI 摘要">
         <div className="mb-2.5 flex items-center justify-between text-xs text-[var(--text-muted)]">

@@ -1,16 +1,13 @@
-"""阶段 S5：纯图边契约（Deny by Default）、100×12 压测、外挂约束钩子、稀疏导出与 Simio 单厂切片测试。"""
+"""阶段 S5：纯图边契约（Deny by Default）、100×12 压测、外挂约束钩子与稀疏导出测试。"""
 
 from __future__ import annotations
 
 import warnings
-from datetime import datetime, timedelta
 from pathlib import Path
 
 import openpyxl
 import pandas as pd
-import pytest
 
-from engine.adapters import SimioContractError, SimioShopfloorAdapter, build_isa95_package
 from engine.contracts import validate_graph_edges
 from engine.erp.gate import run_erp_circuit_breaker
 from engine.exporters.alx_excel import export_case_to_alx_excel
@@ -206,85 +203,3 @@ def test_100x12_sparse_alx_no_and_sim_export(tmp_path: Path) -> None:
     ppp_rows = [r for r in wb_sim["Factories PPP"].iter_rows(min_row=2, values_only=True) if r and r[0]]
     assert len(ppp_rows) == expected_fac_sku_cnt
     wb_sim.close()
-
-
-def test_simio_single_factory_slice_and_multi_factory_isolation(tmp_path: Path) -> None:
-    """验证 Simio L2 适配器单厂切片（100×12 取单厂）与多厂不切片时的枢纽前缀防串厂隔离。"""
-    cdir = generate_network_100x12_case(tmp_path / "enterprise_100x12", seed=42)
-    bundle = load_case_scenario(cdir, "baseline")
-
-    base_dt = datetime(2027, 1, 5, 8, 0)
-    # 为 PLT_01 (专属 SKU_01) 和 PLT_05 (专属 SKU_02) 各造 1 笔合法工单
-    orders_mix = pd.DataFrame(
-        [
-            {
-                "run_id": "RUN_SLICE",
-                "wo_id": "WO_PLT01_1",
-                "trace_id": "TR_1",
-                "factory_id": "PLT_01",
-                "sku_id": "SKU_01",
-                "planned_qty": 100.0,
-                "earliest_start_at": base_dt.isoformat(),
-                "shopfloor_due_at": (base_dt + timedelta(hours=16)).isoformat(),
-                "priority": 1,
-                "iteration_round": 0,
-            },
-            {
-                "run_id": "RUN_SLICE",
-                "wo_id": "WO_PLT05_1",
-                "trace_id": "TR_2",
-                "factory_id": "PLT_05",
-                "sku_id": "SKU_02",
-                "planned_qty": 100.0,
-                "earliest_start_at": base_dt.isoformat(),
-                "shopfloor_due_at": (base_dt + timedelta(hours=16)).isoformat(),
-                "priority": 1,
-                "iteration_round": 0,
-            },
-        ]
-    )
-
-    adapter = SimioShopfloorAdapter(exchange_root=tmp_path / "simio_ex")
-    pkg_slice, _ = adapter.export_for_simio(bundle, orders_mix, factory_id="PLT_01", routing_mode="order")
-    assert pkg_slice.factory_id == "PLT_01"
-    mo_df = pkg_slice.tables["ManufacturingOrders"]
-    assert set(mo_df["FactoryId"].tolist()) == {"PLT_01"}
-    servers = pkg_slice.tables["Resources"][pkg_slice.tables["Resources"]["ObjectType"] == "SchedServer"]
-    assert set(servers["FactoryId"].tolist()) == {"PLT_01"}
-
-    # 未传入 factory_id（多厂联合导出）时，路由枢纽必须全部带工厂前缀 WC_<fid>_ 且不跨厂连线
-    pkg_multi = build_isa95_package(bundle, orders_mix, {"mode": "plan", "routing_mode": "order"})
-    res_df = pkg_multi.tables["Resources"]
-    dest_df = pkg_multi.tables["RoutingDestinations"]
-    line_to_fac = dict(
-        zip(
-            res_df.loc[res_df["ObjectType"] == "SchedServer", "ResourceName"],
-            res_df.loc[res_df["ObjectType"] == "SchedServer", "FactoryId"],
-        )
-    )
-    hubs = res_df[res_df["ObjectType"] == "SchedTransferNode"]
-    assert all(str(r["ResourceName"]).startswith(f"WC_{r['FactoryId']}_") for _, r in hubs.iterrows())
-    hub_to_fac = dict(zip(hubs["ResourceName"], hubs["FactoryId"]))
-    for _, dr in dest_df.iterrows():
-        line_name = str(dr["Node"]).replace("Input@", "")
-        assert line_to_fac[line_name] == hub_to_fac[str(dr["ResourceName"])]
-
-    # 指派非资质工厂（PLT_05 生产 SKU_01）必须被严格拦截
-    bad_orders = pd.DataFrame(
-        [
-            {
-                "run_id": "RUN_BAD",
-                "wo_id": "WO_BAD",
-                "trace_id": "TR_BAD",
-                "factory_id": "PLT_05",
-                "sku_id": "SKU_01",
-                "planned_qty": 50.0,
-                "earliest_start_at": base_dt.isoformat(),
-                "shopfloor_due_at": (base_dt + timedelta(hours=12)).isoformat(),
-                "priority": 1,
-                "iteration_round": 0,
-            }
-        ]
-    )
-    with pytest.raises(SimioContractError):
-        build_isa95_package(bundle, bad_orders, {"mode": "plan", "routing_mode": "order", "factory_id": "PLT_05"})

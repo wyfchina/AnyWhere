@@ -138,6 +138,9 @@ def test_governance_non_veto_signoff_gate_and_sqlite_persistence(tmp_path: Path)
     )
 
     with TestClient(create_app(cfg)) as client:
+        # P3.3 运行前输入硬门禁：先确认输入版本
+        ok = client.post("/api/projects/sandbox_24w/scenarios/Anylo_Sandbox_24W_SIM/confirm")
+        assert ok.status_code == 200, ok.text
         r_des = client.post(
             "/api/des/run",
             json={
@@ -241,6 +244,9 @@ def test_governance_zero_hardcoding_on_benchmark_case(tmp_path: Path) -> None:
         auto_bootstrap=False,
     )
     with TestClient(create_app(cfg)) as client:
+        # P3.3 运行前输入硬门禁：先确认输入版本
+        ok = client.post("/api/projects/bm_t4_bom_shortage/scenarios/BM_T4_Baseline/confirm")
+        assert ok.status_code == 200, ok.text
         r_des = client.post(
             "/api/des/run",
             json={

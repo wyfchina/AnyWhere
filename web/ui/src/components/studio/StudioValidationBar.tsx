@@ -1,6 +1,6 @@
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, RefreshCw, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, RefreshCw, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import type { InputValidationReport, ValidationIssue } from '../../api/types'
+import type { InputValidationReport, RunGateStatus, ValidationIssue } from '../../api/types'
 import { formatIssue } from './studioUtils'
 
 interface StudioValidationBarProps {
@@ -27,6 +27,11 @@ interface StudioValidationBarProps {
   tableLabels: Record<string, string>
   onJumpToIssue: (issue: ValidationIssue) => void
   onRetryCsvSync: () => void
+  /** P3.3：运行前输入硬门禁状态（null = 尚未取得） */
+  runGate: RunGateStatus | null
+  /** P3.3：正在提交「确认输入版本」 */
+  confirming: boolean
+  onConfirmInputs: () => void
 }
 
 const SEVERITY_ORDER = ['ERROR', 'WARNING', 'INFO'] as const
@@ -35,6 +40,14 @@ const SEVERITY_LABEL: Record<string, { label: string; cls: string }> = {
   ERROR: { label: '错误', cls: 'text-[var(--danger)]' },
   WARNING: { label: '警告', cls: 'text-[var(--warning)]' },
   INFO: { label: '提示', cls: 'text-[var(--text-muted)]' },
+}
+
+/** P3.3：门禁未通过时的中文状态（按阻断原因）。 */
+const GATE_REASON_LABEL: Record<string, string> = {
+  NOT_CONFIRMED: '尚未确认输入版本',
+  DATA_CHANGED: '数据已修改，需重新确认',
+  VALIDATION_ERROR: '存在校验错误，无法确认',
+  CSV_SYNC_PENDING: 'CSV 待同步，无法确认',
 }
 
 /** 最近一次尝试时间（本地时区，MM-DD HH:mm）；非法或缺失时返回空串。 */
@@ -66,9 +79,26 @@ export function StudioValidationBar({
   tableLabels,
   onJumpToIssue,
   onRetryCsvSync,
+  runGate,
+  confirming,
+  onConfirmInputs,
 }: StudioValidationBarProps) {
   const [expanded, setExpanded] = useState(false)
   const [showTech, setShowTech] = useState(false)
+
+  // P3.3：确认按钮的可点击条件（服务端仍会二次判定，这里只做前置提示）
+  const gateBlocksConfirm =
+    runGate?.reason_code === 'VALIDATION_ERROR' || runGate?.reason_code === 'CSV_SYNC_PENDING'
+  const confirmDisabled = !runGate || hasDraftChanges || gateBlocksConfirm
+  const confirmTitle = !runGate
+    ? '门禁状态加载中'
+    : hasDraftChanges
+      ? '有未保存草稿：请先保存入库后再确认输入版本'
+      : runGate.reason_code === 'VALIDATION_ERROR'
+        ? '存在校验错误：修复出错单元格后才能确认'
+        : runGate.reason_code === 'CSV_SYNC_PENDING'
+          ? '案例 CSV 待同步：请先重试回写'
+          : '确认当前输入数据版本；确认后任何求解 / 仿真入口才允许启动'
 
   // 业务视角不出规范英文列名 / 表名（规格 §2）；工程视角直出规范名与错误码
   const fieldText = (issue: ValidationIssue) => {
@@ -155,6 +185,36 @@ export function StudioValidationBar({
         )}
 
         <span className="ml-auto flex items-center gap-2">
+          {runGate?.passed ? (
+            <span className="flex items-center gap-1 text-[var(--positive)]">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              输入版本已确认
+              {formatAttemptTime(runGate.confirmed_at)
+                ? `（${formatAttemptTime(runGate.confirmed_at)}）`
+                : ''}
+            </span>
+          ) : (
+            <span className="flex items-center gap-1 text-[var(--warning)]">
+              <ShieldAlert className="h-3.5 w-3.5" />
+              {runGate ? (GATE_REASON_LABEL[runGate.reason_code] ?? '待确认输入版本') : '门禁状态加载中…'}
+            </span>
+          )}
+          {runGate && !runGate.passed && (
+            <button
+              type="button"
+              disabled={confirmDisabled || confirming}
+              onClick={onConfirmInputs}
+              title={confirmTitle}
+              className="inline-flex items-center gap-1 rounded border border-[var(--accent-primary)]/60 px-2 py-0.5 text-[11px] font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-primary-soft)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <ShieldCheck className="h-3 w-3" />
+              {confirming
+                ? '确认中…'
+                : runGate.reason_code === 'DATA_CHANGED'
+                  ? '重新确认输入版本'
+                  : '确认输入版本'}
+            </button>
+          )}
           {hasIssues ? (
             <span className="flex items-center gap-2">
               <span className="text-[var(--danger)]">错误 {counts.ERROR}</span>

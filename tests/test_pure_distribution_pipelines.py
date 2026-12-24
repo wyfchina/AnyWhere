@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 
 from engine.des.contracts import DesConfig
 from engine.des.experiments import run_scenario_comparison
-from engine.orchestrator import run_fast_loop
 from engine.routing.gfa import run_gfa_k_sweep
+from engine.sop.fast_loop import run_fast_loop
 from engine.storage.repository import load_bundle_from_db
 from web.api.config import AppConfig
 from web.api.main import create_app
@@ -54,6 +54,10 @@ def test_pure_distribution_network_all_pipelines(tmp_path: Path) -> None:
         bundle = load_bundle_from_db(cfg.project_db, pid, sid)
         assert bundle.production_lines.empty
         assert bundle.bom.empty
+
+        # P3.3 运行前输入硬门禁：先确认输入版本
+        ok = client.post(f"/api/projects/{pid}/scenarios/{sid}/confirm")
+        assert ok.status_code == 200, ok.text
 
         # 1. DES 单次 + 参数变化 + 寻优 + 风险预设与随机风险分析 + 场景对比
         r_des = client.post(
@@ -194,7 +198,7 @@ def test_pure_distribution_network_all_pipelines(tmp_path: Path) -> None:
         sweep = run_gfa_k_sweep(bundle, k_min=1, k_max=3)
         assert len(sweep) == 3
 
-        # 5. AI 治理审查 + Studio + Analytics + HTML 报告 + 数字孪生滚动预测
+        # 5. AI 治理审查 + Studio + Analytics + HTML 报告（运营数字孪生已在 NO-First Phase 1 下线）
         r_etl = client.post("/api/studio/etl-check", json={"project_id": pid, "scenario_id": sid})
         assert r_etl.status_code == 200 and r_etl.json()["passed"] is True
 
@@ -223,18 +227,3 @@ def test_pure_distribution_network_all_pipelines(tmp_path: Path) -> None:
 
         r_rep = client.post("/api/reports/export", json={"project_id": pid, "run_ids": [des_run_id]})
         assert r_rep.status_code == 200
-
-        r_twin = client.post(
-            "/api/twin/rolling-forecast",
-            json={
-                "project_id": pid,
-                "scenario_id": sid,
-                "snapshot": {
-                    "snapshot_id": "SNAP_DIST_E2E",
-                    "as_of": "2026-01-08T08:00:00+08:00",
-                    "horizon_weeks": 4,
-                },
-            },
-        )
-        assert r_twin.status_code == 200, r_twin.text
-        assert r_twin.json()["summary"]["otif_ratio"] >= 0.85

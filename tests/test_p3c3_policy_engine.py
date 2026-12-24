@@ -822,6 +822,11 @@ def test_des_run_endpoint_applies_plan_and_persists_snapshot(policy_db) -> None:
         engine.dispose()
 
     with TestClient(create_app(_make_app_cfg(policy_db))) as client:
+        # P3.3 运行前输入硬门禁：先确认输入版本
+        ok = client.post(
+            f"/api/projects/{policy_db.project_id}/scenarios/{policy_db.scenario_id}/confirm"
+        )
+        assert ok.status_code == 200, ok.text
         resp = client.post(
             "/api/des/run",
             json={

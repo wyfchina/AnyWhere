@@ -55,6 +55,7 @@ from engine.storage.models import (
     RunKpiRow,
     RunPolicySnapshotRow,
     RunTimeseriesRow,
+    ScenarioConfirmationRow,
     ScenarioCsvSyncStateRow,
     ScenarioRow,
     ScenarioTableEditRow,
@@ -78,8 +79,8 @@ from engine.validation_service import (
 
 if TYPE_CHECKING:
     from engine.des.contracts import DesExperimentResult
-    from engine.orchestrator import FastLoopResult
     from engine.parsers.alx_results import AlxScenarioMetrics
+    from engine.sop.fast_loop import FastLoopResult
 
 
 # CaseBundle 字段 <-> ORM 表与有序字段列表映射，避免重复 CRUD 样板代码
@@ -843,6 +844,85 @@ def get_locally_edited_tables(
                     )
                 ).all()
             )
+    finally:
+        engine.dispose()
+
+
+def get_scenario_confirmation(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> dict[str, Any] | None:
+    """读取某情景当前的输入版本确认记录（P3.3 运行门禁）；未确认或场景不存在时返回 ``None``。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = session.scalar(
+                select(ScenarioRow).where(
+                    ScenarioRow.project_id == project_id,
+                    (ScenarioRow.scenario_id == scenario_id) | (ScenarioRow.scenario_name == scenario_id),
+                )
+            )
+            if scen is None:
+                return None
+            row = session.scalar(
+                select(ScenarioConfirmationRow).where(ScenarioConfirmationRow.scenario_pk == scen.id)
+            )
+            if row is None:
+                return None
+            return {
+                "project_id": row.project_id,
+                "scenario_id": row.scenario_id,
+                "data_hash": row.data_hash,
+                "validation_summary": json.loads(row.validation_summary_json or "{}"),
+                "confirmed_at": row.confirmed_at.isoformat() if row.confirmed_at else None,
+            }
+    finally:
+        engine.dispose()
+
+
+def save_scenario_confirmation(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    *,
+    data_hash: str,
+    validation_summary: dict[str, Any],
+) -> dict[str, Any]:
+    """写入或覆盖某情景的输入版本确认记录（每情景至多一行；只写本表，不改既有表）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            row = session.scalar(
+                select(ScenarioConfirmationRow).where(ScenarioConfirmationRow.scenario_pk == scen.id)
+            )
+            now = datetime.now()
+            payload = json.dumps(validation_summary or {}, ensure_ascii=False, default=str)
+            if row is None:
+                row = ScenarioConfirmationRow(
+                    scenario_pk=scen.id,
+                    project_id=scen.project_id,
+                    scenario_id=scen.scenario_id,
+                    data_hash=data_hash,
+                    validation_summary_json=payload,
+                    confirmed_at=now,
+                )
+                session.add(row)
+            else:
+                row.project_id = scen.project_id
+                row.scenario_id = scen.scenario_id
+                row.data_hash = data_hash
+                row.validation_summary_json = payload
+                row.confirmed_at = now
+            session.commit()
+            return {
+                "project_id": row.project_id,
+                "scenario_id": row.scenario_id,
+                "data_hash": row.data_hash,
+                "validation_summary": json.loads(row.validation_summary_json or "{}"),
+                "confirmed_at": row.confirmed_at.isoformat() if row.confirmed_at else None,
+            }
     finally:
         engine.dispose()
 
@@ -2761,6 +2841,9 @@ def delete_project_from_db(db_url_or_path: str | Path, project_id: str) -> dict[
                 for _, row_cls, _ in _SCENARIO_TABLE_BINDINGS:
                     session.execute(delete(row_cls).where(row_cls.scenario_pk.in_(scen_pks)))  # type: ignore[attr-defined]
                 session.execute(delete(ScenarioTableEditRow).where(ScenarioTableEditRow.scenario_pk.in_(scen_pks)))
+                session.execute(
+                    delete(ScenarioConfirmationRow).where(ScenarioConfirmationRow.scenario_pk.in_(scen_pks))
+                )
                 session.execute(delete(ScenarioRow).where(ScenarioRow.id.in_(scen_pks)))
 
             session.delete(proj)

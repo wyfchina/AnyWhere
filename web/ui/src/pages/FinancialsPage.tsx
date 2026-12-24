@@ -1,6 +1,6 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import type { EChartsOption } from 'echarts'
-import { CheckCircle2, Play, Scale } from 'lucide-react'
+import { CheckCircle2, Scale } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { apiClient } from '../api/client'
 import type { CompareResponse, ProjectItem, RunDetail } from '../api/types'
@@ -10,7 +10,6 @@ import { useWorkspaceStore } from '../store/workspaceStore'
 interface FinancialsPageProps {
   project: ProjectItem | undefined
   comparison: CompareResponse | undefined
-  onRefreshAll: () => void
 }
 
 const BAND_LABELS: Record<string, string> = {
@@ -28,14 +27,8 @@ const BAND_LABELS: Record<string, string> = {
   fulfillment_by_customer: '客户接收履约累计量 (件)',
 }
 
-export function FinancialsPage({ project, comparison, onRefreshAll }: FinancialsPageProps) {
-  const {
-    theme,
-    selectedRunIds,
-    currency,
-    setJobsOpen,
-    pushToast,
-  } = useWorkspaceStore()
+export function FinancialsPage({ project, comparison }: FinancialsPageProps) {
+  const { theme, selectedRunIds, currency } = useWorkspaceStore()
 
   const isDark = theme === 'dark'
   const gridColor = isDark ? '#1f2937' : '#e5e7eb'
@@ -385,22 +378,6 @@ export function FinancialsPage({ project, comparison, onRefreshAll }: Financials
     enabled: Boolean(project && fastRun && alxRun),
   })
 
-  const handleQuickFastLoop = async () => {
-    if (!project || !alxRun) return
-    try {
-      const job = await apiClient.triggerFastLoop({
-        project_id: project.project_id,
-        scenario_id: alxRun.scenario_id,
-        max_iters: 3,
-      })
-      pushToast('info', `已触发 ${alxRun.scenario_id} 快循环任务 (${job.job_id.slice(0, 12)})`)
-      setJobsOpen(true)
-      onRefreshAll()
-    } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : '触发失败')
-    }
-  }
-
   return (
     <div className="space-y-5">
       {/* 上行：P&L 瀑布 + 多方案成本结构 */}
@@ -548,16 +525,9 @@ export function FinancialsPage({ project, comparison, onRefreshAll }: Financials
               <p className="text-xs text-[var(--text-secondary)]">
                 当前对比篮尚未同时包含自研引擎（DES_NATIVE / L1_FAST）与 ALX_SIM 运行记录
               </p>
-              {alxRun && (
-                <button
-                  type="button"
-                  onClick={handleQuickFastLoop}
-                  className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent-primary)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-primary-hover)]"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  为 {alxRun.scenario_id} 运行 L1 快循环
-                </button>
-              )}
+              <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+                Phase 1 起 L1 快循环入口已下线：请到「风险仿真压测（DES）」运行自主 DES，或回传 ALX 实跑结果后再对账。
+              </p>
             </div>
           ) : (
             <div className="mt-3 space-y-3">

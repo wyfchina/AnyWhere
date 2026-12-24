@@ -36,6 +36,7 @@ from engine.storage.repository import (
 )
 from web.api.config import AppConfig
 from web.api.deps import get_app_config
+from web.api.run_gate import enforce_run_gate
 
 router = APIRouter(prefix="/des", tags=["des"])
 
@@ -98,6 +99,7 @@ def run_des_endpoint(
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
     """运行多 Replication 表驱动 DES 实验，并可选持久化至 project.sqlite。"""
+    enforce_run_gate(cfg, req.project_id, req.scenario_id)
     try:
         bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
     except (KeyError, ValueError) as exc:
@@ -179,6 +181,7 @@ def optimize_des_endpoint(
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
     """对 DES (s, S) 安全库存与补货上限参数执行 CRN 自动寻优，可选应用至当前场景。"""
+    enforce_run_gate(cfg, req.project_id, req.scenario_id)
     try:
         bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
     except (KeyError, ValueError) as exc:
@@ -247,6 +250,7 @@ def run_des_variation_endpoint(
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
     """执行通用 1D / 2D 参数变化扫描实验（保持共同随机数 CRN）。"""
+    enforce_run_gate(cfg, req.project_id, req.scenario_id)
     try:
         bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
     except (KeyError, ValueError) as exc:
@@ -298,6 +302,7 @@ def run_des_risk_analysis_endpoint(
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
     """运行随机概率触发风险分析实验（输出 TTR/TTS 分布、VaR90 利润损失与薄弱节点排行）。"""
+    enforce_run_gate(cfg, req.project_id, req.scenario_id)
     try:
         bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
     except (KeyError, ValueError) as exc:
@@ -350,6 +355,9 @@ def compare_des_scenarios_endpoint(
     unique_ids = list(dict.fromkeys(req.scenario_ids))
     if len(unique_ids) < 2:
         raise HTTPException(status_code=400, detail="至少需要选择 2 个不同场景")
+
+    for sid in unique_ids:
+        enforce_run_gate(cfg, req.project_id, sid)
 
     bundles = []
     for sid in unique_ids:

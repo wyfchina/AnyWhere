@@ -10,15 +10,15 @@ import yaml
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from engine.orchestrator import (
+from engine.parsers.alx_results import parse_alx_results_dir
+from engine.scenario_loader import load_case_scenario
+from engine.sop.fast_loop import (
     reconcile_fast_vs_alx,
     render_fast_vs_alx_markdown,
     render_monte_carlo_markdown,
     run_fast_loop,
     run_monte_carlo,
 )
-from engine.parsers.alx_results import parse_alx_results_dir
-from engine.scenario_loader import load_case_scenario
 from engine.storage import init_project_db
 from engine.storage.models import OrderTraceRow, SimulationRunRow
 

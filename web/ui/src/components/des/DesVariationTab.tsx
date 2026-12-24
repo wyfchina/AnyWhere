@@ -19,6 +19,8 @@ interface DesVariationTabProps {
   paramCatalog: DesVariationParamMeta[]
   isDark: boolean
   gridColor: string
+  /** P3.3：运行门禁未通过时禁用运行按钮 */
+  runDisabled?: boolean
 }
 
 const FALLBACK_CATALOG: DesVariationParamMeta[] = [
@@ -70,6 +72,7 @@ export function DesVariationTab({
   baseConfig,
   paramCatalog,
   gridColor,
+  runDisabled,
 }: DesVariationTabProps) {
   const { pushToast } = useWorkspaceStore()
   const catalog = paramCatalog.length > 0 ? paramCatalog : FALLBACK_CATALOG
@@ -471,7 +474,7 @@ export function DesVariationTab({
           <button
             type="button"
             onClick={() => varMut.mutate()}
-            disabled={!project || !scenarioId || varMut.isPending}
+            disabled={!project || !scenarioId || varMut.isPending || runDisabled}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent-primary)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />

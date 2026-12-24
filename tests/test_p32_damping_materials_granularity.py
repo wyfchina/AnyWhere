@@ -2,7 +2,7 @@
 
 覆盖三件事：
 1. 迭代闭环：产能调整惩罚计价、乒乓振荡检测、未收敛/振荡时 KPI 门禁。
-2. 多级工艺耦合：自产半成品无库存且无上游供给批时禁止下游凭空开工（L2 mapper 与 L1 口径一致）。
+2. 多级工艺耦合：自产半成品无库存且无上游供给批时 L1 判 MATERIAL_SHORT（Phase 1 起 L2 mapper 已下线）。
 3. 反馈粒度与标定：产线级排产计划、多代表月代表周标定（按季节/品种结构抽样 + 需求加权融合）。
 """
 
@@ -15,15 +15,14 @@ import pandas as pd
 import pytest
 
 from engine.adapters.python_shopfloor import PythonShopfloorAdapter
-from engine.adapters.simio_isa95_mapper import SimioContractError, build_isa95_package
-from engine.orchestrator import (
-    _detect_oscillation,
-    _materials_without_supply_info,
-    run_fast_loop,
+from engine.no.postprocess.kpi_gate import (
+    detect_oscillation,
+    materials_without_supply_info,
 )
 from engine.scenario_loader import CaseBundle, load_case_scenario
-from engine.solvers import solve_interplant_fast
 from engine.sop.calibrator import _pick_representative_months, calibrate_shopfloor_for_sop
+from engine.sop.fast_loop import run_fast_loop
+from engine.sop.interplant import solve_interplant_fast
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SANDBOX_CASE = ROOT_DIR / "cases" / "examples" / "sandbox_24w"
@@ -31,13 +30,6 @@ SANDBOX_CASE = ROOT_DIR / "cases" / "examples" / "sandbox_24w"
 
 def _orders(bundle: CaseBundle, run_id: str) -> pd.DataFrame:
     return solve_interplant_fast(bundle=bundle, run_id=run_id, seed=42).plant_orders_df
-
-
-def _table(pkg, name: str) -> pd.DataFrame:
-    for key, df in pkg.tables.items():
-        if key.lower() == name.lower():
-            return df
-    raise AssertionError(f"数据包缺少表 {name}，实际表：{sorted(pkg.tables)}")
 
 
 def _contains(df: pd.DataFrame, token: str) -> bool:
@@ -85,19 +77,19 @@ def _cap_frame(value: float) -> pd.DataFrame:
 
 def test_detect_oscillation_flags_ping_pong_only() -> None:
     """同一 (工厂, 周, 产线) 最近两轮变化量都超容差且符号相反才判振荡。"""
-    osc, keys, swing = _detect_oscillation([_cap_frame(0.70), _cap_frame(0.92), _cap_frame(0.70)], tol=0.02)
+    osc, keys, swing = detect_oscillation([_cap_frame(0.70), _cap_frame(0.92), _cap_frame(0.70)], tol=0.02)
     assert osc is True
     assert keys == ["PLT_SZ|W15|LINE_SZ_1"]
     assert swing > 0.2
 
-    osc_mono, keys_mono, _ = _detect_oscillation([_cap_frame(0.70), _cap_frame(0.80), _cap_frame(0.90)], tol=0.02)
+    osc_mono, keys_mono, _ = detect_oscillation([_cap_frame(0.70), _cap_frame(0.80), _cap_frame(0.90)], tol=0.02)
     assert osc_mono is False
     assert keys_mono == []
 
-    osc_flat, _, _ = _detect_oscillation([_cap_frame(0.80), _cap_frame(0.81), _cap_frame(0.80)], tol=0.02)
+    osc_flat, _, _ = detect_oscillation([_cap_frame(0.80), _cap_frame(0.81), _cap_frame(0.80)], tol=0.02)
     assert osc_flat is False, "变化量低于容差不算振荡"
 
-    osc_short, _, _ = _detect_oscillation([_cap_frame(0.70), _cap_frame(0.92)], tol=0.02)
+    osc_short, _, _ = detect_oscillation([_cap_frame(0.70), _cap_frame(0.92)], tol=0.02)
     assert osc_short is False, "不足三轮无法判定振荡"
 
 
@@ -143,35 +135,6 @@ def test_fast_loop_baseline_publishes_kpi() -> None:
 
 
 # --------------------------------------------------------------------------- ③ 多级工艺耦合
-
-
-def test_mapper_blocks_unstocked_self_made_semi_finished() -> None:
-    """自产半成品既无初始库存也未声明上游供给批时，禁止下游凭空开工（默认即开启）。"""
-    bundle = load_case_scenario(SANDBOX_CASE, "baseline")
-    orders = _orders(bundle, "P32_SEMI")
-    semi_bundle, semi = _make_semi_finished(bundle, orders)
-
-    with pytest.raises(SimioContractError, match="凭空开工"):
-        build_isa95_package(semi_bundle, orders, {"run_id": "P32_SEMI"})
-
-    pkg = build_isa95_package(
-        semi_bundle,
-        orders,
-        {"run_id": "P32_SEMI", "semi_supply_lots": [{"MaterialName": semi, "Quantity": 500.0}]},
-    )
-    mats = _table(pkg, "Materials")
-    hit = mats.astype(str).apply(lambda c: c.str.contains(semi, na=False, regex=False)).any(axis=1)
-    assert hit.any(), "半成品应出现在 Materials 表"
-    if "InfiniteAvailability" in mats.columns:
-        assert not mats.loc[hit, "InfiniteAvailability"].astype(bool).any(), "半成品不得设为无限供应"
-    assert _contains(_table(pkg, "MaterialLots"), semi), "显式供给批应写入 MaterialLots"
-
-    pkg_warn = build_isa95_package(
-        semi_bundle,
-        orders,
-        {"run_id": "P32_SEMI", "allow_unstocked_semi_finished": True},
-    )
-    assert any("allow_unstocked_semi_finished" in w for w in pkg_warn.material_warnings)
 
 
 def test_l1_shopfloor_flags_unstocked_semi_finished() -> None:
@@ -244,7 +207,7 @@ def test_materials_without_supply_info_detection() -> None:
     """既无初始库存也无供应商边的原料才算"到货时间无法估计"；基线案例不应命中。"""
     bundle = load_case_scenario(SANDBOX_CASE, "baseline")
     orders = _orders(bundle, "P32_SUPPLY")
-    assert _materials_without_supply_info(bundle, orders) == []
+    assert materials_without_supply_info(bundle, orders) == []
 
     comp = str(bundle.bom["component_sku_id"].iloc[0])
     inv = bundle.inventory_policies
@@ -252,14 +215,14 @@ def test_materials_without_supply_info_detection() -> None:
     se = bundle.supply_edges
     se2 = se[se["raw_sku_id"].astype(str) != comp].reset_index(drop=True)
     broken = replace(bundle, inventory_policies=inv2, supply_edges=se2)
-    assert _materials_without_supply_info(broken, orders) == [comp]
+    assert materials_without_supply_info(broken, orders) == [comp]
 
 
 def test_kpi_gate_blocks_unknown_material_supply(monkeypatch: pytest.MonkeyPatch) -> None:
     """无供给信息的原料不硬阻断工单（流程照常跑完），但本轮 KPI 不可发布并给出原因。"""
-    import engine.orchestrator as orch
+    import engine.no.postprocess.kpi_gate as kpi_gate
 
-    monkeypatch.setattr(orch, "_materials_without_supply_info", lambda bundle, orders: ["RM_99"])
+    monkeypatch.setattr(kpi_gate, "materials_without_supply_info", lambda bundle, orders: ["RM_99"])
     bundle = load_case_scenario(SANDBOX_CASE, "baseline")
     res = run_fast_loop(bundle, max_iters=2, seed=42)
     assert res.kpi_publishable is False
@@ -267,38 +230,7 @@ def test_kpi_gate_blocks_unknown_material_supply(monkeypatch: pytest.MonkeyPatch
     assert len(res.iterations) >= 1
 
 
-# --------------------------------------------------------------------------- 班次日历前置（模型侧 Work Schedule）
-
-
-def test_mapper_work_schedule_and_workdays_params() -> None:
-    """班次默认按 5 天工作制写入产线；路由枢纽保持固定容量，不跟随班次。"""
-    bundle = load_case_scenario(SANDBOX_CASE, "baseline")
-    orders = _orders(bundle, "P32_WS")
-
-    pkg0 = build_isa95_package(bundle, orders, {"run_id": "P32_WS0"})
-    assert pkg0.workdays_per_week == pytest.approx(5.0)
-    res0 = next((df for k, df in pkg0.tables.items() if "resource" in k.lower()), None)
-    assert res0 is not None
-    lines0 = res0[res0["ObjectType"].astype(str) == "SchedServer"]
-    hubs0 = res0[res0["ObjectType"].astype(str) == "SchedTransferNode"]
-    assert (lines0["WorkSchedule"].astype(str) == "5DayWeek").all()
-    assert (hubs0["WorkSchedule"].astype(str) == "").all()
-
-    pkg1 = build_isa95_package(
-        bundle,
-        orders,
-        {"run_id": "P32_WS1", "work_schedule_name": "6DayWeek", "workdays_per_week": 6.0},
-    )
-    assert pkg1.workdays_per_week == pytest.approx(6.0)
-    res1 = next((df for k, df in pkg1.tables.items() if "resource" in k.lower()), None)
-    assert res1 is not None
-    lines1 = res1[res1["ObjectType"].astype(str) == "SchedServer"]
-    hubs1 = res1[res1["ObjectType"].astype(str) == "SchedTransferNode"]
-    assert (lines1["WorkSchedule"].astype(str) == "6DayWeek").all()
-    assert (hubs1["WorkSchedule"].astype(str) == "").all()
-
-
-# --------------------------------------------------------------------------- 工作制口径同步（L1 / L2 / 网络层）
+# --------------------------------------------------------------------------- 工作制口径同步（L1 / 网络层）
 
 
 def test_calendar_skips_weekend_under_five_day_week() -> None:
@@ -332,7 +264,7 @@ def test_calendar_skips_weekend_under_five_day_week() -> None:
 
 
 def test_l1_nominal_week_follows_workdays_param() -> None:
-    """L1 周名义工时与周末排产随工作制参数切换，与 L2 WorkSchedule 口径保持一致。"""
+    """L1 周名义工时与周末排产随工作制参数切换，与网络层口径保持一致。"""
     from engine.adapters._calendar import weekly_nominal_hours
 
     bundle = load_case_scenario(SANDBOX_CASE, "baseline")

@@ -16,8 +16,8 @@ from engine.etl import (
     cluster_case_bundle,
     render_fidelity_report_markdown,
 )
-from engine.orchestrator import run_fast_loop
 from engine.scenario_loader import CaseBundle, CaseManifest
+from engine.sop.fast_loop import run_fast_loop
 
 
 def _make_manifest(case_id: str, horizon_weeks: int = 12) -> CaseManifest:

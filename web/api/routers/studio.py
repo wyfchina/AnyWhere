@@ -25,6 +25,7 @@ from engine.storage.repository import audit_case_bundle, load_bundle_from_db, sy
 from web.api.config import AppConfig
 from web.api.deps import get_app_config, get_job_manager
 from web.api.jobs import JobManager
+from web.api.run_gate import enforce_run_gate
 
 router = APIRouter(prefix="/studio", tags=["studio"])
 
@@ -131,6 +132,7 @@ def _submit_calibration_job(
     max_evals: int,
     apply_yaml: bool,
 ) -> dict[str, Any]:
+    enforce_run_gate(cfg, project_id, scenario_id)
     try:
         load_bundle_from_db(cfg.project_db, project_id, scenario_id)
     except (KeyError, ValueError) as exc:

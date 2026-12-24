@@ -21,6 +21,7 @@ from engine.sop.solver_backend import SolverPreference
 from engine.storage.repository import load_bundle_from_db, update_scenario_table_in_db
 from web.api.config import AppConfig
 from web.api.deps import get_app_config
+from web.api.run_gate import enforce_run_gate
 
 router = APIRouter(prefix="/routing", tags=["routing"])
 
@@ -179,6 +180,7 @@ def run_standalone_gfa(
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
     """运行自主绿地选址（Weiszfeld 连续重心 + 精确 MILP）及可选仓数 K 肘部扫描。"""
+    enforce_run_gate(cfg, req.project_id, req.scenario_id)
     try:
         bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
     except Exception as exc:

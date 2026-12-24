@@ -29,10 +29,11 @@ from engine.sop import (
     run_representative_week_calibration,
     solve_sop_plan,
 )
+from engine.sop.contracts import OperationalSnapshot
 from engine.storage.repository import load_bundle_from_db
-from engine.twin import OperationalSnapshot
 from web.api.config import AppConfig
 from web.api.deps import get_app_config
+from web.api.run_gate import enforce_run_gate
 
 router = APIRouter(prefix="/sop", tags=["sop"])
 
@@ -182,6 +183,7 @@ def sop_run_plan(
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
     """运行模式 B（OR-Tools 18 月 MIP）单策略或 4 策略一键比选。"""
+    enforce_run_gate(cfg, req.project_id, req.scenario_id)
     try:
         bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
     except Exception as exc:
@@ -329,6 +331,7 @@ def sop_diagnose_iis(
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
     """在严格硬约束口径下执行不可行冲突核（IIS / Conflict Refiner）溯源并返回中文业务诊断。"""
+    enforce_run_gate(cfg, req.project_id, req.scenario_id)
     try:
         bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
     except Exception as exc:
@@ -370,6 +373,7 @@ def sop_calibrate(
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
     """抽取峰值代表周运行车间排程与末端 VRP/月台排队，返回标定参数及 18 个月传导对比。"""
+    enforce_run_gate(cfg, req.project_id, req.scenario_id)
     try:
         bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
     except Exception as exc:
@@ -459,6 +463,7 @@ def sop_reconcile_alx_no(
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
     """解析真实 ALX NO 结果工作簿并返回模式 A 热力图与模式 A/B 对账报告。"""
+    enforce_run_gate(cfg, req.project_id, req.scenario_id)
     try:
         bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
     except Exception as exc:
@@ -548,6 +553,7 @@ def sop_export_erp_review(
     cfg: AppConfig = Depends(get_app_config),
 ) -> dict[str, Any]:
     """求解并导出供 ERP/TMS 人工复核签字的标准生产、调拨与运力 CSV/Excel 包。"""
+    enforce_run_gate(cfg, req.project_id, req.scenario_id)
     try:
         bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
     except Exception as exc:
@@ -599,6 +605,7 @@ def sop_plan_vs_actual(
     """执行月度 Plan vs Actual 滚动偏差分析与下月参数校准建议。"""
     import numpy as np
 
+    enforce_run_gate(cfg, req.project_id, req.scenario_id)
     try:
         bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
     except Exception as exc:

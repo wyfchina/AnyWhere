@@ -143,6 +143,24 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
   )
   const isDbTable = summaryReady && summaryEntry?.db_editable === true
   const capability = capabilityOf(summaryEntry)
+
+  // ---- P3.3 运行前输入硬门禁：确认状态与确认动作（服务端零绕过，无任何跳过开关）----
+  const runGateQuery = useQuery({
+    queryKey: ['run-gate', projectId, scenarioId],
+    queryFn: () => apiClient.getRunGate(projectId, scenarioId),
+    enabled: Boolean(projectId && scenarioId),
+  })
+  const confirmMutation = useMutation({
+    mutationFn: () => apiClient.confirmScenarioInputs(projectId, scenarioId),
+    onSuccess: () => {
+      pushToast('success', '输入版本已确认，可启动运行')
+      void qc.invalidateQueries({ queryKey: ['run-gate'] })
+    },
+    onError: (err) => {
+      pushToast('error', err instanceof Error ? err.message : '确认输入版本失败')
+      void qc.invalidateQueries({ queryKey: ['run-gate'] })
+    },
+  })
   /** Slice C2：持久化的「CSV 回写失败待同步」状态（汇总如实返回） */
   const persistedSyncPending = summaryEntry?.csv_sync_pending ?? false
   const persistedSyncError = summaryEntry?.csv_sync_error ?? null
@@ -207,8 +225,15 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
   })
 
   // ---- 编辑态进入 / 退出 ----
+  // P3.3：从运行页门禁条跳回出错单元格时回填的门禁报告，需在「自动进入编辑态」之后仍然保留，
+  // 故用 ref 记录「报告由门禁钉住」；仅在切表 / 切换工程情景 / 草稿改动 / 产生新报告时解除。
+  const gateReportPinnedRef = useRef(false)
   const clearValidation = useCallback(() => {
+    if (gateReportPinnedRef.current) return
     setReport(null)
+  }, [])
+  const unpinGateReport = useCallback(() => {
+    gateReportPinnedRef.current = false
   }, [])
 
   const resetEditor = useCallback(() => {
@@ -221,8 +246,9 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
     setPasteText('')
     // 回写勾选与具体表绑定：切换表 / 情景时必须复位，避免把上一张表的勾选带到无 CSV 映射的表
     setWriteBackCsv(false)
+    unpinGateReport()
     clearValidation()
-  }, [clearValidation])
+  }, [clearValidation, unpinGateReport])
 
   const enterEditMode = useCallback(async () => {
     if (!projectId || !scenarioId || !isDbTable || loadingEditor) return
@@ -305,9 +331,10 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
       setPastStack((prev) => [...prev.slice(-49), draftRows.map((row) => ({ ...row }))])
       setFutureStack([])
       setDraftRows(nextRows)
+      unpinGateReport()
       clearValidation()
     },
-    [draftRows, clearValidation],
+    [draftRows, clearValidation, unpinGateReport],
   )
 
   const handleUndo = () => {
@@ -316,6 +343,7 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
     setPastStack((prev) => prev.slice(0, -1))
     setFutureStack((prev) => [...prev, draftRows.map((row) => ({ ...row }))])
     setDraftRows(previous)
+    unpinGateReport()
     clearValidation()
   }
 
@@ -325,6 +353,7 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
     setFutureStack((prev) => prev.slice(0, -1))
     setPastStack((prev) => [...prev.slice(-49), draftRows.map((row) => ({ ...row }))])
     setDraftRows(next)
+    unpinGateReport()
     clearValidation()
   }
 
@@ -332,6 +361,7 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
     setDraftRows(originalRows.map((row) => ({ ...row })))
     setPastStack([])
     setFutureStack([])
+    unpinGateReport()
     clearValidation()
   }
 
@@ -421,6 +451,7 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
           : (opts.writeBack ?? (hasCsvMapping && writeBackCsv)),
       }),
     onSuccess: (res, opts) => {
+      unpinGateReport()
       setReport(res.report ?? null)
       if (opts.dryRun) {
         const warnCount = res.warnings?.length ?? 0
@@ -460,6 +491,7 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
       void qc.invalidateQueries({ queryKey: ['gis-network'] })
       void qc.invalidateQueries({ queryKey: ['sop-meta'] })
       void qc.invalidateQueries({ queryKey: ['sop-plan'] })
+      void qc.invalidateQueries({ queryKey: ['run-gate'] })
       onSaved?.()
     },
     onError: (err) => {
@@ -468,6 +500,7 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
         // 阻断保存：保留结构化报告，供单元格级定位与警告留痕展示
         const errors = blocked.issues.filter((i) => i.severity === 'ERROR').map(formatIssue)
         const warnings = blocked.issues.filter((i) => i.severity === 'WARNING').map(formatIssue)
+        unpinGateReport()
         setReport(blocked)
         const failed: UpdateTableResponse = {
           valid: false,
@@ -508,6 +541,7 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
       void qc.invalidateQueries({ queryKey: ['studio-table'] })
       void qc.invalidateQueries({ queryKey: ['studio-tables-summary'] })
       void qc.invalidateQueries({ queryKey: ['studio-cross'] })
+      void qc.invalidateQueries({ queryKey: ['run-gate'] })
       onSaved?.()
     },
     onError: (err) => {
@@ -574,6 +608,16 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
       setPendingJump(null)
       return
     }
+    // 表结构尚未就绪（工坊刚挂载或切表，摘要 / 预览数据未到位）：等列就绪再定位，否则目标单元格尚未渲染，定位会丢失
+    if (columns.length === 0 && (summaryQuery.isPending || (isDbTable && tableQuery.isPending))) return
+    // 目标列在「精简核心列」下不渲染时，先切到「全部字段」再定位（否则单元格不存在，无法滚动与聚焦）
+    if (jump.field && columnMode === 'core' && columns.length > 0) {
+      const { visible } = resolveVisibleColumns(tableName, columns, columnMode)
+      if (!visible.includes(jump.field)) {
+        setColumnMode('all')
+        return
+      }
+    }
     if (editMode) {
       setFilterText('')
       setSelectedRowIndex(jump.row_index)
@@ -601,6 +645,11 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
   }, [
     pendingJump,
     tableName,
+    columnMode,
+    columns,
+    isDbTable,
+    summaryQuery.isPending,
+    tableQuery.isPending,
     editMode,
     pageOffset,
     readTotalRows,
@@ -608,6 +657,37 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
     enterEditMode,
     pushToast,
   ])
+
+  // P3.3：从 NO / DES 运行页门禁状态条一键跳回出错单元格（先切表定位，报告在门禁数据就绪后回填并钉住）
+  const studioJump = useWorkspaceStore((s) => s.studioJump)
+  const setStudioJump = useWorkspaceStore((s) => s.setStudioJump)
+  const [gateReportArmed, setGateReportArmed] = useState(false)
+  useEffect(() => {
+    if (!studioJump) return
+    if (studioJump.projectId !== projectId || studioJump.scenarioId !== scenarioId) return
+    setStudioJump(null)
+    handleJumpToIssue({
+      table: studioJump.table,
+      row_id: null,
+      field: studioJump.field,
+      severity: 'ERROR',
+      code: studioJump.code,
+      message: studioJump.message,
+      hint: '',
+      row_index: studioJump.rowIndex,
+    })
+    // 跳转瞬间 run-gate 可能仍在加载：先武装，待数据就绪后由下方 effect 回填
+    setGateReportArmed(true)
+  }, [studioJump, projectId, scenarioId, setStudioJump, handleJumpToIssue])
+
+  useEffect(() => {
+    if (!gateReportArmed) return
+    const gateReport = runGateQuery.data?.report
+    if (!gateReport) return
+    gateReportPinnedRef.current = true
+    setReport(gateReport)
+    setGateReportArmed(false)
+  }, [gateReportArmed, runGateQuery.data])
 
   // ---- 展示数据（筛选仅影响显示，保存仍提交全表）----
   const displayed = useMemo(() => {
@@ -1119,6 +1199,9 @@ export function StudioWorkspace({ project, scenarioId, onSaved }: StudioWorkspac
         tableLabels={TABLE_LABELS}
         onJumpToIssue={handleJumpToIssue}
         onRetryCsvSync={() => void handleRetryCsvSync()}
+        runGate={runGateQuery.data ?? null}
+        confirming={confirmMutation.isPending}
+        onConfirmInputs={() => confirmMutation.mutate()}
       />
     </section>
   )

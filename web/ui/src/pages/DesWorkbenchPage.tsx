@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { EChartsOption } from 'echarts'
 import {
   Activity,
@@ -21,6 +21,7 @@ import { EChartBox } from '../components/EChartBox'
 import { DesCompareTab } from '../components/des/DesCompareTab'
 import { DesRiskAnalysisTab } from '../components/des/DesRiskAnalysisTab'
 import { DesVariationTab } from '../components/des/DesVariationTab'
+import { RunGateBar } from '../components/RunGateBar'
 import { useWorkspaceStore } from '../store/workspaceStore'
 
 interface DesWorkbenchPageProps {
@@ -71,6 +72,7 @@ export function DesWorkbenchPage({ project, scenarios, onRefreshAll }: DesWorkbe
     selectedRunIds,
     setSelectedRunIds,
     setActiveNav,
+    setOverviewTab,
     pushToast,
   } = useWorkspaceStore()
 
@@ -114,6 +116,15 @@ export function DesWorkbenchPage({ project, scenarios, onRefreshAll }: DesWorkbe
       onRefreshAll()
     }
   }
+
+  // P3.3 运行前输入硬门禁：未通过时禁用全部仿真 / 寻优 / 变化 / 对比 / 风险入口（服务端仍会二次硬阻断）
+  const qc = useQueryClient()
+  const runGateQuery = useQuery({
+    queryKey: ['run-gate', project?.project_id, scenarioId],
+    enabled: Boolean(project?.project_id && scenarioId),
+    queryFn: () => apiClient.getRunGate(project!.project_id, scenarioId),
+  })
+  const gatePassed = runGateQuery.data?.passed === true
 
   const runDesMut = useMutation({
     mutationFn: () =>
@@ -164,6 +175,8 @@ export function DesWorkbenchPage({ project, scenarios, onRefreshAll }: DesWorkbe
           ? `已应用最优安全库存方案（${res.applied_rows} 行已写入 ${res.scenario_id}）`
           : `自动寻优完成：${res.history.length} 次评估，最优总成本 ¥${res.best_summary.total_cost_cny.toLocaleString()}`,
       )
+      // 应用最优方案会改写情景输入 → 输入哈希变化，门禁状态需重新确认
+      void qc.invalidateQueries({ queryKey: ['run-gate'] })
     },
     onError: (err) => {
       pushToast('error', err instanceof Error ? err.message : '自动寻优失败')
@@ -460,6 +473,9 @@ export function DesWorkbenchPage({ project, scenarios, onRefreshAll }: DesWorkbe
         </div>
       </section>
 
+      {/* P3.3 运行前输入硬门禁状态条（未通过时运行按钮禁用，可一键跳回数据工坊） */}
+      <RunGateBar gate={runGateQuery.data ?? null} loading={runGateQuery.isFetching} />
+
       {/* 4 大可插拔策略插槽面板 */}
       <section className="surface-card p-4">
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
@@ -681,7 +697,7 @@ export function DesWorkbenchPage({ project, scenarios, onRefreshAll }: DesWorkbe
             <button
               type="button"
               onClick={() => runDesMut.mutate()}
-              disabled={!project || !scenarioId || runDesMut.isPending}
+              disabled={!project || !scenarioId || runDesMut.isPending || !gatePassed}
               className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent-primary)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
@@ -773,7 +789,7 @@ export function DesWorkbenchPage({ project, scenarios, onRefreshAll }: DesWorkbe
             <button
               type="button"
               onClick={() => optMut.mutate(false)}
-              disabled={!project || !scenarioId || optMut.isPending}
+              disabled={!project || !scenarioId || optMut.isPending || !gatePassed}
               className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent-primary)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
@@ -883,7 +899,10 @@ export function DesWorkbenchPage({ project, scenarios, onRefreshAll }: DesWorkbe
                 {desResult.persisted && (
                   <button
                     type="button"
-                    onClick={() => setActiveNav('financials')}
+                    onClick={() => {
+                      setActiveNav('overview')
+                      setOverviewTab('financials')
+                    }}
                     className="rounded border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
                   >
                     在财务对账中查看
@@ -953,7 +972,7 @@ export function DesWorkbenchPage({ project, scenarios, onRefreshAll }: DesWorkbe
               <button
                 type="button"
                 onClick={() => optMut.mutate(true)}
-                disabled={optMut.isPending}
+                disabled={optMut.isPending || !gatePassed}
                 className="mt-2 inline-flex h-8 items-center justify-center gap-1 rounded-md bg-[var(--positive)] px-3 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
               >
                 应用最优 (s, S) 至当前场景
@@ -1031,6 +1050,7 @@ export function DesWorkbenchPage({ project, scenarios, onRefreshAll }: DesWorkbe
           paramCatalog={meta?.variation_params ?? []}
           isDark={isDark}
           gridColor={gridColor}
+          runDisabled={!gatePassed}
         />
       )}
 
@@ -1040,6 +1060,7 @@ export function DesWorkbenchPage({ project, scenarios, onRefreshAll }: DesWorkbe
           scenarios={scenarios}
           baseConfig={cfg}
           gridColor={gridColor}
+          runDisabled={!gatePassed}
           onBatchPersisted={(rids) => {
             const merged = Array.from(new Set([...selectedRunIds, ...rids]))
             setSelectedRunIds(merged)
@@ -1055,6 +1076,7 @@ export function DesWorkbenchPage({ project, scenarios, onRefreshAll }: DesWorkbe
           baseConfig={cfg}
           isDark={isDark}
           gridColor={gridColor}
+          runDisabled={!gatePassed}
           onPersistedRun={(rid) => attachRunAndRefresh(rid, true)}
         />
       )}

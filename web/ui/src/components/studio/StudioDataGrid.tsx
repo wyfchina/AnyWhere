@@ -97,9 +97,20 @@ export function StudioDataGrid({
     return OP_WIDTH + idx * FROZEN_WIDTH
   }
 
-  // 校验跳转：滚动到目标单元格并聚焦
+  // 校验跳转：滚动到目标单元格并聚焦。
+  // 只读态单元格没有输入框，而跳转常发生在「自动进入编辑态」之前；因此在编辑态切换时再试一次，
+  // 并用 ref 记录「已聚焦到输入框」，避免后续重渲染反复抢焦点。
+  const focusAppliedRef = useRef<{
+    cell: { rowIndex: number; field: string }
+    hasInput: boolean
+  } | null>(null)
   useEffect(() => {
-    if (!focusedCell) return
+    if (!focusedCell) {
+      focusAppliedRef.current = null
+      return
+    }
+    const applied = focusAppliedRef.current
+    if (applied && applied.cell === focusedCell && applied.hasInput) return
     const cell = containerRef.current?.querySelector<HTMLElement>(
       `[data-cell="${focusedCell.rowIndex}|${focusedCell.field}"]`,
     )
@@ -107,7 +118,8 @@ export function StudioDataGrid({
     cell.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
     const input = cell.querySelector<HTMLElement>('input,select')
     input?.focus()
-  }, [focusedCell])
+    focusAppliedRef.current = { cell: focusedCell, hasInput: Boolean(input) }
+  }, [focusedCell, editMode])
 
   const renderHeader = (col: string) => {
     const meta = schemaByName.get(col)

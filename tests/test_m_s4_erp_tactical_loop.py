@@ -261,6 +261,12 @@ def test_plan_vs_actual_export_and_fastapi_s4_endpoints(tmp_path: Path) -> None:
         assert chk.status_code == 200, chk.text
         assert chk.json()["report"]["passed"] is True
 
+        # P3.3 运行前输入硬门禁：先确认输入版本
+        ok = client.post(
+            f"/api/projects/{bundle.manifest.case_id}/scenarios/{bundle.scenario_id}/confirm"
+        )
+        assert ok.status_code == 200, ok.text
+
         exp = client.post(
             "/api/sop/export-erp-review",
             json={"project_id": bundle.manifest.case_id, "scenario_id": bundle.scenario_id},

@@ -12,7 +12,7 @@ from engine.scenario_loader import CaseBundle
 from engine.sop.contracts import SopDataPackage, build_sop_data_package
 
 if TYPE_CHECKING:
-    from engine.twin.snapshot import OperationalSnapshot
+    from engine.sop.contracts import OperationalSnapshot
 
 
 @dataclass

@@ -18,6 +18,8 @@ interface DesCompareTabProps {
   baseConfig: DesConfigPayload
   gridColor: string
   onBatchPersisted: (runIds: string[]) => void
+  /** P3.3：运行门禁未通过时禁用运行按钮 */
+  runDisabled?: boolean
 }
 
 const COLORS = ['#2563eb', '#059669', '#d97706', '#dc2626', '#7c3aed', '#0d9488']
@@ -28,6 +30,7 @@ export function DesCompareTab({
   baseConfig,
   gridColor,
   onBatchPersisted,
+  runDisabled,
 }: DesCompareTabProps) {
   const { pushToast } = useWorkspaceStore()
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -198,7 +201,7 @@ export function DesCompareTab({
           <button
             type="button"
             onClick={() => cmpMut.mutate()}
-            disabled={!project || selectedIds.length < 2 || cmpMut.isPending}
+            disabled={!project || selectedIds.length < 2 || cmpMut.isPending || runDisabled}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent-primary)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />

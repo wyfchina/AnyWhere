@@ -35,6 +35,7 @@ interface WorkspaceState {
 
   toggleTheme: () => void
   toggleSidebar: () => void
+  setSidebarCollapsed: (collapsed: boolean) => void
   setActiveNav: (nav: NavSection) => void
   setProjectId: (pid: string | null) => void
   setBenchmarkRunId: (rid: string | null) => void
@@ -100,6 +101,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     }),
 
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+  setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
   setActiveNav: (activeNav) => set({ activeNav }),
   setProjectId: (projectId) => set({ projectId, benchmarkRunId: null, selectedRunIds: [] }),
   setBenchmarkRunId: (benchmarkRunId) =>

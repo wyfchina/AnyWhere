@@ -1,0 +1,22 @@
+[
+  {
+    "label": "existing_baseline_vs_old_strict",
+    "sheet_names_equal": true,
+    "total_diffs": 0,
+    "sheets": {}
+  },
+  {
+    "label": "old_strict_vs_new_strict",
+    "sheet_names_equal": true,
+    "total_diffs": 0,
+    "sheets": {}
+  },
+  {
+    "label": "old_loose_vs_new_loose",
+    "sheet_names_equal": true,
+    "total_diffs": 2,
+    "sheets": {
+      "Inventory": 2
+    }
+  }
+]

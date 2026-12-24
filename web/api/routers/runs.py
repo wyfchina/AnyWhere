@@ -17,12 +17,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from engine.exporters import export_bundles_to_alx_sqlite, export_case_to_alx_excel
+from engine.exporters.alx_inventory_policy import AlxPolicyExportBlocked, sidecar_path_for
 from engine.orchestrator import run_fast_loop, run_monte_carlo
 from engine.parsers.alx_results import parse_alx_results_dir
 from engine.reconcile import compare_run_snapshots
 from engine.routing import CachedRoutingService, GraphHopperProvider, OsrmProvider
 from engine.storage.models import ProjectRow, ScenarioRow, SimulationRunRow
-from engine.storage.repository import load_bundle_from_db, save_alx_run_to_db, save_fast_loop_run_to_db
+from engine.storage.repository import (
+    load_bundle_from_db,
+    load_inventory_policy_config,
+    save_alx_run_to_db,
+    save_fast_loop_run_to_db,
+)
 from web.api.bootstrap import _match_run_folder_to_scenario
 from web.api.config import AppConfig
 from web.api.deps import get_app_config, get_db_session, get_job_manager
@@ -245,7 +251,7 @@ def trigger_monte_carlo(
 def export_alx_scenario(
     project_id: str,
     scenario_id: str,
-    fmt: Literal["xlsx", "sqlite"] = Query(default="xlsx"),
+    fmt: Literal["xlsx", "sqlite", "policy_sources"] = Query(default="xlsx"),
     cfg: AppConfig = Depends(get_app_config),
 ) -> FileResponse:
     try:
@@ -263,8 +269,24 @@ def export_alx_scenario(
         export_bundles_to_alx_sqlite([bundle], out_path, template_db=tpl_db if tpl_db.is_file() else None)
         return FileResponse(out_path, filename=out_path.name, media_type="application/octet-stream")
 
+    # 库存策略配置随导出生效（口径见 engine/exporters/alx_inventory_policy.py）
+    policy_config = load_inventory_policy_config(cfg.project_db, project_id, scenario_id)
     out_path = out_dir / f"{project_id}_{safe_sid}.xlsx"
-    export_case_to_alx_excel(bundle, out_path)
+    try:
+        export_case_to_alx_excel(bundle, out_path, policy_config=policy_config)
+    except AlxPolicyExportBlocked as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "ALX 导出被阻断：存在 ALX 无等价映射的库存策略配置（未静默改成 MinMax）",
+                "blockers": exc.blockers,
+            },
+        ) from exc
+
+    if fmt == "policy_sources":
+        src_path = sidecar_path_for(out_path)
+        return FileResponse(src_path, filename=src_path.name, media_type="text/csv; charset=utf-8")
+
     return FileResponse(
         out_path,
         filename=out_path.name,

@@ -1,0 +1,274 @@
+{
+  "collected_at": "2026-12-22T11:00:54.610Z",
+  "base_url": "http://127.0.0.1:8012/",
+  "project": "sandbox_24w",
+  "scenario": "Anylo_Sandbox_24W_SIM",
+  "table": "production_shift_tiers",
+  "pass": 30,
+  "fail": 0,
+  "info": 2,
+  "consoleErrors": [
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+  ],
+  "pageErrors": [],
+  "steps": [
+    {
+      "gate": "C1-1",
+      "name": "第 4 子页签可打开",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-1",
+      "name": "不再渲染只读状态说明面板（图例中的 🔵 文案属正常）",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-1",
+      "name": "对象树图例仍包含 🔵「规范已登记 · 待入库接入」等级说明",
+      "ok": null,
+      "detail": {
+        "legend": true
+      }
+    },
+    {
+      "gate": "C1-1",
+      "name": "编辑工具条可见（新增行 / 保存入库）",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-1",
+      "name": "显示独立库表提示",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-1",
+      "name": "无「同时回写案例 CSV」复选框（该表无 CSV 映射）",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-1",
+      "name": "汇总接口如实返回 db_editable=true / in_registry=true / csv_file=null",
+      "ok": true,
+      "detail": {
+        "table_name": "production_shift_tiers",
+        "row_count": 0,
+        "in_registry": true,
+        "db_editable": true,
+        "locally_edited": false,
+        "csv_sync_pending": false,
+        "csv_file": null
+      }
+    },
+    {
+      "gate": "C1-2",
+      "name": "外键下拉按中文名检索并写回规范编码",
+      "ok": true,
+      "detail": {
+        "shown": "苏州一号高速线 (LINE_SZ_1)"
+      }
+    },
+    {
+      "gate": "C1-2",
+      "name": "允许委外为是/否下拉（含空值项）",
+      "ok": true,
+      "detail": {
+        "options": [
+          "（空）",
+          "是",
+          "否"
+        ]
+      }
+    },
+    {
+      "gate": "C1-3",
+      "name": "抽屉徽标为 🟢 规范覆盖",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-3",
+      "name": "提示留空字段回填默认值",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-3",
+      "name": "提示服务端跨字段规则",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-3",
+      "name": "提示 5 天工作制",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-3",
+      "name": "提示系数来源 / 代表周 / 季节字段",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-4",
+      "name": "保存成功且服务端回填默认值落盘",
+      "ok": true,
+      "detail": {
+        "line_id": "LINE_SZ_1",
+        "period_id": "DEFAULT",
+        "season_code": null,
+        "base_shifts": 2,
+        "max_shifts": 3,
+        "hours_per_shift_month": 192,
+        "calibrated_effective_cap_ratio": 0.94,
+        "calibration_source": null,
+        "representative_weeks": null,
+        "extra_shift_fixed_cost_cny_per_month": 28000,
+        "max_overtime_hours_per_month": 60,
+        "overtime_cost_cny_per_hour": 180,
+        "subcontract_allowed": true,
+        "subcontract_max_units_per_month": 0,
+        "subcontract_premium_cny_per_unit": 30
+      }
+    },
+    {
+      "gate": "C1-4",
+      "name": "保存后网格仍显示提交前草稿（服务端回填值需刷新后可见）",
+      "ok": null,
+      "detail": {
+        "说明": "已知限制：保存成功后草稿不回填服务端归一化结果，刷新后可见"
+      }
+    },
+    {
+      "gate": "C1-5",
+      "name": "刷新后仍显示已保存行（含 DEFAULT / 2 / 3）",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-5",
+      "name": "抽屉显示基础班次月名义工时 384.0 h",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-5",
+      "name": "抽屉显示最大班次月名义工时 576.0 h",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-5",
+      "name": "抽屉显示有效产能工时 361.0 h",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-6",
+      "name": "阻断后库内仍为原值（max_shifts=3）",
+      "ok": true,
+      "detail": {
+        "line_id": "LINE_SZ_1",
+        "period_id": "DEFAULT",
+        "season_code": null,
+        "base_shifts": 2,
+        "max_shifts": 3,
+        "hours_per_shift_month": 192,
+        "calibrated_effective_cap_ratio": 0.94,
+        "calibration_source": null,
+        "representative_weeks": null,
+        "extra_shift_fixed_cost_cny_per_month": 28000,
+        "max_overtime_hours_per_month": 60,
+        "overtime_cost_cny_per_hour": 180,
+        "subcontract_allowed": true,
+        "subcontract_max_units_per_month": 0,
+        "subcontract_premium_cny_per_unit": 30
+      }
+    },
+    {
+      "gate": "C1-6",
+      "name": "面板提示「保存已被服务端阻断，未写库」",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-6",
+      "name": "面板显示跨字段错误文案",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-6",
+      "name": "点击报错后聚焦到出错单元格",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-7",
+      "name": "整批拒绝且库内仍为 1 行",
+      "ok": true,
+      "detail": {
+        "total_rows": 1
+      }
+    },
+    {
+      "gate": "C1-7",
+      "name": "面板提示主键重复",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-7",
+      "name": "保存成功且库内 2 行",
+      "ok": true,
+      "detail": {
+        "rows": [
+          {
+            "line_id": "LINE_SZ_1",
+            "period_id": "DEFAULT"
+          },
+          {
+            "line_id": "LINE_SZ_1",
+            "period_id": "2027-02"
+          }
+        ]
+      }
+    },
+    {
+      "gate": "C1-8",
+      "name": "产线抽屉显示「已入库 · 可按期间编辑」",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-8",
+      "name": "存在跳转按钮",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-8",
+      "name": "跳转后进入班次阶梯并带筛选",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-9",
+      "name": "工程视角表头出现规范英文列名",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "gate": "C1-9",
+      "name": "工程视角仍无回写复选框",
+      "ok": true,
+      "detail": null
+    }
+  ]
+}

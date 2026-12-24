@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -10,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from engine.storage.repository import migrate_inventory_policy_extensions
 from web.api.bootstrap import sync_workspace_to_db
 from web.api.config import AppConfig, get_config
 from web.api.jobs import JobManager
@@ -28,6 +30,8 @@ from web.api.routers import (
     twin,
 )
 
+_LOGGER = logging.getLogger(__name__)
+
 
 def create_app(config: AppConfig | None = None) -> FastAPI:
     """构建并返回配置完整的 FastAPI 实例（支持测试环境注入隔离配置）。"""
@@ -40,6 +44,11 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         app_instance.state.job_manager = jm
         if cfg.auto_bootstrap:
             sync_workspace_to_db(cfg)
+        try:
+            # 幂等补齐库存策略扩展行（旧 s → 再订货点 + 安全库存 0）；只写新增独立表
+            migrate_inventory_policy_extensions(cfg.project_db)
+        except Exception:  # noqa: BLE001 - 迁移失败不阻断启动，缺口由后续接口如实暴露
+            _LOGGER.warning("库存策略扩展迁移失败（不影响既有功能）", exc_info=True)
         try:
             yield
         finally:

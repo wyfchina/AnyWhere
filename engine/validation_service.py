@@ -356,6 +356,23 @@ def _validate_record(
                 values[f.name] = int(num)
             else:
                 values[f.name] = num
+        elif dtype == "bool":
+            if isinstance(raw, bool):
+                values[f.name] = raw
+            elif isinstance(raw, (int, float)) and float(raw) in (0.0, 1.0):
+                values[f.name] = bool(raw)
+            else:
+                text = str(raw).strip().lower()
+                if text in ("true", "false"):
+                    values[f.name] = text == "true"
+                else:
+                    add(
+                        f.name,
+                        "E_TYPE",
+                        f"{f.display_name}（{f.name}）必须是布尔值（true / false），实际为 {raw!r}",
+                        f.severity,
+                    )
+                    continue
         elif dtype == "datetime":
             if _parse_datetime(raw) is None:
                 add(
@@ -476,11 +493,15 @@ def _validate_record(
 def coerce_rows(
     table_name: str,
     rows: Sequence[Mapping[str, Any]],
+    *,
+    apply_defaults: bool = False,
 ) -> tuple[pd.DataFrame, InputValidationReport]:
     """按规范字段模型校验并规范化提交行。
 
     - 含 ``ERROR`` 的行不进入返回的 DataFrame（整批拒绝由调用方依据 ``report.blocking`` 决定）。
     - 报告中的 ``row_index`` 为提交顺序的 0 基行号，供前端定位单元格。
+    - ``apply_defaults=True`` 时，可空字段留空将回填规范字段模型声明的默认值
+      （用于主键含可空字段的表，如 ``production_shift_tiers`` 的 ``period_id`` 默认行）。
     """
     rule = reg.get_table(table_name)
     report = InputValidationReport()
@@ -500,6 +521,7 @@ def coerce_rows(
             table_name=table_name,
             row_index=row_index,
             row_id=row_id,
+            apply_defaults=apply_defaults,
         )
         report.extend(row_issues)
         all_values.append(values)

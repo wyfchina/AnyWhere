@@ -136,6 +136,14 @@ class SingleRepResult:
     tts_days: float = 0.0
     alx_ttr_days: float = 0.0
     triggered_event_targets: list[str] = field(default_factory=list)
+    # --- P3.2 Slice C3-2：库存策略与持有成本拆分 ---
+    carrying_cost_safety_stock: float = 0.0
+    dos_zero_demand_skipped: int = 0
+    dos_zero_demand_pairs: list[str] = field(default_factory=list)
+    # --- P3.2 Slice C3-2b：缺少需求依据但按显式最低库存保底补货 ---
+    dos_floor_orders: int = 0
+    dos_floor_pairs: list[str] = field(default_factory=list)
+    policy_clamped_pairs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -179,6 +187,10 @@ class DesExperimentResult:
     representative_traces: list[dict[str, Any]] = field(default_factory=list)
     representative_flows: list[dict[str, Any]] = field(default_factory=list)
     replications_summary: list[dict[str, Any]] = field(default_factory=list)
+    # --- P3.2 Slice C3-2：库存策略生效统计、持有成本拆分与运行快照 ---
+    carrying_cost_summary: dict[str, float] = field(default_factory=dict)
+    policy_summary: dict[str, Any] = field(default_factory=dict)
+    policy_snapshot: dict[str, Any] | None = None
 
 
 class DesOptimizationConfig(BaseModel):

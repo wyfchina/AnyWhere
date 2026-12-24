@@ -1,0 +1,44 @@
+基线: e1bf9fa（C3-2，稀疏工作树 C:\AI\wt-c3-2b-base，仅 engine/）
+当前: 工作树 feat/p3-2-data-studio-ab + C3-2b 未提交改动（② BOM 需求依据 + ③ 显式最低库存保底）
+案例: cases/benchmarks/bm_t1_single_chain / 情景 baseline；n_replications=3, base_seed=42, demand_cv=0.05, lead_time_cv=0.0, serial
+
+配置组: dos_rev0, rq_rev0, ss_rev0, ss_rev7
+- dos_rev0: 23 处差异
+    dos_rev0.co2_total: 基线=91.85 当前=267.37
+    dos_rev0.fulfillment_summary.on_time_qty: 基线=607.63 当前=1207.67
+    dos_rev0.inventory_summary.mean: 基线=46.66 当前=128.19
+    dos_rev0.inventory_summary.p10: 基线=44.45 当前=126.93
+    dos_rev0.inventory_summary.p90: 基线=48.25 当前=129.58
+    dos_rev0.inventory_summary.total_network_mean: 基线=139.97 当前=384.56
+    dos_rev0.orders_summary.avg_actual_lead_time_days: 基线=0.037 当前=0.021
+    dos_rev0.orders_summary.satisfied_ratio: 基线=0.5 当前=1.0
+    dos_rev0.pnl.Inventory Carrying Cost: 基线=5159.0 当前=14238.66
+    dos_rev0.pnl.Inventory Spend: 基线=0.0 当前=47804.7
+    dos_rev0.pnl.Production Cost: 基线=7752.51 当前=23109.98
+    dos_rev0.pnl.Profit: 基线=33591.45 当前=107643.1
+    dos_rev0.pnl.Revenue: 基线=151906.37 当前=301918.33
+    dos_rev0.pnl.Transportation Cost: 基线=1377.81 当前=5096.29
+    dos_rev0.production_orders_completed: 基线=3 当前=8
+    dos_rev0.service_level_summary.orders_end_mean: 基线=0.5 当前=1.0
+    dos_rev0.service_level_summary.orders_p10: 基线=0.5 当前=1.0
+    dos_rev0.service_level_summary.orders_p90: 基线=0.5 当前=1.0
+    dos_rev0.shipments_summary.avg_load_factor: 基线=0.1207 当前=0.3153
+    dos_rev0.shipments_summary.shipments_count: 基线=10.3 当前=27.3
+    dos_rev0.shipments_summary.total_distance_km: 基线=298.16 当前=1049.17
+    dos_rev0.total_cost: 基线=118314.92 当前=194275.23
+    dos_rev0.total_produced_qty: 基线=387.63 当前=1155.5
+- rq_rev0: 逐位一致（0 处差异）
+- ss_rev0: 逐位一致（0 处差异）
+- ss_rev7: 逐位一致（0 处差异）
+
+dos_rev0 关键指标（基线 e1bf9fa → 当前 C3-2b）:
+  pnl.Profit: 33591.45 → 107643.1
+  pnl.Revenue: 151906.37 → 301918.33
+  pnl.Inventory Carrying Cost: 5159.0 → 14238.66
+  service_level_summary.orders_end_mean: 0.5 → 1.0
+  service_level_summary.mean: 1.0 → 1.0
+  production_orders_completed: 3 → 8
+  total_produced_qty: 387.63 → 1155.5
+  inventory_summary.mean: 46.66 → 128.19
+
+结论: 共 23 处差异；非 dos 组差异数 = 0

@@ -39,16 +39,23 @@ from engine.storage.models import (
     GovernanceReviewRow,
     GovernanceSignOffRow,
     InterplantDcFlowRow,
+    InventoryPolicyAssignmentRow,
+    InventoryPolicyExtensionRow,
+    InventoryPolicyFloorRow,
     InventoryPolicyRow,
+    InventoryPolicyTemplateRow,
     LastmileScheduleRow,
     ManufacturingEdgeRow,
     OrderTraceRow,
     PlantProductionOrderRow,
     ProductionLineRow,
+    ProductionShiftTierRow,
     ProductRow,
     ProjectRow,
     RunKpiRow,
+    RunPolicySnapshotRow,
     RunTimeseriesRow,
+    ScenarioCsvSyncStateRow,
     ScenarioRow,
     ScenarioTableEditRow,
     ShopfloorCapacityFeedbackRow,
@@ -66,6 +73,7 @@ from engine.validation_service import (
     coerce_rows,
     rebase_table_issues,
     validate_bundle,
+    validate_frame,
 )
 
 if TYPE_CHECKING:
@@ -394,18 +402,387 @@ def sync_case_to_db(
             for name in names:
                 bundle = load_case_scenario(case_dir, name)
                 project_id = bundle.manifest.case_id
-                _upsert_bundle_in_session(
+                spk = _upsert_bundle_in_session(
                     session,
                     bundle,
                     name,
                     preserve_local_edits=preserve_local_edits,
                 )
+                _backfill_policy_extensions_in_session(session, spk)
                 synced.append(bundle.scenario_id)
             session.commit()
     finally:
         engine.dispose()
 
     return {"project_id": project_id, "scenarios": synced}
+
+
+# ---------------------------------------------------------------------------
+# P3.2 Slice C3-1：库存策略扩展落库与旧 s 迁移（零 DDL，仅新增独立表）
+# ---------------------------------------------------------------------------
+INVENTORY_POLICY_EXTENSIONS_TABLE = "inventory_policy_extensions"
+INVENTORY_POLICY_ASSIGNMENTS_TABLE = "inventory_policy_assignments"
+INVENTORY_POLICY_TEMPLATES_TABLE = "inventory_policy_templates"
+INVENTORY_POLICY_FLOORS_TABLE = "inventory_policy_floors"
+RUN_POLICY_SNAPSHOTS_TABLE = "run_policy_snapshots"
+
+_POLICY_FLOOR_COLUMNS: tuple[str, ...] = (
+    "facility_id",
+    "sku_id",
+    "min_stock_floor",
+    "source",
+    "notes",
+)
+
+_POLICY_EXTENSION_COLUMNS: tuple[str, ...] = (
+    "facility_id",
+    "sku_id",
+    "policy_type",
+    "policy_source",
+    "review_mode",
+    "review_period_days",
+    "reorder_point",
+    "reorder_point_source",
+    "safety_stock",
+    "safety_stock_source",
+    "order_qty",
+    "order_qty_source",
+    "template_code",
+    "template_version",
+    "notes",
+)
+
+_POLICY_ASSIGNMENT_COLUMNS: tuple[str, ...] = (
+    "scope",
+    "facility_id",
+    "enabled",
+    "policy_type",
+    "review_mode",
+    "review_period_days",
+    "reorder_point",
+    "order_up_to_S",
+    "order_qty",
+    "dos_target_days",
+    "dos_rop_days",
+    "safety_stock",
+    "template_code",
+    "template_version",
+    "source",
+    "notes",
+)
+
+_POLICY_TEMPLATE_COLUMNS: tuple[str, ...] = (
+    "template_code",
+    "version",
+    "is_current",
+    "template_name",
+    "policy_type",
+    "review_mode",
+    "review_period_days",
+    "reorder_point",
+    "order_up_to_S",
+    "order_qty",
+    "dos_target_days",
+    "dos_rop_days",
+    "safety_stock",
+    "safety_stock_method",
+    "description",
+)
+
+
+def _backfill_policy_extensions_in_session(session: Session, scenario_pk: int) -> int:
+    """为该情景缺失扩展行的库存策略行补齐「旧版迁移」扩展行（幂等，不改既有表）。
+
+    迁移口径（差异方案 v4 ⑤）：旧 ``safety_stock_s`` 归位为再订货点（来源 ``migrated``，
+    值仍留在基础行、扩展行留空表示沿用）；安全库存缺省 0 并标记 ``migrated_unconfirmed``；
+    策略类型留空表示继承情景运行级策略，独立批量留空表示沿用推导值。
+    """
+    policy_rows = session.scalars(
+        select(InventoryPolicyRow)
+        .where(InventoryPolicyRow.scenario_pk == scenario_pk)
+        .order_by(InventoryPolicyRow.id)
+    ).all()
+    if not policy_rows:
+        return 0
+    existing = {
+        (str(facility_id), str(sku_id))
+        for facility_id, sku_id in session.execute(
+            select(
+                InventoryPolicyExtensionRow.facility_id,
+                InventoryPolicyExtensionRow.sku_id,
+            ).where(InventoryPolicyExtensionRow.scenario_pk == scenario_pk)
+        ).all()
+    }
+    created = 0
+    for row in policy_rows:
+        key = (str(row.facility_id), str(row.sku_id))
+        if key in existing:
+            continue
+        session.add(
+            InventoryPolicyExtensionRow(
+                scenario_pk=scenario_pk,
+                facility_id=row.facility_id,
+                sku_id=row.sku_id,
+                policy_type=None,
+                policy_source=registry.INHERITED_POLICY_SOURCE,
+                review_mode=None,
+                review_period_days=None,
+                reorder_point=None,
+                reorder_point_source=registry.MIGRATED_REORDER_POINT_SOURCE,
+                safety_stock=0.0,
+                safety_stock_source=registry.MIGRATED_SAFETY_STOCK_SOURCE,
+                order_qty=None,
+                order_qty_source=registry.DERIVED_ORDER_QTY_SOURCE,
+            )
+        )
+        existing.add(key)
+        created += 1
+    return created
+
+
+def migrate_inventory_policy_extensions(db_url_or_path: str | Path) -> dict[str, Any]:
+    """幂等补齐全部情景的库存策略扩展行（旧 s → 再订货点 + 安全库存 0）。
+
+    - 只向新增的 ``inventory_policy_extensions`` 写行，**不修改既有 16 张表任何列与数据**；
+    - 已有扩展行一律保留（用户录入与来源标记不被迁移覆盖）；
+    - 可重复执行；返回扫描情景数与新建行数。
+    """
+    engine = init_project_db(db_url_or_path)
+    scenarios = 0
+    created = 0
+    try:
+        with Session(engine) as session:
+            scenario_pks = session.scalars(select(ScenarioRow.id).order_by(ScenarioRow.id)).all()
+            for scenario_pk in scenario_pks:
+                created += _backfill_policy_extensions_in_session(session, int(scenario_pk))
+                scenarios += 1
+            session.commit()
+    finally:
+        engine.dispose()
+    return {"scenarios": scenarios, "created": created}
+
+
+def load_inventory_policy_extensions(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> pd.DataFrame:
+    """读取某情景的库存策略扩展行（列顺序固定；无行时返回空表）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            rows = session.scalars(
+                select(InventoryPolicyExtensionRow)
+                .where(InventoryPolicyExtensionRow.scenario_pk == scen.id)
+                .order_by(
+                    InventoryPolicyExtensionRow.facility_id,
+                    InventoryPolicyExtensionRow.sku_id,
+                )
+            ).all()
+            data = [{col: getattr(r, col) for col in _POLICY_EXTENSION_COLUMNS} for r in rows]
+            return pd.DataFrame(data, columns=list(_POLICY_EXTENSION_COLUMNS))
+    finally:
+        engine.dispose()
+
+
+def get_inventory_policy_assignments(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> list[dict[str, Any]]:
+    """读取某情景的策略分配行（运行级兜底 / 全局默认 / 站点默认），按作用域与站点排序。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            rows = session.scalars(
+                select(InventoryPolicyAssignmentRow)
+                .where(InventoryPolicyAssignmentRow.scenario_pk == scen.id)
+                .order_by(
+                    InventoryPolicyAssignmentRow.scope,
+                    InventoryPolicyAssignmentRow.facility_id,
+                    InventoryPolicyAssignmentRow.id,
+                )
+            ).all()
+            return [{col: getattr(r, col) for col in _POLICY_ASSIGNMENT_COLUMNS} for r in rows]
+    finally:
+        engine.dispose()
+
+
+def load_inventory_policy_templates(
+    db_url_or_path: str | Path,
+    project_id: str,
+) -> list[dict[str, Any]]:
+    """读取某工程的策略库模板（含全部历史版本），按模板编码与版本排序。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            rows = session.scalars(
+                select(InventoryPolicyTemplateRow)
+                .where(InventoryPolicyTemplateRow.project_id == project_id)
+                .order_by(
+                    InventoryPolicyTemplateRow.template_code,
+                    InventoryPolicyTemplateRow.version,
+                )
+            ).all()
+            return [{col: getattr(r, col) for col in _POLICY_TEMPLATE_COLUMNS} for r in rows]
+    finally:
+        engine.dispose()
+
+
+def load_inventory_policy_floors(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> list[dict[str, Any]]:
+    """读取某情景的显式最低库存保底行（无行时返回空列表）。
+
+    保底只能由用户显式录入，系统不做迁移回填，因此旧案例恒为空列表。
+    """
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            rows = session.scalars(
+                select(InventoryPolicyFloorRow)
+                .where(InventoryPolicyFloorRow.scenario_pk == scen.id)
+                .order_by(
+                    InventoryPolicyFloorRow.facility_id,
+                    InventoryPolicyFloorRow.sku_id,
+                )
+            ).all()
+            return [{col: getattr(r, col) for col in _POLICY_FLOOR_COLUMNS} for r in rows]
+    finally:
+        engine.dispose()
+
+
+def save_run_policy_snapshot(
+    db_url_or_path: str | Path,
+    *,
+    run_id: str,
+    project_id: str,
+    scenario_id: str,
+    snapshot: dict[str, Any],
+    template_versions: dict[str, Any] | None = None,
+) -> None:
+    """写入（或覆盖）某次运行当时生效的库存策略解析快照。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.scalar(
+                select(RunPolicySnapshotRow).where(RunPolicySnapshotRow.run_id == run_id)
+            )
+            payload = json.dumps(snapshot, ensure_ascii=False, default=str)
+            versions = json.dumps(template_versions or {}, ensure_ascii=False, default=str)
+            if row is None:
+                session.add(
+                    RunPolicySnapshotRow(
+                        run_id=run_id,
+                        project_id=project_id,
+                        scenario_id=scenario_id,
+                        snapshot_json=payload,
+                        template_versions_json=versions,
+                    )
+                )
+            else:
+                row.project_id = project_id
+                row.scenario_id = scenario_id
+                row.snapshot_json = payload
+                row.template_versions_json = versions
+            session.commit()
+    finally:
+        engine.dispose()
+
+
+def get_run_policy_snapshot(
+    db_url_or_path: str | Path,
+    run_id: str,
+) -> dict[str, Any] | None:
+    """读取某次运行的库存策略快照；不存在时返回 ``None``。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.scalar(
+                select(RunPolicySnapshotRow).where(RunPolicySnapshotRow.run_id == run_id)
+            )
+            if row is None:
+                return None
+            return {
+                "run_id": row.run_id,
+                "project_id": row.project_id,
+                "scenario_id": row.scenario_id,
+                "snapshot": json.loads(row.snapshot_json or "{}"),
+                "template_versions": json.loads(row.template_versions_json or "{}"),
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+    finally:
+        engine.dispose()
+
+
+def load_inventory_policy_config(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> dict[str, Any]:
+    """一次性读取某情景的库存策略配置（扩展行 / 分配行 / 模板库 / 保底行），供继承解析器使用。
+
+    返回 ``{"extensions": [...], "assignments": [...], "templates": [...], "floors": [...]}``；
+    四张表都为空时返回空列表，调用方据此跳过计划构建（等价于旧行为，旧案例结果不变）。
+    """
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            ext_rows = session.scalars(
+                select(InventoryPolicyExtensionRow)
+                .where(InventoryPolicyExtensionRow.scenario_pk == scen.id)
+                .order_by(
+                    InventoryPolicyExtensionRow.facility_id,
+                    InventoryPolicyExtensionRow.sku_id,
+                )
+            ).all()
+            asg_rows = session.scalars(
+                select(InventoryPolicyAssignmentRow)
+                .where(InventoryPolicyAssignmentRow.scenario_pk == scen.id)
+                .order_by(
+                    InventoryPolicyAssignmentRow.scope,
+                    InventoryPolicyAssignmentRow.facility_id,
+                    InventoryPolicyAssignmentRow.id,
+                )
+            ).all()
+            tpl_rows = session.scalars(
+                select(InventoryPolicyTemplateRow)
+                .where(InventoryPolicyTemplateRow.project_id == project_id)
+                .order_by(
+                    InventoryPolicyTemplateRow.template_code,
+                    InventoryPolicyTemplateRow.version,
+                )
+            ).all()
+            floor_rows = session.scalars(
+                select(InventoryPolicyFloorRow)
+                .where(InventoryPolicyFloorRow.scenario_pk == scen.id)
+                .order_by(
+                    InventoryPolicyFloorRow.facility_id,
+                    InventoryPolicyFloorRow.sku_id,
+                )
+            ).all()
+            return {
+                "extensions": [
+                    {col: getattr(r, col) for col in _POLICY_EXTENSION_COLUMNS} for r in ext_rows
+                ],
+                "assignments": [
+                    {col: getattr(r, col) for col in _POLICY_ASSIGNMENT_COLUMNS} for r in asg_rows
+                ],
+                "templates": [
+                    {col: getattr(r, col) for col in _POLICY_TEMPLATE_COLUMNS} for r in tpl_rows
+                ],
+                "floors": [
+                    {col: getattr(r, col) for col in _POLICY_FLOOR_COLUMNS} for r in floor_rows
+                ],
+            }
+    finally:
+        engine.dispose()
 
 
 def get_scenario_table_schema(table_name: str) -> list[dict[str, Any]]:
@@ -801,6 +1178,237 @@ def _clear_scenario_table_edit_marker(
         engine.dispose()
 
 
+class CsvResyncNotNeededError(RuntimeError):
+    """工程库与案例 CSV 之间没有待同步差异时拒绝重新同步（避免覆盖案例目录的手工改动）。"""
+
+
+def get_csv_sync_states(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> dict[str, dict[str, Any]]:
+    """查询某场景各表持久化的「CSV 回写失败待同步」状态。
+
+    返回 ``{表名: {pending, error, attempt_count, first_failed_at, last_attempt_at}}``；
+    无待同步状态的表不出现在结果中（P3.2 Slice C2：有行即待同步）。
+    """
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = session.scalar(
+                select(ScenarioRow).where(
+                    ScenarioRow.project_id == project_id,
+                    (ScenarioRow.scenario_id == scenario_id) | (ScenarioRow.scenario_name == scenario_id),
+                )
+            )
+            if scen is None:
+                return {}
+            rows = session.scalars(
+                select(ScenarioCsvSyncStateRow).where(ScenarioCsvSyncStateRow.scenario_pk == scen.id)
+            ).all()
+            return {
+                row.table_name: {
+                    "pending": True,
+                    "error": row.error_text,
+                    "attempt_count": int(row.attempt_count or 0),
+                    "first_failed_at": row.first_failed_at.isoformat() if row.first_failed_at else None,
+                    "last_attempt_at": row.last_attempt_at.isoformat() if row.last_attempt_at else None,
+                }
+                for row in rows
+            }
+    finally:
+        engine.dispose()
+
+
+def _persisted_csv_sync_fields(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+) -> dict[str, Any]:
+    """按持久化状态返回 ``csv_sync_pending`` / ``csv_sync_error``（无待同步状态时为 False / None）。"""
+    state = get_csv_sync_states(db_url_or_path, project_id, scenario_id).get(table_name)
+    if state is None:
+        return {"csv_sync_pending": False, "csv_sync_error": None}
+    return {"csv_sync_pending": True, "csv_sync_error": state.get("error")}
+
+
+def _record_csv_sync_failure(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+    error_text: str | None,
+) -> None:
+    """写入/更新「CSV 回写失败待同步」状态（独立小事务；重复失败时次数递增、保留首次失败时间）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = session.scalar(
+                select(ScenarioRow).where(
+                    ScenarioRow.project_id == project_id,
+                    (ScenarioRow.scenario_id == scenario_id) | (ScenarioRow.scenario_name == scenario_id),
+                )
+            )
+            if scen is None:
+                return
+            row = session.scalar(
+                select(ScenarioCsvSyncStateRow).where(
+                    ScenarioCsvSyncStateRow.scenario_pk == scen.id,
+                    ScenarioCsvSyncStateRow.table_name == table_name,
+                )
+            )
+            now = datetime.now()
+            if row is None:
+                session.add(
+                    ScenarioCsvSyncStateRow(
+                        scenario_pk=scen.id,
+                        table_name=table_name,
+                        error_text=error_text,
+                        attempt_count=1,
+                        first_failed_at=now,
+                        last_attempt_at=now,
+                    )
+                )
+            else:
+                row.error_text = error_text
+                row.attempt_count = int(row.attempt_count or 0) + 1
+                row.last_attempt_at = now
+            session.commit()
+    finally:
+        engine.dispose()
+
+
+def _clear_csv_sync_state(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+) -> None:
+    """CSV 与工程库已一致后清除待同步状态（独立小事务；清除失败只会让状态保守残留）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = session.scalar(
+                select(ScenarioRow).where(
+                    ScenarioRow.project_id == project_id,
+                    (ScenarioRow.scenario_id == scenario_id) | (ScenarioRow.scenario_name == scenario_id),
+                )
+            )
+            if scen is None:
+                return
+            session.execute(
+                delete(ScenarioCsvSyncStateRow).where(
+                    ScenarioCsvSyncStateRow.scenario_pk == scen.id,
+                    ScenarioCsvSyncStateRow.table_name == table_name,
+                )
+            )
+            session.commit()
+    finally:
+        engine.dispose()
+
+
+def resync_scenario_table_csv(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+) -> dict[str, Any]:
+    """把工程库当前数据重新回写案例 CSV（**不改动工程库业务数据**），用于交接恢复。
+
+    - 仅支持配置了 CSV 映射的 16 张主数据表；Q8-A 独立表无 CSV 映射，直接拒绝；
+    - 仅在存在待同步差异（「库内已改、CSV 未回写」标记或待同步状态）时允许，
+      否则抛 :class:`CsvResyncNotNeededError`，避免覆盖案例目录中的手工改动；
+    - 复用保存链路的只读门禁与原子写盘：未登记列无法按主键对齐时整体拒绝，CSV 与库均不变；
+    - 写盘失败时更新持久化状态（次数 + 错误文本），成功后清除标记与待同步状态。
+    """
+    if table_name not in _BINDING_MAP:
+        raise ValueError(f"未知表名: {table_name}")
+    if not SCENARIO_TABLE_CSV_FILES.get(table_name):
+        raise ValueError(f"表 {table_name} 未配置 CSV 映射")
+
+    row_cls, cols = _BINDING_MAP[table_name]
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            proj = session.get(ProjectRow, project_id)
+            if proj is None:
+                raise KeyError(f"未找到工程: {project_id}")
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            target_csv = _resolve_safe_base_csv_path(proj.case_dir, table_name)
+            has_marker = session.scalar(
+                select(ScenarioTableEditRow.id).where(
+                    ScenarioTableEditRow.scenario_pk == scen.id,
+                    ScenarioTableEditRow.table_name == table_name,
+                )
+            )
+            has_state = session.scalar(
+                select(ScenarioCsvSyncStateRow.id).where(
+                    ScenarioCsvSyncStateRow.scenario_pk == scen.id,
+                    ScenarioCsvSyncStateRow.table_name == table_name,
+                )
+            )
+            db_rows = session.scalars(
+                select(row_cls).where(row_cls.scenario_pk == scen.id).order_by(row_cls.id)  # type: ignore[attr-defined]
+            ).all()
+            db_df = pd.DataFrame(
+                [{col: _sanitize_scalar(getattr(r, col)) for col in cols} for r in db_rows],
+                columns=cols,
+            )
+    finally:
+        engine.dispose()
+
+    if has_marker is None and has_state is None:
+        raise CsvResyncNotNeededError(
+            f"表 {table_name} 没有待同步差异（工程库与案例 CSV 已一致），无需重新同步"
+        )
+
+    # 提交前只做只读门禁：未登记列无法按主键对齐时整体拒绝（CSV 与工程库均不变）
+    out_df = _merge_unregistered_csv_columns(target_csv, db_df, table_name)
+
+    warnings: list[str] = []
+    written_csv_path: str | None = None
+    csv_sync_error: str | None = None
+    try:
+        _atomic_write_csv(target_csv, out_df)
+        written_csv_path = str(target_csv)
+    except Exception as exc:  # noqa: BLE001 - 写盘失败必须转为可恢复的待同步状态
+        csv_sync_error = f"案例 CSV 回写失败，工程库未变但 CSV 待同步：{exc}"
+        try:
+            _record_csv_sync_failure(db_url_or_path, project_id, scenario_id, table_name, csv_sync_error)
+        except Exception as state_exc:  # noqa: BLE001 - 状态落库失败不得影响已返回的保存结果
+            warnings.append(f"待同步状态落库失败（可重新同步一次以重试）：{state_exc}")
+
+    marker_cleared = False
+    if written_csv_path is not None:
+        try:
+            _clear_scenario_table_edit_marker(db_url_or_path, project_id, scenario_id, table_name)
+            marker_cleared = True
+        except Exception as exc:  # noqa: BLE001 - 数据已一致，仅标记残留
+            csv_sync_error = f"案例 CSV 已回写，但清除未同步标记失败（可重新同步一次以清除）：{exc}"
+        try:
+            _clear_csv_sync_state(db_url_or_path, project_id, scenario_id, table_name)
+        except Exception as exc:  # noqa: BLE001 - 数据已一致，仅状态保守残留
+            warnings.append(f"CSV 已回写，但清除待同步状态失败（可重新同步一次以清除）：{exc}")
+
+    if csv_sync_error is not None:
+        warnings = [*warnings, csv_sync_error]
+
+    return {
+        "valid": True,
+        "saved": False,  # 本操作不改动工程库业务数据，只回写案例 CSV 与同步状态
+        "dry_run": False,
+        "table_name": table_name,
+        "row_count": int(len(db_df)),
+        "errors": [],
+        "warnings": warnings,
+        "written_csv_path": written_csv_path,
+        "locally_edited": not marker_cleared,
+        "csv_sync_pending": written_csv_path is None,
+        "csv_sync_error": csv_sync_error,
+    }
+
+
 def update_scenario_table_in_db(
     db_url_or_path: str | Path,
     project_id: str,
@@ -851,8 +1459,7 @@ def update_scenario_table_in_db(
             "row_count": len(rows),
             "locally_edited": table_name in get_locally_edited_tables(db_url_or_path, project_id, scenario_id),
             "written_csv_path": None,
-            "csv_sync_pending": False,
-            "csv_sync_error": None,
+            **_persisted_csv_sync_fields(db_url_or_path, project_id, scenario_id, table_name),
         }
 
     if dry_run:
@@ -866,8 +1473,7 @@ def update_scenario_table_in_db(
             "row_count": int(len(coerced_df)),
             "locally_edited": table_name in get_locally_edited_tables(db_url_or_path, project_id, scenario_id),
             "written_csv_path": None,
-            "csv_sync_pending": False,
-            "csv_sync_error": None,
+            **_persisted_csv_sync_fields(db_url_or_path, project_id, scenario_id, table_name),
         }
 
     row_cls, cols = _BINDING_MAP[table_name]
@@ -914,24 +1520,43 @@ def update_scenario_table_in_db(
     finally:
         engine.dispose()
 
-    # 提交之后才写盘：写盘失败不得回滚已提交的库内数据，只保留“待同步”标记
+    # 提交之后才写盘：写盘失败不得回滚已提交的库内数据，只保留“待同步”标记与待同步状态
     written_csv_path: str | None = None
     marker_cleared = False
     csv_sync_error: str | None = None
+    state_pending: bool | None = None  # None 表示需按持久化状态回读
+    extra_warnings: list[str] = []
     if write_back_csv and target_csv is not None and pending_out_df is not None:
         try:
             _atomic_write_csv(target_csv, pending_out_df)
             written_csv_path = str(target_csv)
         except Exception as exc:  # noqa: BLE001 - 写盘失败必须转为可恢复的待同步状态
             csv_sync_error = f"案例 CSV 回写失败，工程库已保存但 CSV 待同步：{exc}"
+            state_pending = True
+            try:
+                _record_csv_sync_failure(db_url_or_path, project_id, scenario_id, table_name, csv_sync_error)
+            except Exception as state_exc:  # noqa: BLE001 - 状态落库失败不得影响已提交的库内数据
+                extra_warnings.append(f"待同步状态落库失败（可重新保存一次以重试）：{state_exc}")
         if written_csv_path is not None:
             try:
                 _clear_scenario_table_edit_marker(db_url_or_path, project_id, scenario_id, table_name)
                 marker_cleared = True
             except Exception as exc:  # noqa: BLE001 - 数据已一致，仅标记残留
                 csv_sync_error = f"案例 CSV 已回写，但清除未同步标记失败（可重新保存一次以清除）：{exc}"
+            try:
+                _clear_csv_sync_state(db_url_or_path, project_id, scenario_id, table_name)
+                state_pending = False
+            except Exception as exc:  # noqa: BLE001 - 数据已一致，仅状态保守残留
+                extra_warnings.append(f"CSV 已回写，但清除待同步状态失败（可重新保存一次以清除）：{exc}")
+                state_pending = None
 
-    warnings = report.warning_messages()
+    if state_pending is None:
+        persisted = _persisted_csv_sync_fields(db_url_or_path, project_id, scenario_id, table_name)
+        state_pending = bool(persisted["csv_sync_pending"])
+        if csv_sync_error is None:
+            csv_sync_error = persisted["csv_sync_error"]
+
+    warnings = [*report.warning_messages(), *extra_warnings]
     if csv_sync_error is not None:
         warnings = [*warnings, csv_sync_error]
 
@@ -945,8 +1570,152 @@ def update_scenario_table_in_db(
         "row_count": int(len(coerced_df)),
         "locally_edited": not marker_cleared,
         "written_csv_path": written_csv_path,
-        "csv_sync_pending": bool(write_back_csv and written_csv_path is None),
+        "csv_sync_pending": bool(state_pending),
         "csv_sync_error": csv_sync_error,
+    }
+
+
+#: Q8-A 新增独立表：产线班次阶梯（不参与 CaseBundle / Excel 模板 / 案例 CSV 双向同步）
+PRODUCTION_SHIFT_TIERS_TABLE = "production_shift_tiers"
+
+
+def _production_shift_tier_columns() -> list[str]:
+    """规范字段模型声明的列顺序（唯一规则来源）。"""
+    return [f.name for f in registry.get_table(PRODUCTION_SHIFT_TIERS_TABLE).fields]
+
+
+def _resolve_scenario_row(session: Session, project_id: str, scenario_id: str) -> ScenarioRow:
+    """按（项目, 场景 ID 或场景名）定位场景行；缺失时抛 ``KeyError``。"""
+    scen = session.scalar(
+        select(ScenarioRow).where(
+            ScenarioRow.project_id == project_id,
+            (ScenarioRow.scenario_id == scenario_id) | (ScenarioRow.scenario_name == scenario_id),
+        )
+    )
+    if scen is None:
+        raise KeyError(f"项目 {project_id} 中未找到场景: {scenario_id}")
+    return scen
+
+
+def load_production_shift_tiers(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> pd.DataFrame:
+    """读取工程库中某场景的产线班次阶梯行（列顺序以规范字段模型为准）。"""
+    cols = _production_shift_tier_columns()
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            rows = session.scalars(
+                select(ProductionShiftTierRow)
+                .where(ProductionShiftTierRow.scenario_pk == scen.id)
+                .order_by(ProductionShiftTierRow.id)
+            ).all()
+            data = [{col: getattr(r, col) for col in cols} for r in rows]
+            return pd.DataFrame(data, columns=cols)
+    finally:
+        engine.dispose()
+
+
+def update_production_shift_tiers_in_db(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    rows: list[dict[str, Any]],
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """强校验并原子替换某场景的产线班次阶梯行。
+
+    - 规则一律来自 ``engine/schema_registry.py``，由统一校验服务执行；本函数不定义业务规则；
+    - 主键（产线, 期间）冲突整批拒绝；存在 ``ERROR`` 时不写库；
+    - 该表没有案例 CSV 映射，因此不写案例目录、不产生「待回写」标记；
+    - 复合主键中的 ``period_id`` 可空且声明了默认值，提交时按规范字段模型回填。
+    """
+    table_name = PRODUCTION_SHIFT_TIERS_TABLE
+    coerced_df, report = coerce_rows(table_name, rows, apply_defaults=True)
+    if not report.blocking:
+        base_bundle = load_bundle_from_db(db_url_or_path, project_id, scenario_id)
+        fk_report = validate_frame(
+            table_name,
+            coerced_df,
+            context={"production_lines": base_bundle.production_lines},
+        )
+        report.extend(
+            rebase_table_issues(
+                fk_report,
+                table_name=table_name,
+                row_index_map=report.row_index_map,
+                drop_codes=ROW_LEVEL_CODES,
+            )
+        )
+    report.log_warnings()
+    errors = report.error_messages()
+
+    if report.blocking:
+        return {
+            "valid": False,
+            "saved": False,
+            "dry_run": dry_run,
+            "errors": errors,
+            "warnings": report.warning_messages(),
+            "report": report.to_dict(),
+            "row_count": len(rows),
+            "locally_edited": False,
+            "written_csv_path": None,
+            "csv_sync_pending": False,
+            "csv_sync_error": None,
+        }
+
+    if dry_run:
+        return {
+            "valid": True,
+            "saved": False,
+            "dry_run": True,
+            "errors": [],
+            "warnings": report.warning_messages(),
+            "report": report.to_dict(),
+            "row_count": int(len(coerced_df)),
+            "locally_edited": False,
+            "written_csv_path": None,
+            "csv_sync_pending": False,
+            "csv_sync_error": None,
+        }
+
+    cols = _production_shift_tier_columns()
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            session.execute(
+                delete(ProductionShiftTierRow).where(ProductionShiftTierRow.scenario_pk == scen.id)
+            )
+            objs = [
+                ProductionShiftTierRow(
+                    scenario_pk=scen.id,
+                    **{col: _sanitize_scalar(rec.get(col)) for col in cols},
+                )
+                for rec in coerced_df.to_dict("records")
+            ]
+            if objs:
+                session.add_all(objs)
+            session.commit()
+    finally:
+        engine.dispose()
+
+    return {
+        "valid": True,
+        "saved": True,
+        "dry_run": False,
+        "errors": [],
+        "warnings": report.warning_messages(),
+        "report": report.to_dict(),
+        "row_count": int(len(coerced_df)),
+        "locally_edited": False,
+        "written_csv_path": None,
+        "csv_sync_pending": False,
+        "csv_sync_error": None,
     }
 
 
@@ -1656,6 +2425,8 @@ def save_des_run_to_db(
                 "replication_bands": des_result.replication_bands,
                 "des_config": des_result.config.model_dump(),
                 "conservation_audit": audit_dict,
+                "carrying_cost_summary": des_result.carrying_cost_summary,
+                "policy_summary": des_result.policy_summary,
                 "elapsed_seconds": des_result.elapsed_seconds,
                 "orders_per_second": des_result.orders_per_second,
                 "capabilities": sorted(caps),
@@ -1676,6 +2447,35 @@ def save_des_run_to_db(
                     summary_json=json.dumps(summary_payload, ensure_ascii=False),
                 )
             )
+
+            # 运行快照（P3.2 Slice C3-2）：记录本次运行当时生效的库存策略解析结果
+            if des_result.policy_snapshot is not None:
+                snap = session.scalar(
+                    select(RunPolicySnapshotRow).where(RunPolicySnapshotRow.run_id == rid)
+                )
+                snap_payload = json.dumps(
+                    des_result.policy_snapshot, ensure_ascii=False, default=str
+                )
+                snap_versions = json.dumps(
+                    des_result.policy_snapshot.get("template_versions", {}) or {},
+                    ensure_ascii=False,
+                    default=str,
+                )
+                if snap is None:
+                    session.add(
+                        RunPolicySnapshotRow(
+                            run_id=rid,
+                            project_id=project_id,
+                            scenario_id=scenario_id,
+                            snapshot_json=snap_payload,
+                            template_versions_json=snap_versions,
+                        )
+                    )
+                else:
+                    snap.project_id = project_id
+                    snap.scenario_id = scenario_id
+                    snap.snapshot_json = snap_payload
+                    snap.template_versions_json = snap_versions
 
             kpi_rows: list[RunKpiRow] = [
                 RunKpiRow(run_id=rid, metric_group="pnl", metric_key=k, metric_value=float(v), unit="CNY")

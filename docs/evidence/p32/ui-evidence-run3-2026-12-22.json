@@ -1,0 +1,444 @@
+{
+  "generatedAt": "2026-12-22T03:58:09.746Z",
+  "base": "http://127.0.0.1:8011/",
+  "project": "LOK_223",
+  "scenario": "LOK_223_Baseline",
+  "viewport": "1680x1050",
+  "browser": "msedge headless (playwright-core)",
+  "steps": [
+    {
+      "gate": "S0",
+      "name": "11 个一级页面全部保留",
+      "ok": true,
+      "detail": {
+        "missing": [],
+        "order": [
+          {
+            "t": "概览与数据",
+            "idx": 16
+          },
+          {
+            "t": "模型数据与校准",
+            "idx": 30
+          },
+          {
+            "t": "规划与仿真实验",
+            "idx": 38
+          },
+          {
+            "t": "多维结果分析",
+            "idx": 88
+          },
+          {
+            "t": "联调、孪生与治理",
+            "idx": 125
+          }
+        ]
+      }
+    },
+    {
+      "gate": "S0",
+      "name": "「模型数据与校准」位于第 1 组「概览与数据」",
+      "ok": true,
+      "detail": {
+        "order": [
+          {
+            "t": "概览与数据",
+            "idx": 16
+          },
+          {
+            "t": "模型数据与校准",
+            "idx": 30
+          },
+          {
+            "t": "规划与仿真实验",
+            "idx": 38
+          },
+          {
+            "t": "多维结果分析",
+            "idx": 88
+          },
+          {
+            "t": "联调、孪生与治理",
+            "idx": 125
+          }
+        ]
+      }
+    },
+    {
+      "gate": "①",
+      "name": "1 次点击从第 1 组进入数据工坊三栏工作台",
+      "ok": true,
+      "detail": {
+        "clicks": 1
+      }
+    },
+    {
+      "gate": "①",
+      "name": "顶部 4 子页签已去阶段代号化",
+      "ok": true,
+      "detail": {
+        "tabsOk": true,
+        "noStageCode": true
+      }
+    },
+    {
+      "gate": "①",
+      "name": "制造工程下「4. 供应与制造」自动展开",
+      "ok": true,
+      "detail": {
+        "bomVisible": true,
+        "lineVisible": true,
+        "treeHeader": "业务对象 / 16 张库表 · 制造 · 5 天/周 / 1. 网络与地理"
+      }
+    },
+    {
+      "gate": "①",
+      "name": "纯分销工程下「4. 供应与制造」默认折叠并标注（接口桩模拟 topology=true，非真实数据）",
+      "ok": true,
+      "detail": {
+        "bomVisible": false,
+        "foldLabel": true,
+        "treeHeader": "业务对象 / 16 张库表 · 纯分销 · 5 天/周 / 1. 网络与地理",
+        "simulated": true
+      }
+    },
+    {
+      "gate": "②",
+      "name": "业务视角表头无规范英文列名（英文名仅在悬浮 tooltip）",
+      "ok": true,
+      "detail": {
+        "rawInHeader": [],
+        "tooltipHasRaw": 1,
+        "sampleHeaders": [
+          "操作",
+          "运输通道编码 | * | 主键",
+          "起点站点 | *",
+          "终点站点 | *",
+          "运输方式 | *",
+          "车型 | *"
+        ]
+      }
+    },
+    {
+      "gate": "②",
+      "name": "业务视角对象树/面包屑无裸英文表名且无阶段代号",
+      "ok": true,
+      "detail": {
+        "rawHits": [],
+        "stageCode": false,
+        "hasChineseHeader": true
+      }
+    },
+    {
+      "gate": "②",
+      "name": "工程视角表头直出规范英文列名、对象树附带底层表名",
+      "ok": true,
+      "detail": {
+        "rawShown": 1,
+        "treeShowsTable": true,
+        "sampleHeaders": [
+          "操作",
+          "lane_id | * | 主键 | 运输通道编码",
+          "origin_site_id | * | 起点站点",
+          "dest_site_id | * | 终点站点"
+        ]
+      }
+    },
+    {
+      "gate": "③",
+      "name": "前 3 列（+操作列）冻结，横向滚动后位置不变",
+      "ok": true,
+      "detail": {
+        "stickyCount": 4,
+        "stickyHeaders": [
+          "操作",
+          "运输通道编码",
+          "起点站点",
+          "终点站点"
+        ],
+        "scrollInfo": {
+          "scrollWidth": 2139,
+          "clientWidth": 1364,
+          "before": 0,
+          "after": 600
+        },
+        "frozenLeftBefore": [
+          295,
+          359,
+          509,
+          659
+        ],
+        "frozenLeftAfter": [
+          295,
+          359,
+          509,
+          659
+        ]
+      }
+    },
+    {
+      "gate": "③",
+      "name": "按中文站点名模糊检索并选中（业务名 · 编码 [角色]）",
+      "ok": true,
+      "detail": {
+        "before": "主原料供应商 (SUP_MAT_A)",
+        "optionText": "备份原料供应商 · SUP_MAT_B SUPPLIER",
+        "optionCount": 1,
+        "after": "备份原料供应商 (SUP_MAT_B)",
+        "dirty": true
+      }
+    },
+    {
+      "gate": "③",
+      "name": "撤销恢复原值，且非聚焦态展示「业务名 (编码)」",
+      "ok": true,
+      "detail": {
+        "restored": "主原料供应商 (SUP_MAT_A)",
+        "display": "主原料供应商 (SUP_MAT_A)",
+        "cleanDraft": true
+      }
+    },
+    {
+      "gate": "③",
+      "name": "FTL 抽屉三项容量强必填高亮 + 单票运费试算",
+      "ok": true,
+      "detail": {
+        "hasFtlSection": true,
+        "ftlHighlight": 4,
+        "rateSection1": "计费方式：PER_KG_WITH_MIN",
+        "trial1": "估算运费：260.00"
+      }
+    },
+    {
+      "gate": "③",
+      "name": "rate_type 变更后抽屉费率字段与试算实时联动",
+      "ok": true,
+      "detail": {
+        "rateSection2": "计费方式：DISTANCE_AND_FIXED",
+        "trial2": "估算运费：0.00",
+        "hiddenNote": true
+      }
+    },
+    {
+      "gate": "③",
+      "name": "底部报错面板点击后滚至该行并聚焦出错单元格",
+      "ok": true,
+      "detail": {
+        "errCount": "错误 1",
+        "blocking": true,
+        "focused": {
+          "activeTag": "INPUT",
+          "dataCell": "6|capacity_weight_kg",
+          "inViewport": true
+        }
+      }
+    },
+    {
+      "gate": "③",
+      "name": "保存被 422 阻断且未写库",
+      "ok": true,
+      "detail": {
+        "putStatus": 422,
+        "toast": true,
+        "dbCapacityWeightKg": 12000
+      }
+    },
+    {
+      "gate": "④",
+      "name": "产线抽屉按 5 天工作制展示周名义产能换算",
+      "ok": true,
+      "detail": {
+        "hasSection": true,
+        "calc": "日班工时 16 h × 5 天 = 周名义 80.0 h",
+        "weeklyUnits": "周名义产量 2400 件"
+      }
+    },
+    {
+      "gate": "④",
+      "name": "第 4 组第 4 子页签标明「规范已登记 · 待入库接入」且只读",
+      "ok": true,
+      "detail": {
+        "snippet": [
+          "🟢 规范覆盖 · 🔵 规范已登记 · 待入库接入 · ⚪ 兼容编辑 · ▫️ 规划扩展",
+          "🔵 规范已登记 · 待入库接入",
+          "该对象的规范字段与规则已登记，但本轮尚未建立库表，因此此处只读展示状态，不接收编辑；库表接入排在后续批次。",
+          "能力分级：规范已登记 · 待入库接入"
+        ]
+      }
+    },
+    {
+      "gate": "④",
+      "name": "库存抽屉展示物料门禁前置预检（真实数据：外购原料齐备 / 成品未触发）",
+      "ok": true,
+      "detail": {
+        "hasGate": true,
+        "rawNote": true,
+        "fgNote": true
+      }
+    },
+    {
+      "gate": "④",
+      "name": "BOM 抽屉展示多级工艺与无供给原料门禁提示",
+      "ok": true,
+      "detail": {
+        "bomGate": true,
+        "snippet": [
+          "组件 RM_BASE 为外购原料；若既无供应边也无期初库存，运行将触发 kpi_publishable=False。"
+        ]
+      }
+    },
+    {
+      "gate": "④",
+      "name": "多级工艺自产半成品缺料硬阻断提示（接口桩模拟 manufacturing_edges + 草稿期初 0，未保存）",
+      "ok": true,
+      "detail": {
+        "hardBlock": true,
+        "simulated": true
+      }
+    },
+    {
+      "gate": "④",
+      "name": "无供给原料触发 kpi_publishable=False 前置警示（接口桩模拟 supply_edges + 草稿期初 0，未保存）",
+      "ok": true,
+      "detail": {
+        "noSupply": true,
+        "simulated": true
+      }
+    },
+    {
+      "gate": "⑤",
+      "name": "未勾选回写时保存入库 → 状态条提示待回写 CSV 且提供一键重试",
+      "ok": true,
+      "detail": {
+        "locallyEdited": true,
+        "retryBtn": true,
+        "dbUnitValue": 181,
+        "summaryLocallyEdited": true,
+        "csvStillOriginal": true
+      }
+    },
+    {
+      "gate": "⑤",
+      "name": "CSV 回写失败时状态条明确提示「工程库已保存，CSV 待同步」（故障注入：隔离副本 CSV 只读）",
+      "ok": true,
+      "detail": {
+        "statusBar": [
+          "同步",
+          "待回写 CSV",
+          "同时回写案例 CSV（目标文件见悬浮提示）",
+          "工程库已保存，CSV 待同步"
+        ],
+        "csvStillOriginal": true,
+        "injected": true
+      }
+    },
+    {
+      "gate": "⑤",
+      "name": "一键重试回写成功后恢复一致（状态条已同步、CSV 已更新、待回写标记消失）",
+      "ok": true,
+      "detail": {
+        "synced": true,
+        "csvHasNewValue": true,
+        "summaryLocallyEdited": false
+      }
+    },
+    {
+      "gate": "⑤",
+      "name": "证据采集后已还原 products.unit_value 并回写 CSV",
+      "ok": null,
+      "detail": {
+        "csvRestored": true,
+        "locallyEdited": false
+      }
+    },
+    {
+      "gate": "⑥",
+      "name": "16 张表 GET 预览 + PUT dry_run 体检全部通过",
+      "ok": true,
+      "detail": {
+        "bad": [],
+        "sample": [
+          {
+            "table": "sites",
+            "getStatus": 200,
+            "rows": 10,
+            "putStatus": 200,
+            "valid": true,
+            "errors": 0
+          },
+          {
+            "table": "products",
+            "getStatus": 200,
+            "rows": 4,
+            "putStatus": 200,
+            "valid": true,
+            "errors": 0
+          },
+          {
+            "table": "bom",
+            "getStatus": 200,
+            "rows": 3,
+            "putStatus": 200,
+            "valid": true,
+            "errors": 0
+          },
+          {
+            "table": "supplier_catalog",
+            "getStatus": 200,
+            "rows": 3,
+            "putStatus": 200,
+            "valid": true,
+            "errors": 0
+          }
+        ]
+      }
+    },
+    {
+      "gate": "⑥",
+      "name": "Excel 粘贴导入写入草稿（追加 1 行）",
+      "ok": true,
+      "detail": {
+        "draft3": true,
+        "toast": true
+      }
+    },
+    {
+      "gate": "⑥",
+      "name": "放弃改动后草稿恢复为 2 行（未写库）",
+      "ok": true,
+      "detail": {
+        "snippet": [
+          "LOK_223 (1场景 · 0运行)",
+          "sandbox_24w (3场景 · 26运行)",
+          "共 2 行",
+          "新增行"
+        ]
+      }
+    },
+    {
+      "gate": "⑥",
+      "name": "导出多表 Excel 接口返回有效 xlsx",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "contentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "bytes": 43374,
+        "isZip": true
+      }
+    },
+    {
+      "gate": "⑥",
+      "name": "「导出多表 Excel」按钮可点击并给出提示",
+      "ok": true,
+      "detail": {
+        "btnVisible": true,
+        "toast": true
+      }
+    }
+  ],
+  "consoleErrors": [
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+  ],
+  "pageErrors": []
+}

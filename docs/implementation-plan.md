@@ -70,6 +70,8 @@
 3. **库存策略**：策略库与三级继承、动态面板及单次试算；在 DES 中验证同一次运行混用多种策略和独立 Q，按 ALX 3.4.3 逐策略核对 Excel 映射与结果。界面、引擎、迁移和 ALX 对照分开验收。
 4. **字段驱动的信息架构与原型**：ALX 工作表/字段盘点和业务分类见 `docs/p3-alx-field-inventory.md`、`docs/p3-input-information-architecture.md`；离线可交互原型 v2 为 `web/ui/p3-prototype/Anylo-P3-v2.html`，源文件为 `studio-v2.jsx` / `studio-v2.css`。已验证静态构建成功，因本机浏览器进程启动失败（`CreateProcessWithLogonW failed: 3`）尚未完成浏览器交互与响应式验收。该原型是设计讨论材料，不是生产实现或 P3.2 完成证明。
 
+**Slice A + B 执行基线（2026-12-22）**：按 [P3.2 数据工坊重构规格 v2](p3-2-data-studio-redesign-spec.md) 在分支 `feat/p3-2-data-studio-ab`（基于 `main@3675fd6`）实现 Slice A（导航壳层 + 6 组业务对象树 + 只读汇总接口）与 Slice B（增强主网格、外键搜索下拉、条件抽屉、校验跳转与双写重试），全程零 DDL；验收证据见 `docs/evidence/p32/README.md`。Slice C（库存策略继承、专有矩阵/地图、`production_shift_tiers` Q8-A 入库）与 Slice D（情景向导与双层运行门禁）在 A+B 验收通过后启动。
+
 ## 证据记录
 
 ### P3 字段驱动输入体验重审（2026-12-21）
@@ -341,3 +343,147 @@
 * **验收及边界**：Python 3.12 `pytest tests/test_governance_evaluation.py tests/test_ai_governance.py -q` 为 7 passed；评测命令的 Top-1、Top-3、证据字段覆盖均为 1.0，因果越界数为 0；相关 `ruff check` 与 `web/ui` 下 `npm run build` 通过（有现存 Vite 大 chunk 提示）。此小型合成集指标只用于防回归，不代表生产准确率、置信校准或因果推断能力。扩大事故集前需由业务专家标注脱敏真实事故，并纳入误报、漏报、多重异常、反例和跨案例样本；统计 / 因果分析和 LLM 只读解释需单独评审后再建设。
 
 * 详细实现边界、评测指标及后续责任项见 `docs/p2.2-governance-validation.md`。
+
+### P3.2 Slice A + B 实现与首轮验收（2026-12-22）
+
+* **范围与基线**：分支 `feat/p3-2-data-studio-ab`（基于 `main@3675fd6`），按规格 v2 实现 Slice A（导航壳层 4 组分区、6 组 13 项业务对象树、只读汇总接口）与 Slice B（增强主网格、外键搜索下拉、条件抽屉、校验跳转、双写重试），**全程零 DDL**；只读目录 `docs/pdf/`、`data/raw/`、`data/alx_export_template/` 未改动。
+
+* **后端**：`engine/topology.py::describe_topology`（`is_pure_distribution` / `workdays_per_week`）、新增只读 `GET /api/projects/{pid}/scenarios/{sid}/tables-summary`（21 条）、表预览响应增量追加 `reference_items`（`{value,label,badge}`，保留 `reference_options` 不变）；新增 `tests/test_p32_data_studio_api.py`（15 项）。
+
+* **前端**：`web/ui/src/components/studio/` 拆出 10 个模块（8 个组件 + 2 个工具模块），`DataStudioPage.tsx` 由 1520 行降至 651 行；AppShell 保留 11 个一级页面、按 4 组分区、`studio` 更名「模型数据与校准」并上移至第 1 组、支持 64px 侧栏折叠。
+
+* **自动化验证**：`pytest` 9 个文件 84 项（退出码 0）、`ruff check` 改动文件 `All checks passed!`、`npm run build`（`tsc -b && vite build`）通过；日志 `docs/evidence/p32/pytest-p32-ab-2026-12-22.log`、`docs/evidence/p32/ruff-changed-files-2026-12-22.txt`。
+
+* **UI 逐项证据**：Playwright + Edge headless 三轮采集，最终 **30 PASS / 0 FAIL / 1 INFO**（`consoleErrors=1` 为门槛 ③ 故意触发的 422）。过程中修复两处真实偏差：① 业务视角编辑工具条直接显示 CSV 文件名（改为悬浮提示，工程视角仍显示完整路径）；② 冻结列偏移常量 `OP_WIDTH=56` 与操作列实际宽度 64px 不一致，横向滚动时第 1 个冻结列压住操作列 8px（修正为 64，探针复测 sticky 表头位置恒定）。证据与可复现步骤见 `docs/evidence/p32/README.md`。
+
+* **未验证 / 模拟项（不记 PASS）**：纯分销折叠、多级工艺自产半成品缺料硬阻断、无供给原料 `kpi_publishable=False` 为接口桩 + 草稿改动模拟；`csv_sync_pending` 字段本身未触发（不落库、汇总恒 `false`，「待回写」依据 `locally_edited` 派生）；全量测试与 GraphHopper 集成未跑。
+
+* **Slice C 前决策（2026-12-22 已确认）**：① 「待回写 / 回写失败」状态**落库**（Q8-A 新增存储，Slice C 实施）；② 接受汇总接口 `csv_file` 返回裸文件名，规格样例已改为「返回 `base/` 目录下的文件名」；③ 接受对象树按接口如实显示 🔵，规格表该列已改为「目标徽标」；④ 库存策略差异方案 `docs/p3-inventory-policy-diff-plan.md`（v4）Q1–Q5 全部确认：运行级兜底存进情景、新增默认值默认关闭、独立批量优先并向上取整到最小生产批量、DOS 零需求不补货并标注依据缺失；旧 s 拆为「再订货点 + 安全库存」（安全库存缺省 0）、取消导出中 0.35 × s 的推导、**不保留兼容开关**（ALX 对标基线需重建）、**安全库存计入库存持有成本**（口径 A：基数取「实际库存与安全库存取大」，不重复计算，成本明细单列「其中：安全库存占用」）。
+
+* **Slice C 启动条件已满足（2026-12-22）**：安全库存持有成本按**口径 A** 计提（基数取「实际库存与安全库存取大」，不重复计算，成本明细单列「其中：安全库存占用」）；产线班次阶梯新表（`production_shift_tiers`）**同意按零破坏方案推进**（Q8-A 新表入库，含旧库升级 / 回滚 / 重建三向验证）。Slice C 范围：库存策略继承（含「待回写 / 回写失败」状态落库）、专有矩阵 / 地图、`production_shift_tiers` 入库。
+
+### P3.2 Slice C1：产线班次阶梯 Q8-A 入库与在线编辑（2026-12-22）
+
+* **Slice C 执行顺序与提交约定（用户拍板）**：Slice C 按 **C1 → C4（先小后大）** 推进；**C3（库存策略继承）拆成「落库与迁移 → 引擎与成本 → 导出与界面」三次提交、分别验收**；C3 的 ALX 对标基线重建要求**口径一致**（同案例、其余参数一致，仅安全库存一项按新口径，新旧两版并排留证）。
+
+* **C1 范围**：`production_shift_tiers` 按 Q8-A 新增独立库表并开放在线编辑（后端读写与校验 + 前端第 4 子页签由只读 🔵 升为可编辑 🟢）；**既有 16 张表零 DDL**。
+
+* **后端**：`engine/schema_registry.py`（`line_id` 外键声明、`subcontract_allowed` 改 `dtype="bool"`、新增 `max_shifts >= base_shifts` 跨字段规则、9 个有默认值字段补 `required=False`）、`engine/validation_service.py`（bool 分支 + `coerce_rows(apply_defaults=False)`，既有 16 张表不传）、`engine/storage/models.py`（`ProductionShiftTierRow`）、`engine/storage/repository.py`（`load_production_shift_tiers` / `update_production_shift_tiers_in_db`：整表原子替换、阻断不写库、不写 CSV 与 `scenario_table_edits`）、`web/api/routers/projects.py`（`_Q8A_TABLES`、汇总 / 预览 / PUT 的 Q8-A 分支，`write_back_csv=true` 返回 400）。
+
+* **前端**：`studioNav.ts`（核心列 / 冻结列）、`studioUtils.ts` + `StudioDataGrid.tsx`（布尔字段「是/否」下拉与读态展示）、`StudioTableInspectors.tsx`（`Field` 布尔下拉、产线抽屉改为「已入库 · 可按期间编辑」并新增跳转、新增 `ShiftTierInspector`）、`StudioInspectorDrawer.tsx`（注册抽屉）、`StudioWorkspace.tsx`（无 CSV 映射时隐藏回写复选框、回写重试门控、切换表复位回写勾选、独立库表提示）。
+
+* **自动化验证**：C1 两文件 36 项通过；核心回归 7 文件 92 项、广域回归 5 文件 20 项均通过（退出码 0）；`ruff check` 7 个后端改动文件 `All checks passed!`；`npm run build`（`tsc -b && vite build`）通过。
+
+* **旧库三向验证**：基于真实旧库副本完成**升级 / 删表降级 / 重建**三向验证，既有 16 张表的建表 SQL、列集合、行数全程不变；删表会丢失该表数据（系统按需自愈重建空表），回滚前需先备份。
+
+* **UI 逐项证据**：两轮 Playwright + Edge headless 采集。第 1 轮 29 PASS / 1 FAIL（FAIL 为脚本断言过宽，误把对象树图例的 🔵 文案当成残留只读面板，已修正断言）；第 2 轮 **30 PASS / 0 FAIL / 2 INFO**，`consoleErrors=2` 为故意触发的两次 422，`pageErrors=0`。证据与可复现步骤见 `docs/evidence/p3c/README.md`。
+
+* **本轮对已登记规则的改动**：`line_id` 增加外键声明；`subcontract_allowed` 改为 bool；新增 `max_shifts >= base_shifts` 跨字段规则；9 个已声明默认值的字段由必填改为可空（与 S&OP 契约 `ProductionShiftTierRecord` 及既有表约定对齐）。
+
+* **已知限制**：保存成功后网格仍显示提交前草稿（服务端回填的默认值需刷新可见，属既有保存流程行为，本轮未改）；派生场景不继承班次阶梯行；该表未接入 CaseBundle / Excel 模板 / 案例 CSV / S&OP 包与 ALX 导出；不在 `APPROVED_TABLE_NAMES`；全量测试与 GraphHopper 集成未跑。
+
+* **下一步（待启动）**：C2（「待回写 / 回写失败」状态落库）、C3（库存策略继承，三次提交分别验收，含 ALX 对标基线口径一致重建）、C4（专有矩阵 / 地图）。
+
+### P3.2 Slice C2：CSV 回写失败待同步状态落库 + 库内重试回写（2026-12-22）
+
+* **C2 范围**：把「CSV 回写失败待同步」由界面派生改为**持久化状态**（Q8-A 新增独立表），汇总 / 预览如实返回，并新增可交接的**库内重试回写**入口；**既有 16 张表零 DDL**。
+
+* **后端**：`engine/storage/models.py`（`ScenarioCsvSyncStateRow` / `scenario_csv_sync_states`，7 列，唯一约束 `(scenario_pk, table_name)`，有行即待同步、成功回写后整行删除）；`engine/storage/repository.py`（`get_csv_sync_states` / `_persisted_csv_sync_fields` / `_record_csv_sync_failure` / `_clear_csv_sync_state` / `CsvResyncNotNeededError` / `resync_scenario_table_csv`，复用 `_resolve_safe_base_csv_path` / `_merge_unregistered_csv_columns` / `_atomic_write_csv`；`update_scenario_table_in_db` 的阻断、dry-run 与成功路径按持久化状态返回并记录 / 清除状态）；`web/api/routers/projects.py`（汇总 / 预览新增 4 个同步字段；新增 `POST .../tables/{table_name}/csv-resync`：400 Q8-A / 未知表、404 KeyError、409 无待同步差异、200 写盘成功或仍失败）。
+
+* **前端**：`api/types.ts`（`TableSummaryItem` / `TablePreviewResponse` 新增同步字段 + `ResyncTableResponse`）、`api/client.ts`（`resyncTableCsv`）、`studio/StudioWorkspace.tsx`（`localSync` 快路径 + 持久化派生、`resyncMutation`、`handleRetryCsvSync` 分流、工具栏「CSV 回写失败 · 待同步」徽标）、`studio/StudioValidationBar.tsx`（失败次数 / 最近尝试时间 / 草稿分流按钮文案）、`studio/StudioObjectTree.tsx`（红色「回写失败」与黄色「待回写」区分）。
+
+* **契约变更（显式披露）**：汇总 / 预览条目新增 `csv_sync_error` / `csv_sync_attempts` / `csv_sync_last_attempt_at`，`csv_sync_pending` 由恒 `false` 改为按持久化状态如实返回；`tests/test_p32_data_studio_api.py::test_tables_summary_field_contract_and_registry_flags` 的「key 集合严格相等 + 恒 false」断言已按 C2 更新。`docs/p3-1-2-cross-store-dualwrite.md` 中「是否新增独立重新同步入口」的旧未决项本次落地为 `csv-resync`。
+
+* **自动化验证**：新增 `tests/test_p3c2_csv_sync_state.py`（11 项）；核心回归 8 文件 **103 项**、广域回归 5 文件 **20 项** 均通过（退出码 0）；`ruff check` 6 个文件 `All checks passed!`；`npm run build`（`tsc -b && vite build`）通过（2273 modules transformed）。日志见 `docs/evidence/p3c2/`。
+
+* **旧库三向验证**：基于真实旧库副本（31 张表、无新表）完成**升级 / 删表降级 / 重建**三向验证；既有 16 张表建表 SQL、列集合、行数全程不变；脚本只操作副本，结束时校验传入案例目录逐文件哈希未变。删表会丢失状态行（系统按需自愈重建空表），回滚前需先备份。
+
+* **UI 逐项证据**：Playwright + Edge headless，隔离库 + **真实文件系统只读故障注入**（`[WinError 5] 拒绝访问`，非接口桩）。第 1 轮 **49 PASS / 0 FAIL / 1 INFO**，`consoleErrors=1` 为门槛 C2-8 故意触发的 422，`pageErrors=0`。9 个门槛覆盖：干净态、写盘失败落库与如实返回、刷新后仍在（交接）与按钮分流、库内重试成功、黄色「待回写」与红色「回写失败」区分、草稿路径分流、失败次数递增、阻断 422 不写状态 / 不动 CSV / 不写库、重试接口 409 / 400 保护。证据与可复现步骤见 `docs/evidence/p3c2/README.md`。
+
+* **已知限制**：`csv-resync` 仅在存在「库内已改」标记或待同步状态时允许（否则 409），不是通用「库 → CSV 推送」入口；状态落库为独立小事务，落库失败只追加 warning；保存成功后网格仍显示提交前草稿（既有行为，本轮未改）；全量测试与 GraphHopper 集成未跑；UI 证据在隔离库采集，未在真实工程库复验。
+
+* **待拍板（可回退）**：① 状态存储采用「Q8-A 新增独立表」而非「复用 `scenario_table_edits` 加列」；② 保留独立库内重试入口 `csv-resync`；③ 是否单独修「保存成功后草稿不回填服务端值」——本轮未做。
+
+* **下一步（待启动）**：C3（库存策略继承，拆「落库与迁移 → 引擎与成本 → 导出与界面」三次提交分别验收，含 ALX 对标基线口径一致重建）、C4（专有矩阵 / 地图）。
+
+### P3.2 Slice C3-1：库存策略落库与旧 s 迁移（2026-12-22）
+
+* **C3 拆分与本轮范围**：C3 按用户拍板拆成「落库与迁移 → 引擎与成本 → 导出与界面」三次提交、分别验收；本轮**只做落库与迁移**（新增 4 张独立表 + 幂等迁移 + 读取 / 运行快照存取），**不改引擎行为、不改接口契约、不改前端**；**既有 16 张表零 DDL**。
+
+* **新增库表（Q8-A 独立表，不动既有 `inventory_policies` 7 列）**：`inventory_policy_templates`（策略库模板，按「工程 + 模板编码 + 版本」唯一，修改只能追加版本）；`inventory_policy_assignments`（作用域默认值与情景运行级兜底：`run_fallback` / `global_default` / `site_default`，`enabled` **默认关闭**，`facility_id` 用空串表达「无站点」以保证 SQLite 唯一约束生效）；`inventory_policy_extensions`（每行「站点 × 产品」扩展与来源标记：`policy_type` 空=继承、`reorder_point` 空=沿用基础行旧 `safety_stock_s`、`safety_stock` 迁移缺省 0、`order_qty` 空=推导值，各带 `*_source`）；`run_policy_snapshots`（运行记录当时生效的解析快照与模板版本，保证历史运行可复现解释）。
+
+* **迁移口径（差异方案 v4 ⑤）**：旧 `safety_stock_s` 归位为**再订货点**（来源 `migrated`，值仍留在既有 7 列、扩展行留空表示沿用）；**安全库存缺省 0** 并标记 `migrated_unconfirmed`；策略类型留空表示继承情景运行级策略；独立批量留空表示沿用推导值。迁移**幂等**、不覆盖已有扩展行（用户录入保留）、覆盖新增组合、**不静默删除**无基础行的孤儿扩展行。
+
+* **规则唯一来源**：策略类型 / 检查方式 / 作用域 / 来源标记枚举与迁移标记常量集中定义在 `engine/schema_registry.py`（`INVENTORY_POLICY_TYPES` / `INVENTORY_REVIEW_MODES` / `INVENTORY_ASSIGNMENT_SCOPES` / `INVENTORY_VALUE_SOURCES` 及四个迁移标记常量），仓储层只引用不另建副本；4 张配置表**刻意不登记为规范字段模型表**，以免改变 `tables-summary` 与对象树契约（单测与三向脚本均已断言）。
+
+* **接入点**：`sync_case_to_db` 同步后按情景补齐；应用启动（`web/api/main.py` lifespan）执行一次幂等迁移，失败只记 warning、不阻断启动。
+
+* **自动化验证**：新增 `tests/test_p3c3_policy_storage.py`（11 项）；核心回归 9 文件 **114 项**、广域回归 5 文件 **20 项** 均通过（退出码 0）；`ruff check` 6 个文件 `All checks passed!`；本轮无前端改动，**未执行 `npm run build`**（不记 PASS）。日志见 `docs/evidence/p3c3/`。
+
+* **旧库三向验证**：基于真实旧库副本（33 张表、无 4 张新表）完成**升级 / 删表降级 / 重建**三向验证：既有 16 张表建表 SQL、列集合、行数全程不变，`inventory_policies` 逐行内容摘要不变；`tables-summary` 契约不含新表；删表会丢失策略配置行（系统按需自愈重建空表），重建后需重新执行迁移（重启服务或显式调用 `migrate_inventory_policy_extensions`），回滚前需先备份；脚本只操作副本，结束时校验传入案例目录逐文件哈希未变。
+
+* **已知限制**：本轮只落库与迁移，**引擎尚未读取这些表**（旧案例行为不变，扩展行对 DES 无影响）；`run_policy_snapshots` 尚未在运行链路写入（属 C3-2）；配置表暂无写入接口与界面（属 C3-3）；孤儿扩展行会被保留并在后续接口中标注，不自动清理；启动迁移失败只记 warning；全量测试与 GraphHopper 集成未跑。
+
+* **下一步（待启动）**：C3-2 引擎与成本（继承解析顺序、独立批量优先并向上取整最小生产批量、DOS 零需求不补货并标注「缺少需求依据」、安全库存按**口径 A** 计入持有成本并在成本明细单列「其中：安全库存占用」、运行快照写入）、C3-3 导出与界面（ALX 导出取消 0.35 × s、来源标注、ALX 对标基线按同案例 `bm_t1_single_chain` 重建并新旧并排留证）。
+
+### P3.2 Slice C3-2：引擎与成本（2026-12-22）
+
+* **本轮范围**：C3 第二次提交，只做**引擎与成本**（继承解析、按组合生效、独立批量、DOS 零需求、安全库存持有成本、运行快照写入）；不改 ALX 导出、不改前端界面、**不改表结构**。
+
+* **新增 / 改动**：`engine/inventory_policy.py`（继承解析纯计算模块：级别常量、`RunLevelDefaults`、`PairPolicy`、`PolicyPlan`、`PolicyResolver`、`build_policy_plan`）、`engine/des/policy_binding.py`（解析结果 → 内核按组合扁平数组的唯一适配层）为新增；`engine/des/policies.py`、`engine/des/contracts.py`、`engine/des/kernel.py`、`engine/des/runner.py`、`engine/storage/repository.py`、`web/api/routers/des.py` 为改动。
+
+* **口径落地**：① 继承优先级为「独立配置 > 站点默认 > 全局默认 > 情景运行级兜底 > 运行请求全局设置 > 既有 16 表基础行」，**按字段**回退并逐字段记录取值级别与来源标记，运行请求全局设置永不覆盖独立项；② 新增默认值**默认关闭**，无基础行组合在无显式默认时仍不主动补货，显式启用的全局 / 站点默认才激活无基础行组合，**情景运行级兜底不激活**；③ 独立批量仅 (R,Q) 适用，用户填了就用它并**向上取整到最小生产批量**，推导值路径逐位不变；④ DOS 零需求**不补货**并标注「缺少需求依据，未触发」，不再隐式回退 (s,S)；⑤ 安全库存按**口径 A** 计提（基数取「实际库存与安全库存取大」，成本明细单列「其中：安全库存占用」，拆分之和等于总额、不重复计算）；⑥ 检查方式按组合生效，显式周期检查的组合屏蔽事件驱动的即时评审；⑦ 目标上限低于再订货点按 `max` 修正并留痕（`policy_clamped_pairs`）；⑧ 运行快照随 `save_des_run_to_db` 写入 `run_policy_snapshots`，可经 `GET /des/runs/{run_id}/policy-snapshot` 回读。
+
+* **自动化验证**：新增 `tests/test_p3c3_policy_engine.py`（16 项）；核心回归 10 文件 **130 项**、DES 回归 3 文件 **26 项**、广域回归 5 文件 **20 项** 全部通过（失败 0 / 错误 0 / 跳过 0，退出码 0）；`ruff check` 本轮改动文件 `All checks passed!`；本轮无前端改动，**未执行 `npm run build`**（不记 PASS）。日志见 `docs/evidence/p3c3/`（说明见 `README-c3-2.md`）。
+
+* **旧案例结果不变对照（真实执行）**：以 `git worktree` 稀疏检出基线 `f51e9f0` 与当前工作树跑同一组配置并逐叶节点比较——`ss` 连续、`rq` 连续、`ss` 7 天周期三组**逐位一致（0 处差异）**；`dos` 连续组存在 23 处差异，经诊断为**已确认的 Q4 行为变更**而非回归：该案例 `PLT_01/RM_01` 日均需求为 0（编译期日均需求只按成品沿首选路径传递，**不含 BOM 消耗**），旧口径隐式回退 (s,S) 继续补料，新口径不补货并标注，导致原料断供（该组 OTIF 1.0 → 0.5、利润约 9.17 万 → 约 3.36 万）。
+
+* **待拍板（业务口径，需用户决定）**：含 BOM 的案例上 DOS 对工厂原料组合实际不可用。方向：① 维持现状（忠实 Q4）；② 把 BOM 消耗计入日均需求以补齐「需求依据」；③ 允许真实下游拉动触发时按**显式保底参数**补货（v4 提到的方向，本期未实现）。
+
+* **已知限制**：`inventory_policy_extensions` 未补 `order_up_to_S` / `dos_target_days` / `dos_rop_days` 列（保持存储冻结），独立内联 (s,S) 的 S 目前无法表达；`/des/optimize`、`/des/variation`、`/des/risk-analysis`、`/des/compare-scenarios` 本轮未接入按组合计划；`safety_stock_mean` KPI 仍取再订货点均值（守红线，新增字段另计）；三种补货规则的最小同源样例目前只在引擎层（案例目录与 ALX 工作簿版本属 C3-3）；全量测试与 GraphHopper 集成未跑。
+
+* **下一步（待启动）**：C3-3 导出与界面（ALX 仿真导出取消 0.35 × s、Min = 再订货点、Safety stock = 用户填的安全库存、来源标注、按同案例 `bm_t1_single_chain` 重建 ALX 对标基线并新旧并排留证、策略配置表写入接口与界面）。
+
+### P3.2 Slice C3-2b：需求依据补齐（BOM 消耗）+ 显式最低库存保底（2026-12-22）
+
+* **触发与用户拍板**：C3-2 交付后暴露一个业务问题——含 BOM 的案例上 DOS 对工厂原料组合实际不可用（编译期日均需求只沿首选供货路径按**成品**传递，**不含 BOM 消耗**，工厂原料组合日均需求恒为 0，旧口径靠隐式回退 (s,S) 掩盖）。用户拍板「**② 为主、③ 补充**」：② 把 BOM 消耗（含多级）折算进工厂原料 / 半成品组合的日均需求，使 DOS 具备真实需求依据；③ 新增显式最低库存保底参数（零需求组合按保底补货，与「缺少需求依据」标注区分）。本轮是 C3-3 之前插入的一个补丁提交，版本数临时 +1；不改 ALX 导出、不改前端界面。
+
+* **② 需求依据补齐**：`engine/des/compiler.py` 在订单传播之后先快照 `propagated = list(avg_daily)`，再**只在 FACTORY 站点**上从订单驱动的原始需求出发递归展开 BOM（`_BOM_EXPLODE_MAX_DEPTH = 16`，按路径 `seen: frozenset[int]` 做环保护），组件需求累加到同站点组件组合并继续展开其自身 BOM；**不跨站点**传递组件需求；快照避免把上一步折算出的组件需求当作独立需求重复展开。
+
+* **③ 显式最低库存保底**：
+  * 存储：新增独立表 `inventory_policy_floors`（Q8-A 新增表、不动既有 16 张表；列 `id / scenario_pk / facility_id / sku_id / min_stock_floor / source / notes / created_at / updated_at`，唯一约束 `(scenario_pk, facility_id, sku_id)`）；**不做迁移回填、不隐式生成**，保底只能由用户显式录入（`source` 默认 `user_entered`）；该表**不登记**为规范字段模型表，`tables-summary` 与对象树契约不变。
+  * 解析：`min_stock_floor` 作为第 10 个 `RESOLVED_FIELDS` 字段，**仅独立配置级**（不参与站点默认 / 全局默认 / 运行级兜底继承，未配置时来源为 `not_configured`）；**不会激活**无基础行组合（Q2 红线）；负值按 0 并留 note。
+  * 引擎：仅在 **DOS 且日均需求 ≤ `DOS_MIN_DEMAND_EPS`** 时生效——库存位置低于保底值即补到保底值，并按最小生产批量向上取整，**绝不读取基础行 s / S**；未配置保底时保持 Q4「不补货 + 标注缺少需求依据」；(s,S) 与 (R,Q) 忽略保底；有需求依据时保底不介入。
+  * 标注：新增 `dos_floor_pairs` / `dos_floor_orders`，与 `dos_zero_demand_pairs` / `dos_zero_demand_skipped` 区分（前者「按显式保底补货」，后者「缺少需求依据，未触发」）。
+
+* **自动化验证**：新增 `tests/test_p3c3_policy_demand_basis.py`（15 项）；核心回归 11 文件 **145 项**、DES 回归 3 文件 **26 项**、广域回归 5 文件 **20 项** 全部通过（失败 0 / 错误 0 / 跳过 0，退出码 0）；`ruff check` 本轮 11 个改动文件 `All checks passed!`；本轮无前端改动，**未执行 `npm run build`**（不记 PASS）。日志见 `docs/evidence/p3c3/`（说明见 `README-c3-2b.md`）。
+
+* **基线对照（真实执行）**：以 `git worktree` 稀疏检出基线 `e1bf9fa`（C3-2）与当前工作树跑同一案例、同一组配置并逐叶节点比较——`ss` 连续、`rq` 连续、`ss` 7 天周期三组**逐位一致（0 处差异）**；`dos` 连续组 23 处差异，全部来自 ②：工厂原料组合获得真实需求依据后 DOS 恢复补料（订单准时率 0.5 → 1.0、完工 3 → 8 单、产量 387.63 → 1155.5、利润 33591.45 → 107643.1、持有成本 5159.0 → 14238.66），`dos_zero_demand_pairs` 由 `['PLT_01/RM_01']` 变为空。**口径提示**：该组与 C3-1 之前的隐式 (s,S) 回退版（利润 91690.6、持有 20371.72、库存均值 195.79）也不同——现在按真实 BOM 消耗补料，而不再按基础行 s=200 / S=600 备料，库存均值降至 128.19、持有成本下降约 30%，属口径变更而非回归。
+
+* **旧库零破坏验证（真实执行）**：用基线 `e1bf9fa` 的 engine 构建真实旧库副本（37 张表、无保底表），在当前 engine 下完成**升级 / 契约 / 录入交接 / 删表降级**四向验证：保底表按需创建且为 0 行（不回填），既有 37 张表建表 SQL、列集合、行数全程不变，`inventory_policies` 逐行内容摘要不变，`tables-summary` 契约不含保底表，唯一约束拒绝重复行，新建应用实例（模拟交接）后录入仍在，删表后既有功能仍可用且下次访问自愈重建**空表**（删表会丢失保底配置行，回滚前需先备份）。脚本 `docs/evidence/p3c3/verify_floor_table_zero_impact.py` 只操作副本，结束时校验传入案例目录逐文件哈希未变。
+
+* **已知限制**：保底仅独立配置级（未扩展到站点默认 / 全局默认 / 运行级兜底 / 模板，属「先小后大」的取舍）；保底仅对 DOS 零需求组合生效，不对 (s,S) / (R,Q) 或有需求依据的组合生效；② 不跨站点传递组件需求（跨站点半成品供给的组件需求不在本轮范围）；`inventory_policy_floors` 暂无写入接口与界面（属 C3-3）；本轮新增测试使用 `parallel_mode="serial"`，进程池（pickle）路径未单独验证；`inventory_policy_extensions` 仍缺 `order_up_to_S` / `dos_target_days` / `dos_rop_days` 列；`/des/optimize`、`/des/variation`、`/des/risk-analysis`、`/des/compare-scenarios` 仍未接入按组合计划；全量测试与 GraphHopper 集成未跑。
+
+* **下一步（待启动）**：C3-3 导出与界面（ALX 仿真导出取消 0.35 × s、Min = 再订货点、Safety stock = 用户填的安全库存、来源标注、按同案例 `bm_t1_single_chain` 重建 ALX 对标基线并新旧并排留证、策略配置表与保底表的写入接口与界面）。
+
+### P3.2 Slice C3-3a：ALX 导出取值、来源标注与阻断（2026-12-23）
+
+* **本轮范围**：C3 第三次提交的**前半段（纯后端）**——ALX 仿真导出的库存策略取值口径、来源标注、fail-closed 阻断，以及 ALX 对标基线重建与新旧并排留证；**不含** C3-3b（策略配置写入接口与「策略管理」界面），本轮无前端改动、**未执行 `npm run build`**（不记 PASS）。
+
+* **用户拍板**：取消 `0.35 × s` 且**不保留兼容开关**；Min = 再订货点、Max = 目标上限、Safety stock = **用户填的安全库存**；(R,Q) / DOS 遇到即**阻断导出并列出受影响组合**（fail-closed，不近似成 (s,S)）；C3-3 拆 C3-3a / C3-3b 分别验收；提交但不 push。
+
+* **新增 / 改动**：`engine/exporters/alx_inventory_policy.py`（新增：解析、阻断判定、来源标注与 sidecar 写出）；`engine/exporters/alx_excel.py`（新增 `policy_config` 入参、入口 fail-closed、`Inventory` 段按解析值写、**删除 0.35 × s**、新增「被配置激活但不在既有覆盖范围内」的组合导出行、结尾写 sidecar）；`web/api/routers/runs.py`（导出端点传入情景策略配置、阻断返回 422 并列出组合、`fmt` 新增 `policy_sources`）；`tests/test_p3c3_alx_export_policy.py`（新增 13 项）。
+
+* **口径落地**：① 导出行取值全部来自 `engine.inventory_policy` 的继承解析，与 DES 引擎同一套解析结果（导出无「运行请求」，运行级取模块默认，等价于基础行 (s,S) 语义）；② 组合枚举与引擎一致（DC + 工厂 × 全部 SKU，`has_base_row` 取自既有 16 表）；③ 行集合 = 基础行 ∪ 工厂×成品（未激活写 `InventoryPolicyOnDemand`，沿用旧行为）∪ 被配置激活的其余组合（新增能力），**无配置时基线工作簿不变**；④ 阻断条件三条——生效策略为 `rq` / `dos`、显式周期检查、组合已生效但缺 s/S，命中即抛 `AlxPolicyExportBlocked` 且**不写工作簿、不写 sidecar**；⑤ 来源标注写入工作簿旁 `<名称>_policy_sources.csv`（21 列，逐值记录取值级别与来源标记），**不改动 ALX 工作簿结构**；⑥ 保底与独立批量在 ALX 侧无等价映射，**只标注、不静默填 0**。
+
+* **自动化验证**：新增 `tests/test_p3c3_alx_export_policy.py`（13 项）；导出器相关回归 7 文件 **37 项**、严格对标导出回归 **1 项**，合计 **51 项**全部通过（失败 0 / 错误 0 / 跳过 0）；`ruff check` 本轮 4 个改动文件 `All checks passed!`。日志见 `docs/evidence/p3c3/`（说明见 `README-c3-3a.md`）。
+
+* **ALX 基线重建与新旧对照（真实执行）**：以 `git worktree` 稀疏检出基线 `9ec36ab`（C3-2b）为旧侧、当前工作区为新侧，同案例 `bm_t1_single_chain`、同模板导出严格 / 常规两版并逐表逐格比对——现有基线 vs 旧代码严格 **0 差异**（证明案例目录仍与官方构建器输出一致）、旧严格 vs 新严格 **0 差异**（**严格对标基线数值完全不变**）、旧常规 vs 新常规 **2 处差异且全部在 `Inventory` 安全库存列**（`J2 42 → 0`、`J3 70 → 0`，即取消 0.35 × s）。另在临时根目录做**全量重建核对**：8 个基准案例包 **113 个文件逐文件哈希一致**、8 个 ALX 输入 **0 差异**；确认无副作用后在主仓库正式重建，8 个工作簿各自新增来源标注 sidecar，重建后 `git status --porcelain` 仅剩本轮 4 个代码 / 测试文件。基线工作簿位于 `output/`（被 `.gitignore` 忽略），不入库。
+
+* **导出端点**：`GET /projects/{pid}/scenarios/{sid}/export-alx` 新增 `fmt=policy_sources`；阻断时返回 **422**，`detail.blockers` 逐条给出 `facility_id / sku_id / reason`。
+
+* **本轮自行决定（可回退，待用户确认）**：**显式周期检查也阻断导出**——ALX `Periodic Check` / `Period` / `First Periodic Check` 列语义未在 ALX 3.4.3 实跑核对，导出固定写连续检查会与 Anylo 不一致；若用户更希望「按未验证映射导出并标注」，改 `engine/exporters/alx_inventory_policy.py` 中一处判断即可。sidecar 落地形式（工作簿旁同名 CSV + `fmt=policy_sources`）同属可回退的默认选择。
+
+* **已知缺口**：未配置组合 Anylo 侧是「不补货」而导出仍写 `InventoryPolicyOnDemand`（等价性未核对；ALX `InventoryPolicyNoReplenishment` 样本仅 1 个文件，本轮不改）；DC × 成品无基础行且未被激活时仍不写任何行；ALX 对「Min 与 Safety stock 大小关系」的约束未核对（安全库存大于再订货点时在 sidecar 提示）；`inventory_policy_extensions` 仍缺 `order_up_to_S` / `dos_target_days` / `dos_rop_days` 列；`/des/optimize`、`/des/variation`、`/des/risk-analysis`、`/des/compare-scenarios` 仍未接入按组合计划；`safety_stock_mean` KPI 仍取再订货点均值；进程池（pickle）路径未单独验证；全量测试与 GraphHopper 集成未跑。
+
+* **下一步（待启动）**：C3-3b 策略配置写入接口与独立页面「策略管理」（本期仅库存：按站点 × 产品编辑独立配置——策略类型 / 再订货点 / 安全库存 / 独立批量 / 保底，支持恢复继承与逐项来源徽标；默认值与运行级兜底只读展示；不做策略库模板写入、不做试算图、不做批量应用；含 UI 取证）。

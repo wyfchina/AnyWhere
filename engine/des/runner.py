@@ -13,14 +13,19 @@ import numpy as np
 from engine.des.compiler import CompiledDesNetwork, compile_case_to_des_network
 from engine.des.contracts import ConservationAudit, DesConfig, DesExperimentResult, SingleRepResult
 from engine.des.kernel import run_single_replication
+from engine.inventory_policy import PolicyPlan
 from engine.scenario_loader import CaseBundle
 
 
-def _run_rep_worker(args: tuple[CompiledDesNetwork, dict[str, Any], int, int]) -> SingleRepResult:
+def _run_rep_worker(
+    args: tuple[CompiledDesNetwork, dict[str, Any], int, int, PolicyPlan | None],
+) -> SingleRepResult:
     """顶层可 pickle 多进程 worker。"""
-    net, cfg_dict, seed, rep_idx = args
+    net, cfg_dict, seed, rep_idx, plan = args
     cfg = DesConfig.model_validate(cfg_dict)
-    return run_single_replication(net=net, config=cfg, seed=seed, replication_idx=rep_idx)
+    return run_single_replication(
+        net=net, config=cfg, seed=seed, replication_idx=rep_idx, policy_plan=plan
+    )
 
 
 def _build_band_points(
@@ -59,8 +64,13 @@ def run_des_experiment(
     config: DesConfig | None = None,
     run_id: str | None = None,
     network: CompiledDesNetwork | None = None,
+    policy_plan: PolicyPlan | None = None,
 ) -> DesExperimentResult:
-    """执行多 Replication 表驱动供应链离散事件仿真实验。"""
+    """执行多 Replication 表驱动供应链离散事件仿真实验。
+
+    ``policy_plan``（P3.2 Slice C3-2）为按（站点, 产品）解析完成的库存策略计划；
+    ``None`` 时完全等价于旧行为（整场运行单一策略 + 全局盘点周期）。
+    """
     cfg = config or DesConfig()
     t0 = time.perf_counter()
 
@@ -79,7 +89,7 @@ def run_des_experiment(
     if use_process:
         cfg_dict = cfg.model_dump()
         tasks = [
-            (net, cfg_dict, int(cfg.base_seed) + r, r + 1)
+            (net, cfg_dict, int(cfg.base_seed) + r, r + 1, policy_plan)
             for r in range(n_reps)
         ]
         n_workers = min(int(cfg.max_workers), n_reps, max(1, os.cpu_count() or 2))
@@ -93,6 +103,7 @@ def run_des_experiment(
                     config=cfg,
                     seed=int(cfg.base_seed) + r,
                     replication_idx=r + 1,
+                    policy_plan=policy_plan,
                 )
             )
 
@@ -287,6 +298,40 @@ def run_des_experiment(
         for r in reps
     ]
 
+    # 库存策略生效统计、持有成本拆分与运行快照（P3.2 Slice C3-2）
+    carrying_total = float(pnl_mean.get("Inventory Carrying Cost", 0.0))
+    carrying_ss = round(float(np.mean([r.carrying_cost_safety_stock for r in reps])), 2)
+    carrying_cost_summary = {
+        "total": round(carrying_total, 2),
+        "safety_stock": carrying_ss,
+        "other": round(carrying_total - carrying_ss, 2),
+    }
+    dos_zero_pairs = sorted({p for r in reps for p in r.dos_zero_demand_pairs})[:200]
+    dos_floor_pairs = sorted({p for r in reps for p in r.dos_floor_pairs})[:200]
+    clamped_pairs = sorted({p for r in reps for p in r.policy_clamped_pairs})[:200]
+    policy_summary: dict[str, Any] = {
+        "plan_applied": policy_plan is not None,
+        "dos_zero_demand_pairs": dos_zero_pairs,
+        "dos_zero_demand_skipped": int(
+            round(float(np.mean([r.dos_zero_demand_skipped for r in reps])))
+        ),
+        "dos_floor_pairs": dos_floor_pairs,
+        "dos_floor_orders": int(round(float(np.mean([r.dos_floor_orders for r in reps])))),
+        "clamped_pairs": clamped_pairs,
+    }
+    policy_snapshot: dict[str, Any] | None = None
+    if policy_plan is not None:
+        policy_snapshot = policy_plan.to_snapshot()
+        policy_summary.update(
+            {
+                "counts": dict(policy_plan.counts),
+                "template_versions": dict(policy_plan.template_versions),
+                "defaults_enabled": policy_plan.defaults_enabled,
+                "run_fallback_enabled": policy_plan.run_fallback_enabled,
+                "notes": list(policy_plan.notes),
+            }
+        )
+
     return DesExperimentResult(
         run_id=rid,
         scenario_id=bundle.scenario_id,
@@ -325,4 +370,7 @@ def run_des_experiment(
         representative_traces=med_rep.orders_trace,
         representative_flows=med_rep.interplant_flows,
         replications_summary=replications_summary,
+        carrying_cost_summary=carrying_cost_summary,
+        policy_summary=policy_summary,
+        policy_snapshot=policy_snapshot,
     )

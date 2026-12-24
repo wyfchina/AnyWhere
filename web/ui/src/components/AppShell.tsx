@@ -22,7 +22,7 @@ import {
   Trash2,
   Truck,
 } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { apiClient } from '../api/client'
 import type { AsyncJob, NavSection, ProjectItem, RunSnapshotSummary } from '../api/types'
 import { useWorkspaceStore } from '../store/workspaceStore'
@@ -37,18 +37,44 @@ interface AppShellProps {
   children: ReactNode
 }
 
-const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof Layers; badge?: string }> = [
-  { id: 'overview', label: '总览与方案对比', icon: Layers },
-  { id: 'sop', label: '18月 S&OP 匹配', icon: CalendarRange, badge: 'S&OP' },
-  { id: 'des', label: '自主 DES 仿真', icon: Activity, badge: 'DES' },
-  { id: 'financials', label: '财务 P&L 与对账', icon: BarChart3 },
-  { id: 'network', label: 'GIS 网络与服务区', icon: MapPin },
-  { id: 'operations', label: '库存、运输与碳排', icon: Truck },
-  { id: 'shopfloor', label: '车间瓶颈与四段归因', icon: Factory },
-  { id: 'simio', label: 'Simio L2 联调', icon: Cpu, badge: 'L2' },
-  { id: 'twin', label: '运营数字孪生', icon: Radar, badge: 'Twin' },
-  { id: 'governance', label: 'AI 诊断与门控', icon: ShieldAlert, badge: 'Gate' },
-  { id: 'studio', label: '数据工坊与校准', icon: Database },
+type NavItem = { id: NavSection; label: string; icon: typeof Layers; badge?: string }
+
+/**
+ * 一级侧栏分区（保留全部 11 个页面，仅按动线分组并上移数据工坊）：
+ * 概览与数据 → 规划与仿真实验 → 多维结果分析 → 联调、孪生与治理。
+ */
+const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
+  {
+    title: '概览与数据',
+    items: [
+      { id: 'overview', label: '总览与方案对比', icon: Layers },
+      { id: 'studio', label: '模型数据与校准', icon: Database },
+    ],
+  },
+  {
+    title: '规划与仿真实验',
+    items: [
+      { id: 'sop', label: '18月 S&OP 匹配', icon: CalendarRange, badge: 'S&OP' },
+      { id: 'des', label: '自主 DES 仿真', icon: Activity, badge: 'DES' },
+      { id: 'network', label: 'GIS 网络与服务区', icon: MapPin },
+    ],
+  },
+  {
+    title: '多维结果分析',
+    items: [
+      { id: 'financials', label: '财务 P&L 与对账', icon: BarChart3 },
+      { id: 'operations', label: '库存、运输与碳排', icon: Truck },
+      { id: 'shopfloor', label: '车间瓶颈与四段归因', icon: Factory },
+    ],
+  },
+  {
+    title: '联调、孪生与治理',
+    items: [
+      { id: 'simio', label: 'Simio L2 联调', icon: Cpu, badge: 'L2' },
+      { id: 'twin', label: '运营数字孪生', icon: Radar, badge: 'Twin' },
+      { id: 'governance', label: 'AI 诊断与门控', icon: ShieldAlert, badge: 'Gate' },
+    ],
+  },
 ]
 
 export function AppShell({
@@ -67,6 +93,7 @@ export function AppShell({
     toggleTheme,
     sidebarCollapsed,
     toggleSidebar,
+    setSidebarCollapsed,
     activeNav,
     setActiveNav,
     projectId,
@@ -88,6 +115,22 @@ export function AppShell({
   useEffect(() => {
     setConfirmUnload(false)
   }, [projectId])
+
+  // 进入「模型数据与校准」三栏工作台时自动收起一级侧栏为 64px 图标条，离开时恢复展开
+  const autoCollapsedRef = useRef(false)
+  const prevNavRef = useRef<NavSection>(activeNav)
+  useEffect(() => {
+    const prev = prevNavRef.current
+    if (prev === activeNav) return
+    prevNavRef.current = activeNav
+    if (activeNav === 'studio' && !useWorkspaceStore.getState().sidebarCollapsed) {
+      autoCollapsedRef.current = true
+      setSidebarCollapsed(true)
+    } else if (prev === 'studio' && autoCollapsedRef.current) {
+      autoCollapsedRef.current = false
+      setSidebarCollapsed(false)
+    }
+  }, [activeNav, setSidebarCollapsed])
 
   const activeJobsCount = jobs.filter((j) => j.status === 'QUEUED' || j.status === 'RUNNING').length
   const benchRun = runs.find((r) => r.run_id === benchmarkRunId)
@@ -134,7 +177,10 @@ export function AppShell({
           )}
           <button
             type="button"
-            onClick={toggleSidebar}
+            onClick={() => {
+              autoCollapsedRef.current = false
+              toggleSidebar()
+            }}
             title={sidebarCollapsed ? '展开导航' : '收起导航'}
             className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]"
           >
@@ -142,34 +188,47 @@ export function AppShell({
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 p-2.5">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon
-            const active = activeNav === item.id
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveNav(item.id)}
-                title={item.label}
-                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
-                  active
-                    ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 truncate">
-                  <Icon className="h-4 w-4 shrink-0" />
-                  {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                </span>
-                {!sidebarCollapsed && item.badge && (
-                  <span className="rounded bg-[var(--bg-surface-muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            )
-          })}
+        <nav className="flex-1 space-y-2 overflow-y-auto p-2.5">
+          {NAV_GROUPS.map((group, groupIdx) => (
+            <div key={group.title} className="space-y-1">
+              {sidebarCollapsed ? (
+                groupIdx > 0 && (
+                  <div className="mx-2 border-t border-[var(--border-subtle)]" aria-hidden />
+                )
+              ) : (
+                <div className="px-2.5 pt-1 text-[10px] font-semibold tracking-wide text-[var(--text-muted)]">
+                  {group.title}
+                </div>
+              )}
+              {group.items.map((item) => {
+                const Icon = item.icon
+                const active = activeNav === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveNav(item.id)}
+                    title={item.label}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${
+                      active
+                        ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      <Icon className="h-4 w-4 shrink-0" />
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+                    {!sidebarCollapsed && item.badge && (
+                      <span className="rounded bg-[var(--bg-surface-muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          ))}
         </nav>
 
         {!sidebarCollapsed && (

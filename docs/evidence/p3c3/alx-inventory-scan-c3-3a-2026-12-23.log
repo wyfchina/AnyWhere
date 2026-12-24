@@ -1,0 +1,59 @@
+扫描文件数: 152
+C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\openpyxl\styles\stylesheet.py:237: UserWarning: Workbook contains no default style, apply openpyxl's default
+  warn("Workbook contains no default style, apply openpyxl's default")
+
+=== 观察到的 Policy Type ===
+- InventoryPolicyMinMax
+- InventoryPolicyMinMaxSafetyStock
+- InventoryPolicyNoReplenishment
+- InventoryPolicyOnDemand
+
+=== Policy Type × 动态列（Col1..Col6 名称位） ===
+- InventoryPolicyMinMax | 动态列名: ['Max', 'Min'] | 出现文件数: 1
+- InventoryPolicyMinMax | 动态列名: ['Max', 'Min'] | 出现文件数: 1
+- InventoryPolicyMinMax | 动态列名: ['Max', 'Min'] | 出现文件数: 1
+- InventoryPolicyMinMax | 动态列名: ['Max', 'Min'] | 出现文件数: 1
+- InventoryPolicyMinMax | 动态列名: ['Max', 'Min'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 3
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 2
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 2
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 2
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 2
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 2
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 1
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 3
+- InventoryPolicyMinMaxSafetyStock | 动态列名: ['Max', 'Min', 'Safety stock'] | 出现文件数: 2
+- InventoryPolicyNoReplenishment | 动态列名: [] | 出现文件数: 1
+- InventoryPolicyOnDemand | 动态列名: [] | 出现文件数: 13
+
+=== 每个文件出现的组合数 ===
+- baseline.xlsx: 6 种组合
+- bm_t1_single_chain_ALX_SIM.xlsx: 3 种组合
+- bm_t2_multi_route_failover_ALX_SIM.xlsx: 3 种组合
+- bm_t3_changeover_bottleneck_ALX_SIM.xlsx: 5 种组合
+- bm_t4_bom_shortage_ALX_SIM.xlsx: 4 种组合
+- bm_t5a_lost_sales_ALX_SIM.xlsx: 3 种组合
+- bm_t5b_ftl_consolidation_ALX_SIM.xlsx: 3 种组合
+- bm_t7_lmo_vrp_ALX_LMO.xlsx: 2 种组合
+- bm_t8_risk_analysis_ALX_RISK.xlsx: 3 种组合
+- mitigation_buffer.xlsx: 6 种组合
+- shock_disruption.xlsx: 6 种组合
+- 带产线切换的太阳能板生产 pARA.xlsx: 2 种组合
+- 带产线切换的太阳能板生产.xlsx: 2 种组合
+- 酸奶厂（流体库）.xlsx: 6 种组合

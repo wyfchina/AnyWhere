@@ -205,6 +205,10 @@ def compute_lane_freight(lane: LaneSpec | None, qty: float, sku_wt_kg: float) ->
     return max(lane.min_charge_cny, var_fee)
 
 
+#: BOM 消耗折算的最大递归深度（多级 BOM / 半成品展开的环保护上限）
+_BOM_EXPLODE_MAX_DEPTH = 16
+
+
 def compile_case_to_des_network(bundle: CaseBundle) -> CompiledDesNetwork:
     """将 CaseBundle 一次性编译为 DES 只读紧凑数组网络。"""
     m = bundle.manifest
@@ -756,6 +760,37 @@ def compile_case_to_des_network(bundle: CaseBundle) -> CompiledDesNetwork:
             if f_opts:
                 fi = f_opts[0].origin_idx
                 avg_daily[fi * n_skus + ki] += qty / days_span
+
+    # ② BOM 消耗折算（P3.2 Slice C3-2b，用户拍板「② 为主」）：
+    # 工厂生产成品时按 BOM 消耗原料 / 半成品，原料组合因此具备真实需求依据，
+    # DOS 不再因「缺少需求依据」而无法补货。口径：
+    # - 只在 FACTORY 站点折算（DC / 客户不发生生产消耗）；
+    # - 多级 BOM 递归展开（半成品自身的 BOM 一并折算），按路径做环保护并限制深度；
+    # - 只从「订单传播得到的原始需求」出发展开，避免把上一步折算出的组件需求再次当作独立需求重复展开；
+    # - 不跨站点传递组件需求（跨厂半成品供给不在本期范围）。
+    if bom_by_sku and factory_indices:
+        propagated = list(avg_daily)
+
+        def _explode_bom(
+            site_i: int, sku_i: int, daily_qty: float, depth: int, seen: frozenset[int]
+        ) -> None:
+            if depth > _BOM_EXPLODE_MAX_DEPTH or daily_qty <= 0.0:
+                return
+            for comp_i, comp_qty in bom_by_sku[sku_i]:
+                if comp_i in seen:
+                    continue  # 环保护：同一条展开路径上不重复展开
+                add = daily_qty * comp_qty
+                if add <= 0.0:
+                    continue
+                avg_daily[site_i * n_skus + comp_i] += add
+                _explode_bom(site_i, comp_i, add, depth + 1, seen | {comp_i})
+
+        for fi in factory_indices:
+            base = fi * n_skus
+            for ki in range(n_skus):
+                qty = propagated[base + ki]
+                if qty > 0.0:
+                    _explode_bom(fi, ki, qty, 1, frozenset({ki}))
 
     # 10. Events compilation (resolving Date / Random + triggered Delay pairs)
     events_list: list[CompiledEvent] = []

@@ -1,0 +1,75 @@
+# C3-2 旧案例结果不变对照（真实执行）
+
+方法：git worktree 稀疏检出基线提交 f51e9f0（仅 engine/），与当前工作树分别对
+cases/benchmarks/bm_t1_single_chain 运行同一组配置（ss/rq/dos × 盘点周期 0/7，3 复制，
+base_seed=42，demand_cv=0.05，lead_time_cv=0，串行），逐叶节点比较关键结果。
+脚本：会话工作区 scratch/c3_2_baseline_dump.py、c3_2_baseline_compare.py。
+
+## 逐叶节点比较输出
+
+配置组数: 4
+- dos_rev0: 已比较
+- rq_rev0: 已比较
+- ss_rev0: 已比较
+- ss_rev7: 已比较
+结论: 存在 23 处差异
+  .dos_rev0.co2_total: 基线=268.98 当前=91.85
+  .dos_rev0.fulfillment_summary.on_time_qty: 基线=1207.67 当前=607.63
+  .dos_rev0.inventory_summary.mean: 基线=195.79 当前=46.66
+  .dos_rev0.inventory_summary.p10: 基线=191.48 当前=44.45
+  .dos_rev0.inventory_summary.p90: 基线=201.53 当前=48.25
+  .dos_rev0.inventory_summary.total_network_mean: 基线=587.38 当前=139.97
+  .dos_rev0.orders_summary.avg_actual_lead_time_days: 基线=0.021 当前=0.037
+  .dos_rev0.orders_summary.satisfied_ratio: 基线=1.0 当前=0.5
+  .dos_rev0.pnl.Inventory Carrying Cost: 基线=20371.72 当前=5159.0
+  .dos_rev0.pnl.Inventory Spend: 基线=57382.44 当前=0.0
+  .dos_rev0.pnl.Production Cost: 基线=23109.98 当前=7752.51
+  .dos_rev0.pnl.Profit: 基线=91690.6 当前=33591.45
+  .dos_rev0.pnl.Revenue: 基线=301918.33 当前=151906.37
+  .dos_rev0.pnl.Transportation Cost: 基线=5337.99 当前=1377.81
+  .dos_rev0.production_orders_completed: 基线=8 当前=3
+  .dos_rev0.service_level_summary.orders_end_mean: 基线=1.0 当前=0.5
+  .dos_rev0.service_level_summary.orders_p10: 基线=1.0 当前=0.5
+  .dos_rev0.service_level_summary.orders_p90: 基线=1.0 当前=0.5
+  .dos_rev0.shipments_summary.avg_load_factor: 基线=0.2147 当前=0.1207
+  .dos_rev0.shipments_summary.shipments_count: 基线=23.0 当前=10.3
+  .dos_rev0.shipments_summary.total_distance_km: 基线=897.28 当前=298.16
+  .dos_rev0.total_cost: 基线=210227.73 当前=118314.92
+  .dos_rev0.total_produced_qty: 基线=1155.5 当前=387.63
+
+（比较脚本在存在差异时退出码为 1，属预期：差异仅出现在 dos_rev0 组）
+
+## DOS 零需求影响面诊断（当前工作树）
+
+{
+  "pairs": [
+    {
+      "site": "DC_01",
+      "sku": "FG_A",
+      "has_base_row": true,
+      "avg_daily_demand": 14.285714
+    },
+    {
+      "site": "DC_01",
+      "sku": "RM_01",
+      "has_base_row": false,
+      "avg_daily_demand": 0.0
+    },
+    {
+      "site": "PLT_01",
+      "sku": "FG_A",
+      "has_base_row": false,
+      "avg_daily_demand": 14.285714
+    },
+    {
+      "site": "PLT_01",
+      "sku": "RM_01",
+      "has_base_row": true,
+      "avg_daily_demand": 0.0
+    }
+  ],
+  "zero_demand_base_row_pairs": [
+    "PLT_01/RM_01"
+  ]
+}
+plan active_pairs: 2

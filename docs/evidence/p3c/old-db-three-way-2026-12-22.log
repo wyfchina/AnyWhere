@@ -1,0 +1,24 @@
+旧库副本: C:\Users\吴一帆\AppData\Local\Temp\p3c_three_way_gj40prbw\project.sqlite
+旧库来源: C:\Users\吴一帆\AppData\Roaming\LarkShell\aha\users\d8b7a1d281e651080ed9751288866e5c\doubao\.doubao\agent_mode\workspace\.sessions\38460588393170946\agents\m_0cwrKtEKteN\p32_verify\project.sqlite
+升级前：共 31 张表，production_shift_tiers 不存在
+被测工程 / 情景：sandbox_24w / Anylo_Sandbox_24W_SIM
+
+[1/3] 升级：旧库首次访问按需建表
+  汇总条目：{"table_name": "production_shift_tiers", "row_count": 0, "in_registry": true, "db_editable": true, "locally_edited": false, "csv_sync_pending": false, "csv_file": null}
+  ✓ 新表已创建，列 = ['id', 'scenario_pk', 'line_id', 'period_id', 'season_code', 'base_shifts', 'max_shifts', 'hours_per_shift_month', 'calibrated_effective_cap_ratio', 'calibration_source', 'representative_weeks', 'extra_shift_fixed_cost_cny_per_month', 'max_overtime_hours_per_month', 'overtime_cost_cny_per_hour', 'subcontract_allowed', 'subcontract_max_units_per_month', 'subcontract_premium_cny_per_unit']
+  ✓ [升级] 既有 16 张表：建表 SQL / 列集合 / 行数全部不变
+  ✓ [升级后写入] 既有 16 张表：建表 SQL / 列集合 / 行数全部不变
+  ✓ 默认值回填落盘：{"line_id": "LINE_SZ_1", "period_id": "DEFAULT", "base_shifts": 2, "max_shifts": 3, "hours_per_shift_month": 192.0, "calibrated_effective_cap_ratio": 0.94, "subcontract_allowed": true}
+
+[2/3] 删表降级：DROP 新表后既有功能仍可用
+  ✓ [删表后] 既有 16 张表：建表 SQL / 列集合 / 行数全部不变
+  ✓ 既有表预览仍 200 且有数据（缺表不阻塞既有功能）
+  ✓ 系统在下一次访问时按需重建新表（自愈）；删表会丢失该表数据，回滚需先备份
+  ✓ [重建后] 既有 16 张表：建表 SQL / 列集合 / 行数全部不变
+
+[3/3] 重建：重建后可正常读写与校验阻断
+  ✓ 重建后写入 2 行成功（整表替换语义）
+  ✓ 跨字段错误阻断（['E_CROSS_FIELD']）且库内仍为 2 行
+  ✓ [全程结束] 既有 16 张表：建表 SQL / 列集合 / 行数全部不变
+
+结论：升级 / 删表降级 / 重建 三向均通过；既有 16 张表全程零 DDL、零行数变化。

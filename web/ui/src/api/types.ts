@@ -688,12 +688,59 @@ export interface TablePreviewResponse {
   table_meta?: TableMeta | null
   /** 外键候选值（字段名 -> 候选编码列表） */
   reference_options?: Record<string, string[]>
+  /** P3.2 Slice B：外键候选项（字段名 -> {value,label,badge}），与 reference_options 同键 */
+  reference_items?: Record<string, ReferenceItem[]>
   locally_edited?: boolean
   csv_file?: string
+  /** Slice C2：按持久化状态如实返回（有行即待同步） */
+  csv_sync_pending?: boolean
+  csv_sync_error?: string | null
+  csv_sync_attempts?: number
+  csv_sync_last_attempt_at?: string | null
   total_rows: number
   offset: number
   limit: number
   rows: Array<Record<string, unknown>>
+}
+
+/** P3.2 Slice B：外键候选项，展示为「业务名 · 编码 [角色]」。 */
+export interface ReferenceItem {
+  value: string
+  label: string
+  badge: string | null
+}
+
+/** P3.2 Slice A：tables-summary 单表汇总。 */
+export interface TableSummaryItem {
+  table_name: string
+  row_count: number
+  in_registry: boolean
+  db_editable: boolean
+  locally_edited: boolean
+  /** Slice C2：按持久化状态如实返回（跨进程/交接不丢失） */
+  csv_sync_pending: boolean
+  /** Slice C2：最近一次回写失败原因 */
+  csv_sync_error: string | null
+  /** Slice C2：累计失败次数（重试仍失败时递增） */
+  csv_sync_attempts: number
+  /** Slice C2：最近一次尝试时间（ISO 字符串） */
+  csv_sync_last_attempt_at: string | null
+  csv_file: string | null
+}
+
+/** P3.2 Slice A：工程拓扑特征。 */
+export interface ScenarioTopology {
+  has_factories: boolean
+  has_production_lines: boolean
+  is_pure_distribution: boolean
+  workdays_per_week: number
+}
+
+export interface TablesSummaryResponse {
+  project_id: string
+  scenario_id: string
+  topology: ScenarioTopology
+  tables: TableSummaryItem[]
 }
 
 export interface UpdateTableResponse {
@@ -708,6 +755,15 @@ export interface UpdateTableResponse {
   row_count: number
   locally_edited?: boolean
   written_csv_path?: string | null
+  /** P3.1.2 / Slice C2：工程库已保存、CSV 回写失败待同步（按持久化状态如实返回） */
+  csv_sync_pending?: boolean
+  /** P3.1.2 / Slice C2：CSV 回写失败原因 */
+  csv_sync_error?: string | null
+}
+
+/** P3.2 Slice C2：从工程库当前数据重新回写案例 CSV（不改动工程库业务数据）。 */
+export interface ResyncTableResponse extends UpdateTableResponse {
+  table_name: string
 }
 
 export interface EtlCheckResponse {

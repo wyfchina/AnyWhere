@@ -1,0 +1,59 @@
+{
+  "cases": {
+    "tmp_files": 113,
+    "main_files": 113,
+    "only_in_tmp": [],
+    "only_in_main": [],
+    "content_diffs": []
+  },
+  "alx_inputs": {
+    "bm_t1_single_chain\\input\\bm_t1_single_chain_ALX_SIM.xlsx": {
+      "sheet_names_equal": true,
+      "total_diffs": 0,
+      "sheets": {},
+      "diffs": {}
+    },
+    "bm_t2_multi_route_failover\\input\\bm_t2_multi_route_failover_ALX_SIM.xlsx": {
+      "sheet_names_equal": true,
+      "total_diffs": 0,
+      "sheets": {},
+      "diffs": {}
+    },
+    "bm_t3_changeover_bottleneck\\input\\bm_t3_changeover_bottleneck_ALX_SIM.xlsx": {
+      "sheet_names_equal": true,
+      "total_diffs": 0,
+      "sheets": {},
+      "diffs": {}
+    },
+    "bm_t4_bom_shortage\\input\\bm_t4_bom_shortage_ALX_SIM.xlsx": {
+      "sheet_names_equal": true,
+      "total_diffs": 0,
+      "sheets": {},
+      "diffs": {}
+    },
+    "bm_t5a_lost_sales\\input\\bm_t5a_lost_sales_ALX_SIM.xlsx": {
+      "sheet_names_equal": true,
+      "total_diffs": 0,
+      "sheets": {},
+      "diffs": {}
+    },
+    "bm_t5b_ftl_consolidation\\input\\bm_t5b_ftl_consolidation_ALX_SIM.xlsx": {
+      "sheet_names_equal": true,
+      "total_diffs": 0,
+      "sheets": {},
+      "diffs": {}
+    },
+    "bm_t7_lmo_vrp\\input\\bm_t7_lmo_vrp_ALX_LMO.xlsx": {
+      "sheet_names_equal": true,
+      "total_diffs": 0,
+      "sheets": {},
+      "diffs": {}
+    },
+    "bm_t8_risk_analysis\\input\\bm_t8_risk_analysis_ALX_RISK.xlsx": {
+      "sheet_names_equal": true,
+      "total_diffs": 0,
+      "sheets": {},
+      "diffs": {}
+    }
+  }
+}

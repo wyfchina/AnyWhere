@@ -1,0 +1,52 @@
+PASS | [C2-1] 客户订单与需求表可打开 | 
+PASS | [C2-1] 状态条显示「已同步」 | 
+PASS | [C2-1] 工具栏无「CSV 回写失败 · 待同步」徽标 | 
+PASS | [C2-1] 对象树无「回写失败」/「待回写」徽标 | {"treeText":"客户订单与需求\n🟢\n360"}
+PASS | [C2-1] 汇总接口干净态（pending=false / error=null / attempts=0 / last_attempt=null / locally_edited=false） | {"table_name":"demand_orders","row_count":360,"in_registry":true,"db_editable":true,"locally_edited":false,"csv_sync_pending":false,"csv_sync_error":null,"csv_sync_attempts":0,"csv_sync_last_attempt_at":null,"csv_file":"customer_demand_orders.csv"}
+PASS | [C2-2] 存在「同时回写案例 CSV」复选框并已勾选 | 
+PASS | [C2-2] 状态条显示「工程库已保存，CSV 待同步」 | 
+PASS | [C2-2] 状态条显示失败原因（真实文件系统拒绝） | 
+PASS | [C2-2] 状态条显示「第 1 次失败」 | 
+PASS | [C2-2] 状态条显示「最近尝试」时间 | 
+PASS | [C2-2] 工具栏出现「CSV 回写失败 · 待同步」徽标 | 
+PASS | [C2-2] 对象树出现红色「回写失败」徽标 | {"treeText":"客户订单与需求\n回写失败\n🟢\n360"}
+PASS | [C2-2] 汇总如实返回 pending=true / attempts=1 / error 非空 / last_attempt 非空 / locally_edited=true | {"table_name":"demand_orders","row_count":360,"in_registry":true,"db_editable":true,"locally_edited":true,"csv_sync_pending":true,"csv_sync_error":"案例 CSV 回写失败，工程库已保存但 CSV 待同步：[WinError 5] 拒绝访问。: 'C:\\\\Users\\\\吴一帆\\\\AppData\\\\Roaming\\\\LarkShell\\\\aha\\\\users\\\\d8b7a1d281e651080ed9751288866e5c\\\\doubao\\\\.doubao\\\\agent_mode\\\\workspace\\\\.sessions\\\\38460588393170946\\\\agents\\\\m_
+PASS | [C2-2] 工程库已保存（该行 order_qty 已变为 4242） | {"traceId":"TRC-01-0001","before":198,"after":4242}
+PASS | [C2-2] 案例 CSV 未被改动（写盘失败未截断原文件） | 
+PASS | [C2-3] 刷新后状态条仍显示待同步 | 
+PASS | [C2-3] 刷新后工具栏徽标仍在 | 
+PASS | [C2-3] 刷新后对象树仍显示「回写失败」 | {"treeText":"客户订单与需求\n回写失败\n🟢\n360"}
+PASS | [C2-3] 无草稿改动时按钮为「从工程库重试回写」 | 
+PASS | [C2-3] 此时不出现「保存并回写 CSV」 | 
+PASS | [C2-4] 状态条回到「已同步」 | 
+PASS | [C2-4] 工具栏失败徽标消失 | 
+PASS | [C2-4] 对象树徽标消失 | {"treeText":"客户订单与需求\n🟢\n360"}
+PASS | [C2-4] 汇总回到干净态（pending=false / attempts=0 / error=null / locally_edited=false） | {"table_name":"demand_orders","row_count":360,"in_registry":true,"db_editable":true,"locally_edited":false,"csv_sync_pending":false,"csv_sync_error":null,"csv_sync_attempts":0,"csv_sync_last_attempt_at":null,"csv_file":"customer_demand_orders.csv"}
+PASS | [C2-4] 工程库数据未被改动（重试只写 CSV） | {"total_rows":360}
+PASS | [C2-4] 案例 CSV 已与库内一致（该行 order_qty=4242） | {"traceId":"TRC-01-0001","csvQty":"4242.0"}
+PASS | [C2-5] 状态条显示「仅库内修改（待回写 CSV）」 | 
+PASS | [C2-5] 工具栏显示黄色「待回写 CSV」 | 
+PASS | [C2-5] 不出现红色失败徽标 | 
+PASS | [C2-5] 对象树显示「待回写」而非「回写失败」 | {"treeText":"客户订单与需求\n待回写\n🟢\n360"}
+PASS | [C2-5] 汇总 locally_edited=true 且 pending=false | {"table_name":"demand_orders","row_count":360,"in_registry":true,"db_editable":true,"locally_edited":true,"csv_sync_pending":false,"csv_sync_error":null,"csv_sync_attempts":0,"csv_sync_last_attempt_at":null,"csv_file":"customer_demand_orders.csv"}
+PASS | [C2-5] 无草稿改动时按钮为「从工程库重试回写」 | 
+PASS | [C2-6] 有草稿改动时按钮切换为「保存并回写 CSV」 | 
+PASS | [C2-6] 此时不出现「从工程库重试回写」 | 
+PASS | [C2-6] 草稿路径保存并回写成功后回到「已同步」 | 
+PASS | [C2-6] 汇总回到干净态 | {"table_name":"demand_orders","row_count":360,"in_registry":true,"db_editable":true,"locally_edited":false,"csv_sync_pending":false,"csv_sync_error":null,"csv_sync_attempts":0,"csv_sync_last_attempt_at":null,"csv_file":"customer_demand_orders.csv"}
+PASS | [C2-6] 案例 CSV 已回写草稿值 4444 | {"traceId":"TRC-01-0001","csvQty":"4444.0"}
+PASS | [C2-7] 再次失败后状态落库且次数=1 | {"table_name":"demand_orders","row_count":360,"in_registry":true,"db_editable":true,"locally_edited":true,"csv_sync_pending":true,"csv_sync_error":"案例 CSV 回写失败，工程库已保存但 CSV 待同步：[WinError 5] 拒绝访问。: 'C:\\\\Users\\\\吴一帆\\\\AppData\\\\Roaming\\\\LarkShell\\\\aha\\\\users\\\\d8b7a1d281e651080ed9751288866e5c\\\\doubao\\\\.doubao\\\\agent_mode\\\\workspace\\\\.sessions\\\\38460588393170946\\\\agents\\\\m_
+PASS | [C2-7] 库内重试仍失败后次数递增到 2 | {"table_name":"demand_orders","row_count":360,"in_registry":true,"db_editable":true,"locally_edited":true,"csv_sync_pending":true,"csv_sync_error":"案例 CSV 回写失败，工程库未变但 CSV 待同步：[WinError 5] 拒绝访问。: 'C:\\\\Users\\\\吴一帆\\\\AppData\\\\Roaming\\\\LarkShell\\\\aha\\\\users\\\\d8b7a1d281e651080ed9751288866e5c\\\\doubao\\\\.doubao\\\\agent_mode\\\\workspace\\\\.sessions\\\\38460588393170946\\\\agents\\\\m_0
+PASS | [C2-7] 状态条显示「第 2 次失败」 | 
+PASS | [C2-7] 恢复可写后重试成功并清除状态 | {"table_name":"demand_orders","row_count":360,"in_registry":true,"db_editable":true,"locally_edited":false,"csv_sync_pending":false,"csv_sync_error":null,"csv_sync_attempts":0,"csv_sync_last_attempt_at":null,"csv_file":"customer_demand_orders.csv"}
+PASS | [C2-7] 案例 CSV 已含库内值 4545 | {"traceId":"TRC-01-0001","csvQty":"4545.0"}
+PASS | [C2-8] 界面提示保存被服务端阻断 | 
+PASS | [C2-8] 阻断后不产生待同步状态（pending=false / attempts=0） | {"table_name":"demand_orders","row_count":360,"in_registry":true,"db_editable":true,"locally_edited":false,"csv_sync_pending":false,"csv_sync_error":null,"csv_sync_attempts":0,"csv_sync_last_attempt_at":null,"csv_file":"customer_demand_orders.csv"}
+PASS | [C2-8] 案例 CSV 未被改动 | 
+PASS | [C2-8] 工程库数据未变 | {"total_rows":360}
+PASS | [C2-9] 无待同步差异的表返回 409 | {"status":409,"body":"{\"detail\":\"表 products 没有待同步差异（工程库与案例 CSV 已一致），无需重新同步\"}"}
+PASS | [C2-9] Q8-A 独立库表返回 400 | {"status":400,"body":"{\"detail\":\"表 production_shift_tiers 无案例 CSV 映射，不支持重新同步\"}"}
+PASS | [C2-9] 未知表名返回 400 | {"status":400,"body":"{\"detail\":\"未知表名: not_a_table\"}"}
+INFO | [C2-x] 保存成功后网格仍显示提交前草稿（服务端归一化值需刷新可见） | {"说明":"既有保存流程行为，本轮未改动；C2-2 / C2-6 的截图可见该现象"}
+
+=== 汇总：PASS 49 / FAIL 0 / INFO 1；consoleErrors=1 pageErrors=0

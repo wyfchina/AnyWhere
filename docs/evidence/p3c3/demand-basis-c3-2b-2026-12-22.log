@@ -1,0 +1,13 @@
+=== avg_daily_demand / has_policy ===
+SUP_01/FG_A: avg_daily=0.000000 has_policy=False s=0.0 S=0.0
+SUP_01/RM_01: avg_daily=0.000000 has_policy=False s=0.0 S=0.0
+PLT_01/FG_A: avg_daily=14.285714 has_policy=False s=0.0 S=0.0
+PLT_01/RM_01: avg_daily=14.285714 has_policy=True s=200.0 S=600.0
+DC_01/FG_A: avg_daily=14.285714 has_policy=True s=120.0 S=320.0
+DC_01/RM_01: avg_daily=0.000000 has_policy=False s=0.0 S=0.0
+CUST_01/FG_A: avg_daily=14.285714 has_policy=False s=0.0 S=0.0
+CUST_01/RM_01: avg_daily=0.000000 has_policy=False s=0.0 S=0.0
+--- ss_rev0: profit=64055.08 revenue=301918.33 carrying=26225.05 otd=1.0 satisfied=1.0 prod_completed=5 produced=1274.51 inv_mean=247.66 zero_pairs=[] zero_skipped=0
+--- rq_rev0: profit=78271.78 revenue=301918.33 carrying=25169.34 otd=1.0 satisfied=1.0 prod_completed=6 produced=1200.0 inv_mean=241.13 zero_pairs=[] zero_skipped=0
+--- dos_rev0: profit=107643.1 revenue=301918.33 carrying=14238.66 otd=1.0 satisfied=1.0 prod_completed=8 produced=1155.5 inv_mean=128.19 zero_pairs=[] zero_skipped=0
+--- ss_rev7: profit=64055.08 revenue=301918.33 carrying=26225.05 otd=1.0 satisfied=1.0 prod_completed=5 produced=1274.51 inv_mean=247.66 zero_pairs=[] zero_skipped=0

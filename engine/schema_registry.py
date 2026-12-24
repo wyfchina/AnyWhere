@@ -80,7 +80,7 @@ class FieldRule:
 
     name: str
     display_name: str
-    dtype: str = "string"  # string | int | float | datetime | json | number_map | object_list
+    dtype: str = "string"  # string | int | float | bool | datetime | json | number_map | object_list
     required: bool = True
     unit: str | None = None
     enum: tuple[str, ...] | None = None
@@ -533,7 +533,13 @@ PRODUCTION_SHIFT_TIERS = TableRule(
         "period_id 留空或为 DEFAULT 表示产线默认行，某期间无专属行时回退到默认行"
     ),
     fields=(
-        FieldRule("line_id", "产线编码", description="产线唯一编码", key=True),
+        FieldRule(
+            "line_id",
+            "产线编码",
+            references="production_lines.line_id",
+            description="产线唯一编码（须存在于 production_lines）",
+            key=True,
+        ),
         FieldRule(
             "period_id",
             "期间",
@@ -556,6 +562,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="int",
             ge=1,
             le=3,
+            required=False,
             default=2,
             has_default=True,
             description="日常开班数",
@@ -566,6 +573,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="int",
             ge=1,
             le=3,
+            required=False,
             default=3,
             has_default=True,
             description="加班可开到的班次数",
@@ -576,6 +584,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             gt=0.0,
             unit="h",
+            required=False,
             default=192.0,
             has_default=True,
             description="单班月度名义工时",
@@ -586,6 +595,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             gt=0.0,
             le=1.0,
+            required=False,
             default=0.94,
             has_default=True,
             description="代表周标定后的有效产能占名义产能比例",
@@ -611,6 +621,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             ge=0.0,
             unit="CNY/月",
+            required=False,
             default=28000.0,
             has_default=True,
         ),
@@ -620,6 +631,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             ge=0.0,
             unit="h/月",
+            required=False,
             default=60.0,
             has_default=True,
         ),
@@ -629,12 +641,14 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             ge=0.0,
             unit="CNY/h",
+            required=False,
             default=180.0,
             has_default=True,
         ),
         FieldRule(
             "subcontract_allowed",
             "允许委外",
+            dtype="bool",
             required=False,
             default=True,
             has_default=True,
@@ -646,6 +660,7 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             ge=0.0,
             unit="件/月",
+            required=False,
             default=0.0,
             has_default=True,
         ),
@@ -655,8 +670,18 @@ PRODUCTION_SHIFT_TIERS = TableRule(
             dtype="float",
             ge=0.0,
             unit="CNY/件",
+            required=False,
             default=30.0,
             has_default=True,
+        ),
+    ),
+    cross_field_rules=(
+        CrossFieldRule(
+            code="E_CROSS_FIELD",
+            left="max_shifts",
+            right="base_shifts",
+            message="最大班次数不得小于基础班次数（max_shifts < base_shifts）",
+            hint="加班可开到的班次数必须 >= 日常开班数（与 S&OP 契约 ProductionShiftTierRecord 一致）",
         ),
     ),
 )
@@ -704,6 +729,38 @@ DEFERRED_ENTITIES: dict[str, str] = {
     "transport_capacity_pools": "S&OP 增量表，Q2-A 不纳入首期",
     "monthly_demand_plan": "S&OP 增量表，Q2-A 不纳入首期",
 }
+
+
+# ---------------------------------------------------------------------------
+# 库存策略扩展模型枚举（P3.2 Slice C3；唯一规则来源，仓储层与接口一律引用此处）
+# ---------------------------------------------------------------------------
+#: 补货策略类型（与 ``DesConfig.replenishment_policy`` 取值保持一致）
+INVENTORY_POLICY_TYPES: tuple[str, ...] = ("ss", "rq", "dos")
+
+#: 库存检查方式：连续检查 / 周期检查
+INVENTORY_REVIEW_MODES: tuple[str, ...] = ("continuous", "periodic")
+
+#: 策略分配作用域：情景运行级兜底 / 全局默认 / 站点默认
+INVENTORY_ASSIGNMENT_SCOPES: tuple[str, ...] = ("run_fallback", "global_default", "site_default")
+
+#: 取值来源标记：用户录入 / 旧版迁移 / 旧版迁移未确认 / 推导值 / 继承 / 模板 / 未配置
+INVENTORY_VALUE_SOURCES: tuple[str, ...] = (
+    "user_entered",
+    "migrated",
+    "migrated_unconfirmed",
+    "derived",
+    "inherited",
+    "template",
+    "not_configured",
+)
+
+#: 迁移写入的来源标记（旧 s 拆为「再订货点 + 安全库存」，安全库存缺省 0 且未确认）
+MIGRATED_REORDER_POINT_SOURCE: str = "migrated"
+MIGRATED_SAFETY_STOCK_SOURCE: str = "migrated_unconfirmed"
+DERIVED_ORDER_QTY_SOURCE: str = "derived"
+INHERITED_POLICY_SOURCE: str = "inherited"
+#: 显式最低库存保底未配置时的来源标记（保底只能由用户显式录入，系统绝不隐式生成）
+NO_FLOOR_SOURCE: str = "not_configured"
 
 
 # ---------------------------------------------------------------------------
@@ -882,4 +939,13 @@ __all__ = [
     "describe_table_meta",
     "enum_values",
     "pydantic_field_kwargs",
+    "INVENTORY_POLICY_TYPES",
+    "INVENTORY_REVIEW_MODES",
+    "INVENTORY_ASSIGNMENT_SCOPES",
+    "INVENTORY_VALUE_SOURCES",
+    "MIGRATED_REORDER_POINT_SOURCE",
+    "MIGRATED_SAFETY_STOCK_SOURCE",
+    "DERIVED_ORDER_QTY_SOURCE",
+    "INHERITED_POLICY_SOURCE",
+    "NO_FLOOR_SOURCE",
 ]

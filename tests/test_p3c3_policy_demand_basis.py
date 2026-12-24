@@ -269,9 +269,11 @@ def test_floor_negative_is_clamped_with_note() -> None:
     assert any("保底" in note for note in pol.notes)
 
 
-def test_floor_source_constant_and_not_a_field_model_table() -> None:
+def test_floor_source_constant_and_field_model_registration() -> None:
     assert registry.NO_FLOOR_SOURCE in registry.INVENTORY_VALUE_SOURCES
-    assert not registry.has_table("inventory_policy_floors")
+    # NO-First Phase 2 / 2.0-a：保底表已补登记字段级规则（不再刻意不登记）
+    assert registry.has_table("inventory_policy_floors")
+    assert registry.get_field("inventory_policy_floors", "source").enum == registry.INVENTORY_VALUE_SOURCES
 
 
 # ---------------------------------------------------------------------------

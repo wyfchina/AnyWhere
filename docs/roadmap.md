@@ -1,5 +1,7 @@
 # Anylo 产品与分阶段开发路线图（v1.1）
 
+> **口径提示（2026-12-25）**：本文状态声明中的 L2 Simio 适配器与运营级数字孪生已在 NO-First Phase 1 下线，阶段状态已过期。当前架构与路线以 [`no-first-architecture-v2.md`](no-first-architecture-v2.md) 为准；本文其余内容保留作历史参考，待统一修订。
+
 > **制定日期**：2026-12-10（v1.1 修订：2026-12-12）
 > **依据文档**：`docs/solution-design.md`（v0.1）、`docs/data-dictionary.md`（v0.4）、`docs/engine-design.md`（v0.2）、`docs/phase5-design.md`（v0.3）、`docs/phase6-design.md`（v0.1）、`docs/sop-18m-design.md`（v0.1）、`docs/pdf-reports-summary.md`及 `software/extracted/openapi.json`（Server `3.4.6`）。
 > **状态声明**：阶段 0 ~ 6 基础底座（核心契约、SQLite 工程库、L1/OR-Tools 快循环与 ALX 双向通道、ETL/聚类/校准、Web 分析工作台、L2 Simio MCP/Web API 适配器与行业契约扩展、运营级数字孪生及 Web UI 衔接）已开发并通过单测、静态检查与浏览器实测（注：`M5.3` ALX Server OpenAPI 依需求暂缓，未启用受许可服务端集群）。依据 2026-12-12 业务聚焦确认，v1.1 新增「**阶段 S1 ~ S3：18 个月月度 S&OP 产-仓-运匹配主线**」，将 L2 Simio 与 LMO/CVRPTW 重新定位为代表周物理参数标定器，升级 18 个月多周期产-仓-运 MIP 规划与会议决策看板。阶段 S1 ~ S3 与阶段 7 为当前**规划设计**。

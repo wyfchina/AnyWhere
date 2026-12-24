@@ -1,5 +1,7 @@
 # Anylo 阶段 5 详细设计规格：L2 Simio 双向集成、进阶行业契约与 ALX Server 适配器（M5.1–M5.3）
 
+> **归档声明（2026-12-25）**：本文是阶段 5 的历史设计记录，保留作参考，**不代表当前实现**。其中 M5.1 的 Simio Web API / CLI 与 `orchestrator.run_fast_loop` 引用已在 NO-First Phase 1 下线（`engine/contracts_ext/` 与 ALX 导入导出按拍板降级保留）。当前架构与路线以 [`no-first-architecture-v2.md`](no-first-architecture-v2.md) 为准；本文不逐行重写。
+
 ## 修订记录
 
 | 版本 | 日期 | 作者 | 变更摘要 |

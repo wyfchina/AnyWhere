@@ -513,3 +513,35 @@
 * **路网测试重跑（2026-12-25）**：`anylo-graphhopper` 恢复健康（`/health` 返回 200）后单独执行 `pytest tests/test_routing_and_gfa.py -q -p no:cacheprovider`，junit 权威结果 **5 项 / 0 失败 / 0 错误 / 0 跳过**，总耗时 3524.234 秒；全量回归中唯一的失败项已解除。证据 `docs/evidence/phase1/pytest-routing-rerun-2026-12-25.xml` 与同名 `.log`。
 
 * **交付报告**：`docs/phase1-no-first-delivery.md`（含 5 项验收材料与红线自查）。
+
+### NO-First Phase 2：渐进式 NO 引擎（L0→L3）与 Phase 1 承接事项（2026-12-25 启动）
+
+* **范围与基线**：按 `docs/no-first-architecture-v2.md` §3、§6 执行——用模块化 `engine/no/` 逐层替代 `engine/sop/planner.py`（2,126 行单体），并承接 Phase 1 拍板的三项事项（NO-L1 承接后删除旧求解链、库存策略配置四表补登记、文档清理）。基线 `main@56c336d`（Phase 1 合并提交，已推送 `origin`）；工作分支 `refactor/phase2-no-engine` 从 `main` 新建。本轮范围与提交策略的提问超时未应答，按「最小可回退」只做 2.0 准备小任务，**改动仅在工作树，未提交、未推送**。
+
+* **子阶段与独立验收门槛**（与架构文档 §3.3 / §6 一致；每层完成后停下复核，不自行推进下一层）：
+
+  | 子阶段 | 内容 | 独立验收门槛 |
+  | :--- | :--- | :--- |
+  | 2.0 准备 | 四表补登记字段规则；文档归档声明与口径提示；本计划登记 | 相关测试与 `ruff` 全绿；真实旧库只读试校验零 ERROR 且源库哈希不变 |
+  | 2.1 NO-L0 | `ir.py` / `contracts.py` / `module_base.py` / `kernel.py`（< 400 行）/ `compiler.py` + L0 三模块 `flow_balance`、`demand_fulfillment`、`inventory_carry` | 3 节点 × 2 周期 Excel 手算守恒基线误差 < 1e-6；支持厂际直发、总仓→分仓→客户任意跳数与越库 |
+  | 2.2 NO-L1 | L0 + `bom_production`、`shift_capacity`、`warehouse_capacity`、`transport_pools`、`rolling_stability`；**承接后即刻删除** `engine/sop/interplant.py`、`engine/sop/fast_loop.py` | 与 `tests/test_m_s1_sop_18m.py`、`tests/test_p32_damping_materials_granularity.py` 同输入口径一致、切换后无回归，再切换 `/api/sop/*` 默认路由并停用 `planner.py` |
+  | 2.3 NO-L2 | L1 + `facility_open_close`、`assets_constraints` 与一等公民表 `facility_capacity_tiers` | GFA 候选点一键导入 `Consider` 并完成开闭择优；跨期开闭无「先开后用」违背；至少 1 个 ALX NO 标杆场景对账 |
+  | 2.4 NO-L3 | L2 + `custom_constraints`、`tariffs_and_finance`、`piecewise_pricing` 与 `tightener.py` | 声明式 MOQ / 单源 / 份额 / 碳排约束免改 Python 代码生效；`tightener` 自动 Big-M 与手工紧界一致；`kernel.py` < 400 行 |
+  | 后处理 | `postprocess/path_reconstructor.py`（端到端全路径四张视图）、`postprocess/kpi_gate.py`（已存在） | 可与 L0 / L1 并行；客户 / 产品全链路毛利视图与四张视图口径自洽 |
+
+* **红线承接**：单一规则真相源（新增实体一律先登记 `engine/schema_registry.py`，由 `engine/validation_service.py` 统一执行）；Q8-A 零破坏持久化（只新增独立表，并在旧库副本验证升级 / 回滚 / 重建）；零案例硬编码（`tests/test_engine_decoupling.py` 保持通过）；禁止静默退化（GraphHopper fail-closed、运行门禁无旁路、`kpi_publishable=False` 不当作可发布结果）；文档与实现同步。
+
+* **2.0-a 库存策略配置四表补登记字段规则（已完成，待复核）**：
+  * `engine/schema_registry.py` 新增 `inventory_policy_templates` / `inventory_policy_assignments` / `inventory_policy_extensions` / `inventory_policy_floors` 四张表的**字段级**规则（类型 / 必填 / 枚举 / 范围 / 主键），字段集合与仓储层加载列（`_POLICY_*_COLUMNS`）逐列一致；枚举一律引用本模块常量（`INVENTORY_POLICY_TYPES` / `INVENTORY_REVIEW_MODES` / `INVENTORY_ASSIGNMENT_SCOPES` / `INVENTORY_VALUE_SOURCES`）；新增 `POLICY_CONFIG_TABLE_NAMES`。
+  * **不登记**跨字段与按策略类型的参数完整性规则（规格「差异方案」未定稿，不凭实现推定）；**不声明外键**（四表按（站点, 产品）与 `inventory_policies` 复合关联，现有单字段外键机制表达不了）；四表**不加入** `APPROVED_TABLE_NAMES`（首期批准范围与 `validate_bundle` 口径不变）。
+  * `web/api/routers/projects.py` 的 `tables-summary` 跳过四表：已建库但暂不纳入工坊，既不计入库表清单，也不报成「已登记但未建库表」（写入接口与界面属 C3-3b）。
+  * 既有反向断言同步更新：`tests/test_p3c3_policy_storage.py`、`tests/test_p3c3_policy_demand_basis.py`；`tests/test_p32_data_studio_api.py` 增加「四表不出现在汇总」断言；新增 `tests/test_p2_policy_config_registry.py`（10 项）。
+  * 验证：6 个相关测试文件 **104 项全部通过**（失败 0 / 错误 0 / 跳过 0）；`ruff check` 6 个改动文件 `All checks passed!`；真实旧库（`output/project.sqlite`，SHA-256 `dc4534eb…`）在副本上只读试校验：扩展表 8 行、其余三表 0 行，**ERROR 0 / WARNING 0 / INFO 0**，源库哈希前后一致，内存内反例触发 `E_ENUM` / `E_RANGE`（证明规则确实执行）。证据 `docs/evidence/phase2/policy-config-registry-real-db.log` 与脚本 `verify_policy_config_registry_real_db.py`。
+  * **未接线**：四表仍只进运行门禁输入哈希，**未接入 ERROR 校验**——接线会改变阻断语义，待用户拍板。
+  * 已知限制：分配表主键含可空的 `facility_id`，字段模型的重复键检查会跳过含空键值的行，唯一性由数据库唯一约束兜底；`docs/evidence/p3c3/verify_floor_table_zero_impact.py` 中「保底表未登记」的断言是登记前口径，重跑会失败（历史证据按原样保留，未回改）。
+
+* **2.0-b 文档清理（已完成，待复核）**：按 Phase 1 拍板⑤，旧阶段设计文档 `docs/phase3-design.md`、`docs/phase4-design.md`、`docs/phase5-design.md`、`docs/phase6-design.md` 顶部加**归档声明**；活跃主文档 `docs/consultant-workbench-manual.md`、`docs/customer-trial-guide.md`、`docs/case-study-sandbox.md`、`docs/roadmap.md`、`docs/p3-2-data-studio-redesign-spec.md`、`docs/p3-input-experience-handoff.md` 顶部加**口径提示**并指向 `docs/no-first-architecture-v2.md`；不逐行重写；`docs/evidence/p31/*.log` 与 `docs/p3-1-*.md` 历史证据按原样保留。
+
+* **2.0 验收（真实执行）**：`pytest tests -q -p no:cacheprovider --ignore=tests/test_routing_and_gfa.py` **291 项 / 0 失败 / 0 错误 / 0 跳过**（38 个测试文件，含本轮新增 10 项，总耗时 712.311 秒，junit 权威计数），证据 `docs/evidence/phase2/pytest-2.0-full-no-routing.xml` 与同名 `.log`；`ruff check .` 为 `All checks passed!`；本轮无前端改动，**未执行 `npm run build`**（不记 PASS）；`tests/test_routing_and_gfa.py` 本轮未重跑（改动不涉及路网链路，其 2026-12-25 重跑结果仍有效）。
+
+* **待用户拍板（进入 2.1 NO-L0 之前）**：① 本轮范围与提交策略（当前仅本地改动）；② 四表是否接入运行门禁 ERROR 校验；③ 四表是否进入工坊可编辑范围（关联仍待办的 C3-3b 策略配置写入接口与界面）。

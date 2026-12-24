@@ -764,6 +764,455 @@ NO_FLOOR_SOURCE: str = "not_configured"
 
 
 # ---------------------------------------------------------------------------
+# 库存策略配置四表（NO-First Phase 2 / 2.0-a 补登记，2026-12-25）
+# 语义来源：docs/p3-inventory-policy-spec.md（Q12–Q17）+ ORM 列定义（engine/storage/models.py）
+# 登记边界：
+# - 只登记**字段级**规则（类型 / 必填 / 枚举 / 范围 / 主键），枚举一律引用本模块常量；
+# - 跨字段（如 (s,S) 的 S >= s）与按策略类型的参数完整性规则，待规格「差异方案」定稿后再登记，
+#   本轮不凭实现推定；
+# - 不声明 ``references``：四表按（站点, 产品）与 inventory_policies 关联，属复合关联，
+#   现有单字段外键机制表达不了，宁可不声明也不降级成弱校验；
+# - 本轮不接入运行门禁（仍只进输入哈希），接线另行拍板。
+# ---------------------------------------------------------------------------
+INVENTORY_POLICY_TEMPLATES = TableRule(
+    name="inventory_policy_templates",
+    display_name="库存策略模板库",
+    entity="库存策略模板",
+    key_fields=("template_code", "version"),
+    source="ORM inventory_policy_templates 表列集合；docs/p3-inventory-policy-spec.md §1 Q12；枚举取自本模块",
+    description=(
+        "工程级命名策略模板；同一模板编码下按版本唯一，修改只能追加新版本，"
+        "历史版本与已确认运行不得因后来修改而改变"
+    ),
+    fields=(
+        FieldRule("template_code", "模板编码", key=True, description="模板唯一编码（工程内）"),
+        FieldRule(
+            "version",
+            "版本号",
+            dtype="int",
+            ge=1,
+            key=True,
+            default=1,
+            has_default=True,
+            description="模板版本，从 1 起递增；与模板编码共同构成唯一键",
+        ),
+        FieldRule(
+            "is_current",
+            "当前版本",
+            dtype="bool",
+            default=True,
+            has_default=True,
+            description="是否为该模板编码的当前生效版本",
+        ),
+        FieldRule(
+            "template_name",
+            "模板名称",
+            required=False,
+            default="",
+            has_default=True,
+            description="模板显示名称（库内默认空串；命名要求由写入接口 C3-3b 约束）",
+        ),
+        FieldRule(
+            "policy_type",
+            "补货策略类型",
+            enum=INVENTORY_POLICY_TYPES,
+            required=False,
+            description="ss=(s,S) 订货至上限 / rq=(R,Q) 定量订货 / dos=按覆盖天数；留空表示未指定",
+        ),
+        FieldRule(
+            "review_mode",
+            "检查方式",
+            enum=INVENTORY_REVIEW_MODES,
+            required=False,
+            description="continuous 连续检查 / periodic 周期检查；留空表示未指定",
+        ),
+        FieldRule(
+            "review_period_days",
+            "检查周期",
+            dtype="int",
+            unit="天",
+            ge=0,
+            required=False,
+            description="周期检查的盘点周期天数；0 或留空表示未设置",
+        ),
+        FieldRule(
+            "reorder_point",
+            "再订货点",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="(s,S) 的 s / (R,Q) 的 R；留空表示未指定",
+        ),
+        FieldRule(
+            "order_up_to_S",
+            "目标库存上限 S",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="(s,S) 的 S；留空表示未指定",
+        ),
+        FieldRule(
+            "order_qty",
+            "独立订货批量 Q",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="(R,Q) 的 Q；留空或非正时引擎回退为推导值",
+        ),
+        FieldRule(
+            "dos_target_days",
+            "DOS 目标覆盖天数",
+            dtype="float",
+            unit="天",
+            ge=0.0,
+            required=False,
+            description="dos 策略的目标覆盖天数",
+        ),
+        FieldRule(
+            "dos_rop_days",
+            "DOS 触发覆盖天数",
+            dtype="float",
+            unit="天",
+            ge=0.0,
+            required=False,
+            description="dos 策略的触发覆盖天数",
+        ),
+        FieldRule(
+            "safety_stock",
+            "安全库存",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="安全库存（与再订货点分开表达）",
+        ),
+        FieldRule(
+            "safety_stock_method",
+            "安全库存确定方法",
+            required=False,
+            default="",
+            has_default=True,
+            description="安全库存的确定方法说明",
+        ),
+        FieldRule("description", "模板说明", required=False, default="", has_default=True),
+    ),
+)
+
+INVENTORY_POLICY_ASSIGNMENTS = TableRule(
+    name="inventory_policy_assignments",
+    display_name="库存策略分配",
+    entity="库存策略分配",
+    key_fields=("scope", "facility_id"),
+    source="ORM inventory_policy_assignments 表列集合；docs/p3-inventory-policy-spec.md §1 Q16；枚举取自本模块",
+    description=(
+        "情景级策略分配：运行级兜底 / 全局默认 / 站点默认；facility_id 用空串表达「无站点」"
+        "（run_fallback 与 global_default）；默认值不得覆盖扩展行的独立配置。"
+        "注意：主键含可空的 facility_id，字段模型的重复键检查会跳过含空键值的行，"
+        "该唯一性由数据库唯一约束兜底"
+    ),
+    fields=(
+        FieldRule(
+            "scope",
+            "分配作用域",
+            enum=INVENTORY_ASSIGNMENT_SCOPES,
+            key=True,
+            description="run_fallback 运行级兜底 / global_default 全局默认 / site_default 站点默认",
+        ),
+        FieldRule(
+            "facility_id",
+            "设施站点",
+            key=True,
+            required=False,
+            default="",
+            has_default=True,
+            description="站点编码；空串表示无站点（仅 run_fallback 与 global_default）",
+        ),
+        FieldRule(
+            "enabled",
+            "是否启用",
+            dtype="bool",
+            default=False,
+            has_default=True,
+            description="该分配行是否生效（库内默认关闭）",
+        ),
+        FieldRule(
+            "policy_type",
+            "补货策略类型",
+            enum=INVENTORY_POLICY_TYPES,
+            required=False,
+            description="ss / rq / dos；留空表示未指定",
+        ),
+        FieldRule(
+            "review_mode",
+            "检查方式",
+            enum=INVENTORY_REVIEW_MODES,
+            required=False,
+            description="continuous / periodic；留空表示未指定",
+        ),
+        FieldRule(
+            "review_period_days",
+            "检查周期",
+            dtype="int",
+            unit="天",
+            ge=0,
+            required=False,
+            description="周期检查的盘点周期天数；0 或留空表示未设置",
+        ),
+        FieldRule(
+            "reorder_point",
+            "再订货点",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="(s,S) 的 s / (R,Q) 的 R；留空表示未指定",
+        ),
+        FieldRule(
+            "order_up_to_S",
+            "目标库存上限 S",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="(s,S) 的 S；留空表示未指定",
+        ),
+        FieldRule(
+            "order_qty",
+            "独立订货批量 Q",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="(R,Q) 的 Q；留空或非正时引擎回退为推导值",
+        ),
+        FieldRule(
+            "dos_target_days",
+            "DOS 目标覆盖天数",
+            dtype="float",
+            unit="天",
+            ge=0.0,
+            required=False,
+            description="dos 策略的目标覆盖天数",
+        ),
+        FieldRule(
+            "dos_rop_days",
+            "DOS 触发覆盖天数",
+            dtype="float",
+            unit="天",
+            ge=0.0,
+            required=False,
+            description="dos 策略的触发覆盖天数",
+        ),
+        FieldRule(
+            "safety_stock",
+            "安全库存",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="安全库存（与再订货点分开表达）",
+        ),
+        FieldRule(
+            "template_code",
+            "引用模板编码",
+            required=False,
+            default="",
+            has_default=True,
+            description="引用的策略模板编码；空串表示不引用模板",
+        ),
+        FieldRule(
+            "template_version",
+            "引用模板版本",
+            dtype="int",
+            ge=1,
+            required=False,
+            description="引用的模板版本号",
+        ),
+        FieldRule(
+            "source",
+            "取值来源",
+            enum=INVENTORY_VALUE_SOURCES,
+            default="user_entered",
+            has_default=True,
+            description="该行取值的来源标记",
+        ),
+        FieldRule("notes", "备注", required=False, default="", has_default=True),
+    ),
+)
+
+INVENTORY_POLICY_EXTENSIONS = TableRule(
+    name="inventory_policy_extensions",
+    display_name="库存策略扩展行",
+    entity="库存策略扩展",
+    key_fields=("facility_id", "sku_id"),
+    source="ORM inventory_policy_extensions 表列集合；docs/p3-inventory-policy-spec.md §1 Q13–Q16；枚举取自本模块",
+    description=(
+        "按（站点, 产品）登记独立策略参数；policy_type 留空表示继承，reorder_point 留空表示沿用旧 "
+        "safety_stock_s；只新增列、不改旧 inventory_policies 表列"
+    ),
+    fields=(
+        FieldRule("facility_id", "设施站点", key=True, description="站点编码"),
+        FieldRule("sku_id", "物料编码", key=True, description="物料编码"),
+        FieldRule(
+            "policy_type",
+            "补货策略类型",
+            enum=INVENTORY_POLICY_TYPES,
+            required=False,
+            description="ss / rq / dos；留空表示继承上级配置",
+        ),
+        FieldRule(
+            "policy_source",
+            "策略类型来源",
+            enum=INVENTORY_VALUE_SOURCES,
+            default="inherited",
+            has_default=True,
+            description="策略类型取值的来源标记",
+        ),
+        FieldRule(
+            "review_mode",
+            "检查方式",
+            enum=INVENTORY_REVIEW_MODES,
+            required=False,
+            description="continuous / periodic；留空表示继承上级配置",
+        ),
+        FieldRule(
+            "review_period_days",
+            "检查周期",
+            dtype="int",
+            unit="天",
+            ge=0,
+            required=False,
+            description="周期检查的盘点周期天数；0 或留空表示未设置",
+        ),
+        FieldRule(
+            "reorder_point",
+            "再订货点",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="再订货点；留空表示沿用旧 safety_stock_s",
+        ),
+        FieldRule(
+            "reorder_point_source",
+            "再订货点来源",
+            enum=INVENTORY_VALUE_SOURCES,
+            default="migrated",
+            has_default=True,
+            description="再订货点取值的来源标记",
+        ),
+        FieldRule(
+            "safety_stock",
+            "安全库存",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="安全库存；迁移缺省 0 且标记未确认",
+        ),
+        FieldRule(
+            "safety_stock_source",
+            "安全库存来源",
+            enum=INVENTORY_VALUE_SOURCES,
+            default="migrated_unconfirmed",
+            has_default=True,
+            description="安全库存取值的来源标记",
+        ),
+        FieldRule(
+            "order_qty",
+            "独立订货批量 Q",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="独立订货批量；留空或非正时引擎回退为推导值",
+        ),
+        FieldRule(
+            "order_qty_source",
+            "独立批量来源",
+            enum=INVENTORY_VALUE_SOURCES,
+            default="derived",
+            has_default=True,
+            description="独立批量取值的来源标记",
+        ),
+        FieldRule(
+            "template_code",
+            "引用模板编码",
+            required=False,
+            default="",
+            has_default=True,
+            description="引用的策略模板编码；空串表示不引用模板",
+        ),
+        FieldRule(
+            "template_version",
+            "引用模板版本",
+            dtype="int",
+            ge=1,
+            required=False,
+            description="引用的模板版本号",
+        ),
+        FieldRule("notes", "备注", required=False, default="", has_default=True),
+    ),
+)
+
+INVENTORY_POLICY_FLOORS = TableRule(
+    name="inventory_policy_floors",
+    display_name="库存保底行",
+    entity="库存策略保底",
+    key_fields=("facility_id", "sku_id"),
+    source="ORM inventory_policy_floors 表列集合；docs/p3-inventory-policy-spec.md §1；枚举取自本模块",
+    description="按（站点, 产品）登记显式最低库存保底；只能用户显式录入，系统绝不隐式生成",
+    fields=(
+        FieldRule("facility_id", "设施站点", key=True, description="站点编码"),
+        FieldRule("sku_id", "物料编码", key=True, description="物料编码"),
+        FieldRule(
+            "min_stock_floor",
+            "最低库存保底",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="显式最低库存保底（件）",
+        ),
+        FieldRule(
+            "source",
+            "取值来源",
+            enum=INVENTORY_VALUE_SOURCES,
+            default="user_entered",
+            has_default=True,
+            description="保底值来源标记；系统不隐式生成保底行",
+        ),
+        FieldRule("notes", "备注", required=False, default="", has_default=True),
+    ),
+)
+
+#: 库存策略配置四表（已建库；写入接口与界面见 C3-3b，暂不纳入数据工坊对象树）
+POLICY_CONFIG_TABLE_NAMES: tuple[str, ...] = (
+    "inventory_policy_templates",
+    "inventory_policy_assignments",
+    "inventory_policy_extensions",
+    "inventory_policy_floors",
+)
+
+TABLES.update(
+    {
+        t.name: t
+        for t in (
+            INVENTORY_POLICY_TEMPLATES,
+            INVENTORY_POLICY_ASSIGNMENTS,
+            INVENTORY_POLICY_EXTENSIONS,
+            INVENTORY_POLICY_FLOORS,
+        )
+    }
+)
+
+
+# ---------------------------------------------------------------------------
 # 只读访问接口（供校验服务、仓储层、API 与前端元数据使用）
 # ---------------------------------------------------------------------------
 def has_table(name: str) -> bool:
@@ -948,4 +1397,5 @@ __all__ = [
     "DERIVED_ORDER_QTY_SOURCE",
     "INHERITED_POLICY_SOURCE",
     "NO_FLOOR_SOURCE",
+    "POLICY_CONFIG_TABLE_NAMES",
 ]

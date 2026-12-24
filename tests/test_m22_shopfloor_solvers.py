@@ -12,11 +12,8 @@ import yaml
 from engine.adapters import PythonShopfloorAdapter
 from engine.contracts import validate_canonical_dataset
 from engine.scenario_loader import load_case_scenario
-from engine.solvers import (
-    materialize_interplant_flows,
-    solve_interplant_fast,
-    solve_lastmile_vrp_and_gates,
-)
+from engine.solvers.lastmile_vrp import solve_lastmile_vrp_and_gates
+from engine.sop.interplant import materialize_interplant_flows, solve_interplant_fast
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 CASE_DIR = ROOT_DIR / "cases" / "examples" / "sandbox_24w"

@@ -15,12 +15,12 @@ from engine.scenario_loader import load_case_scenario
 from scripts.benchmark_des_vs_alx import (
     _CONFIG_BY_CASE,
     BENCHMARK_DES_CONFIG,
+    _extract_alx_value,
     evaluate_benchmark_case,
     evaluate_t6_sandbox_multirep,
     evaluate_t7_lmo_benchmark,
     evaluate_t8_risk_benchmark,
     run_all_benchmarks,
-    _extract_alx_value,
 )
 from scripts.build_des_benchmarks import build_all_benchmarks, build_all_t1_to_t3_benchmarks
 

@@ -278,6 +278,10 @@ def test_sop_api_solver_selection_and_diagnose_iis(tmp_path: Path) -> None:
         assert "CPLEX" not in solvers_by_id
         assert solvers_by_id["GUROBI"]["available"] is True
 
+        # P3.3 运行前输入硬门禁：先确认输入版本
+        ok = client.post("/api/projects/sandbox_24w/scenarios/Anylo_Sandbox_24W_SIM/confirm")
+        assert ok.status_code == 200, ok.text
+
         g_resp = client.post(
             "/api/sop/plan",
             json={

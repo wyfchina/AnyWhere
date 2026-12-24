@@ -1,26 +1,21 @@
 import {
   Activity,
-  BarChart3,
   BookOpen,
   CalendarRange,
   ChevronLeft,
   ChevronRight,
-  Cpu,
   Database,
   Download,
-  Factory,
   FileSpreadsheet,
   FolderPlus,
   GitCompareArrows,
   Layers,
   MapPin,
   Moon,
-  Radar,
   RefreshCw,
   ShieldAlert,
   Sun,
   Trash2,
-  Truck,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { apiClient } from '../api/client'
@@ -37,42 +32,35 @@ interface AppShellProps {
   children: ReactNode
 }
 
-type NavItem = { id: NavSection; label: string; icon: typeof Layers; badge?: string }
+type NavItem = {
+  id: NavSection
+  label: string
+  icon: typeof Layers
+  badge?: string
+  /** 侧栏展开时显示的短文案（默认同 label）；用于避免长标签被截断 */
+  shortLabel?: string
+}
 
 /**
- * 一级侧栏分区（保留全部 11 个页面，仅按动线分组并上移数据工坊）：
- * 概览与数据 → 规划与仿真实验 → 多维结果分析 → 联调、孪生与治理。
+ * 一级侧栏（Phase 1 由 11 页收口为 6 页）：决策与数据 → 规划、压测与治理。
+ * 已下线：Simio L2 联调、运营数字孪生、车间瓶颈与四段归因；
+ * 原「财务 P&L 与对账」「库存、运输与碳排」并入「决策总览与方案对比」子页签。
  */
 const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
   {
-    title: '概览与数据',
+    title: '决策与数据',
     items: [
-      { id: 'overview', label: '总览与方案对比', icon: Layers },
-      { id: 'studio', label: '模型数据与校准', icon: Database },
+      { id: 'overview', label: '决策总览与方案对比', icon: Layers },
+      { id: 'studio', label: '模型数据与体检', icon: Database },
     ],
   },
   {
-    title: '规划与仿真实验',
+    title: '规划、压测与治理',
     items: [
-      { id: 'sop', label: '18月 S&OP 匹配', icon: CalendarRange, badge: 'S&OP' },
-      { id: 'des', label: '自主 DES 仿真', icon: Activity, badge: 'DES' },
-      { id: 'network', label: 'GIS 网络与服务区', icon: MapPin },
-    ],
-  },
-  {
-    title: '多维结果分析',
-    items: [
-      { id: 'financials', label: '财务 P&L 与对账', icon: BarChart3 },
-      { id: 'operations', label: '库存、运输与碳排', icon: Truck },
-      { id: 'shopfloor', label: '车间瓶颈与四段归因', icon: Factory },
-    ],
-  },
-  {
-    title: '联调、孪生与治理',
-    items: [
-      { id: 'simio', label: 'Simio L2 联调', icon: Cpu, badge: 'L2' },
-      { id: 'twin', label: '运营数字孪生', icon: Radar, badge: 'Twin' },
-      { id: 'governance', label: 'AI 诊断与门控', icon: ShieldAlert, badge: 'Gate' },
+      { id: 'network', label: '路网与绿地选址（GFA）', icon: MapPin },
+      { id: 'sop', label: '网络优化与 S&OP（NO）', shortLabel: '网络优化与 S&OP', icon: CalendarRange, badge: 'NO' },
+      { id: 'des', label: '风险仿真压测（DES）', icon: Activity, badge: 'DES' },
+      { id: 'governance', label: '批跑自动化与治理', icon: ShieldAlert, badge: 'Gate' },
     ],
   },
 ]
@@ -217,7 +205,7 @@ export function AppShell({
                   >
                     <span className="flex items-center gap-2.5 truncate">
                       <Icon className="h-4 w-4 shrink-0" />
-                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                      {!sidebarCollapsed && <span className="truncate">{item.shortLabel ?? item.label}</span>}
                     </span>
                     {!sidebarCollapsed && item.badge && (
                       <span className="rounded bg-[var(--bg-surface-muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">

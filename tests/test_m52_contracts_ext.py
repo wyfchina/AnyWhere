@@ -18,8 +18,8 @@ from engine.contracts_ext import (
     simulate_batch_fefo,
     simulate_returnable_container_loop,
 )
-from engine.orchestrator import run_fast_loop
 from engine.scenario_loader import load_case_scenario
+from engine.sop.fast_loop import run_fast_loop
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SANDBOX_CASE = ROOT_DIR / "cases" / "examples" / "sandbox_24w"

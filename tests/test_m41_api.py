@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 
 from engine.parsers.alx_results import parse_alx_results_dir
 from engine.reconcile import compare_run_snapshots
+from engine.sop.fast_loop import run_fast_loop
+from engine.storage.repository import load_bundle_from_db, save_fast_loop_run_to_db
 from web.api.config import AppConfig
 from web.api.main import create_app
 
@@ -203,23 +205,21 @@ def test_fastapi_end_to_end_workbench_flow(tmp_path: Path) -> None:
         assert drv_resp.status_code == 200
         assert (cases_dir / "sandbox_24w" / "scenarios" / "web_derived_variant.yaml").is_file()
 
-        # 3. 触发快循环异步任务并轮询完成 + 四段式归因下钻 + 运营碳排 + 双引擎对账
-        job_resp = client.post(
-            "/api/runs/fast-loop",
-            json={"project_id": pid, "scenario_id": base_sid, "max_iters": 2, "seed": 42},
+        # P3.3 运行前输入硬门禁：先确认输入版本（供后续标定上传等运行入口使用）
+        ok = client.post(f"/api/projects/{pid}/scenarios/{base_sid}/confirm")
+        assert ok.status_code == 200, ok.text
+
+        # 3. Phase 1 起快循环 API 入口已下线；保留的 engine/sop/fast_loop 仅供标定与蒙特卡洛复用，
+        #    这里直接落库一次运行，用于回归四段式归因下钻 + 运营碳排 + 双引擎对账
+        fl_bundle = load_bundle_from_db(cfg.project_db, pid, base_sid)
+        fl_res = run_fast_loop(
+            fl_bundle,
+            max_iters=2,
+            seed=42,
+            validate_contracts=True,
+            max_vrp_seconds_per_wave=1,
         )
-        assert job_resp.status_code == 200
-        job_id = job_resp.json()["job_id"]
-        deadline = time.time() + 45.0
-        job_state = None
-        while time.time() < deadline:
-            js = client.get(f"/api/jobs/{job_id}").json()
-            if js["status"] in ("COMPLETED", "FAILED"):
-                job_state = js
-                break
-            time.sleep(0.25)
-        assert job_state is not None and job_state["status"] == "COMPLETED", job_state
-        fast_rid = job_state["result"]["run_id"]
+        fast_rid = save_fast_loop_run_to_db(cfg.project_db, pid, base_sid, fl_res, backend="L1_FAST")
 
         traces_resp = client.get(f"/api/analytics/traces?run_id={fast_rid}&limit=10")
         assert traces_resp.status_code == 200

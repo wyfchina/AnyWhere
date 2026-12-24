@@ -13,14 +13,9 @@ import { RunBasketDrawer } from './components/RunBasketDrawer'
 import { WorkspaceWelcomePanel } from './components/WorkspaceWelcomePanel'
 import { DataStudioPage } from './pages/DataStudioPage'
 import { DesWorkbenchPage } from './pages/DesWorkbenchPage'
-import { DigitalTwinPage } from './pages/DigitalTwinPage'
-import { FinancialsPage } from './pages/FinancialsPage'
 import { GovernancePage } from './pages/GovernancePage'
 import { NetworkGisPage } from './pages/NetworkGisPage'
-import { OperationsCarbonPage } from './pages/OperationsCarbonPage'
 import { OverviewPage } from './pages/OverviewPage'
-import { ShopfloorTracePage } from './pages/ShopfloorTracePage'
-import { SimioLabPage } from './pages/SimioLabPage'
 import { SopWorkbenchPage } from './pages/SopWorkbenchPage'
 import { useWorkspaceStore } from './store/workspaceStore'
 
@@ -131,13 +126,10 @@ export function App() {
     void qc.invalidateQueries({ queryKey: ['runs'] })
     void qc.invalidateQueries({ queryKey: ['compare'] })
     void qc.invalidateQueries({ queryKey: ['jobs'] })
-    void qc.invalidateQueries({ queryKey: ['shopfloor'] })
     void qc.invalidateQueries({ queryKey: ['timeseries'] })
     void qc.invalidateQueries({ queryKey: ['operations'] })
-    void qc.invalidateQueries({ queryKey: ['traces'] })
     void qc.invalidateQueries({ queryKey: ['reconcile-engines'] })
     void qc.invalidateQueries({ queryKey: ['run-detail'] })
-    void qc.invalidateQueries({ queryKey: ['simio-runs'] })
   }
 
   // 自动监听后台任务从 RUNNING/QUEUED -> COMPLETED 转变并刷新全部视图
@@ -247,41 +239,8 @@ export function App() {
                 onRefreshAll={refreshAll}
               />
             )}
-            {activeNav === 'financials' && (
-              <FinancialsPage
-                project={currentProject}
-                comparison={compareQuery.data}
-                onRefreshAll={refreshAll}
-              />
-            )}
             {activeNav === 'network' && (
               <NetworkGisPage project={currentProject} scenarios={scenarios} runs={runs} />
-            )}
-            {activeNav === 'operations' && (
-              <OperationsCarbonPage comparison={compareQuery.data} />
-            )}
-            {activeNav === 'shopfloor' && (
-              <ShopfloorTracePage
-                project={currentProject}
-                scenarios={scenarios}
-                runs={runs}
-                onRefreshAll={refreshAll}
-              />
-            )}
-            {activeNav === 'simio' && (
-              <SimioLabPage
-                project={currentProject}
-                scenarios={scenarios}
-                runs={runs}
-                onRefreshAll={refreshAll}
-              />
-            )}
-            {activeNav === 'twin' && (
-              <DigitalTwinPage
-                project={currentProject}
-                scenarios={scenarios}
-                onRefreshAll={refreshAll}
-              />
             )}
             {activeNav === 'governance' && (
               <GovernancePage

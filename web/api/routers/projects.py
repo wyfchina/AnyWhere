@@ -26,6 +26,7 @@ from engine.excel_onboarding import (
     parse_and_validate_master_excel,
 )
 from engine.project_templates import create_project_from_template, list_project_templates
+from engine.run_gate import confirm_scenario_inputs, evaluate_run_gate
 from engine.scenario_loader import ScenarioOverlay
 from engine.storage.models import ProjectRow, ScenarioRow, SimulationRunRow, SiteRow
 from engine.storage.repository import (
@@ -809,3 +810,32 @@ def export_scenario_master_excel(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{safe_pid}_{safe_sc}_master_data.xlsx"'},
     )
+
+
+@router.get("/{project_id}/scenarios/{scenario_id}/run-gate")
+def get_scenario_run_gate(
+    project_id: str,
+    scenario_id: str,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """P3.3：查询运行前输入硬门禁状态（不抛 409/422，供界面渲染门禁状态条）。"""
+    try:
+        return evaluate_run_gate(cfg.project_db, project_id, scenario_id).to_dict()
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/{project_id}/scenarios/{scenario_id}/confirm")
+def confirm_scenario_inputs_endpoint(
+    project_id: str,
+    scenario_id: str,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """P3.3：确认当前输入数据版本；存在任一 ERROR（422）或 CSV 待同步（409）时拒绝确认。"""
+    try:
+        decision = confirm_scenario_inputs(cfg.project_db, project_id, scenario_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if not decision.passed:
+        raise HTTPException(status_code=decision.status_code, detail=decision.to_dict())
+    return decision.to_dict()

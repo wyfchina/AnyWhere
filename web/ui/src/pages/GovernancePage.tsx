@@ -507,7 +507,10 @@ export function GovernancePage({ project, runs, onRefreshAll }: GovernancePagePr
                           <span className="text-[11px] text-[var(--text-secondary)]">{p.suggested_experiment}</span>
                           <button
                             type="button"
-                            onClick={() => setActiveNav(p.suggested_nav_target)}
+                            onClick={() => {
+                              // Phase 1：车间类验证入口已并入 S&OP（NO）代表周标定，其余按原目标跳转
+                              setActiveNav(p.suggested_nav_target === 'shopfloor' ? 'sop' : p.suggested_nav_target)
+                            }}
                             className="shrink-0 rounded border border-[var(--accent-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-primary-soft)]"
                           >
                             前往验证实验

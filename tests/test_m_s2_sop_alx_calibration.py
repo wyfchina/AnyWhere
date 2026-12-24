@@ -17,8 +17,8 @@ from engine.sop import (
     run_representative_week_calibration,
     solve_sop_plan,
 )
+from engine.sop.contracts import InventorySnapshotRecord, OperationalSnapshot
 from engine.storage import sync_case_to_db
-from engine.twin import InventorySnapshotRecord, OperationalSnapshot
 from tests.test_m_s1_sop_18m import _build_hetero_sop_case
 from web.api.config import AppConfig
 from web.api.main import create_app
@@ -134,6 +134,12 @@ def test_fastapi_sop_endpoints_end_to_end(tmp_path: Path) -> None:
         m_data = m_resp.json()
         assert "CONSENSUS" in m_data["available_demand_versions"]
         assert any(s["path"] == "output/alx/sandbox_24w/outputs/no/consensus_18m" for s in m_data["available_alx_no_sources"])
+
+        # P3.3 运行前输入硬门禁：先确认输入版本
+        ok = client.post(
+            f"/api/projects/{bundle.manifest.case_id}/scenarios/{bundle.scenario_id}/confirm"
+        )
+        assert ok.status_code == 200, ok.text
 
         # 2. plan (4 策略对比)
         p_resp = client.post(

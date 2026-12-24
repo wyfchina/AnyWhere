@@ -11,7 +11,6 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from engine.orchestrator import run_fast_loop
 from engine.scenario_loader import CaseBundle, CaseManifest, load_case_scenario
 from engine.sop.contracts import (
     ProductionShiftTierRecord,
@@ -22,6 +21,7 @@ from engine.sop.contracts import (
     WarehouseCapacityRecord,
     build_month_buckets,
 )
+from engine.sop.fast_loop import run_fast_loop
 from engine.sop.planner import solve_sop_plan
 from engine.storage.repository import load_bundle_from_db, sync_case_to_db
 from web.api.config import AppConfig

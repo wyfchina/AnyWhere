@@ -41,6 +41,7 @@ import type {
 } from '../api/types'
 import { EChartBox } from '../components/EChartBox'
 import { KpiCard } from '../components/KpiCard'
+import { RunGateBar } from '../components/RunGateBar'
 import { useWorkspaceStore } from '../store/workspaceStore'
 
 interface SopWorkbenchPageProps {
@@ -169,6 +170,14 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
       }),
   })
 
+  // P3.3 运行前输入硬门禁：未通过时禁用全部求解 / 标定 / 对账 / 复盘入口（服务端仍会二次硬阻断）
+  const runGateQuery = useQuery({
+    queryKey: ['run-gate', project?.project_id, effectiveScenarioId],
+    enabled: Boolean(project && effectiveScenarioId),
+    queryFn: () => apiClient.getRunGate(project!.project_id, effectiveScenarioId),
+  })
+  const gatePassed = runGateQuery.data?.passed === true
+
   const availableDemandVersions = useMemo(
     () => metaQuery.data?.available_demand_versions ?? ['CONSENSUS'],
     [metaQuery.data],
@@ -210,7 +219,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
       lockedBaseline ? `${lockedBaseline.plan_id}_${frozenMonths}_${churnPenalty}` : 'unlocked',
       solverPreference,
     ],
-    enabled: Boolean(project && effectiveScenarioId),
+    enabled: Boolean(project && effectiveScenarioId && gatePassed),
     queryFn: () =>
       apiClient.runSopPlan({
         project_id: project!.project_id,
@@ -659,6 +668,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
     <div className="space-y-5">
       {/* 顶部控制条与双模操作区 */}
       <section className="surface-card p-5 space-y-4">
+        <RunGateBar gate={runGateQuery.data ?? null} loading={runGateQuery.isFetching} />
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
@@ -692,7 +702,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
                   )
                 }
               }}
-              disabled={planQuery.isFetching || !effectiveScenarioId}
+              disabled={planQuery.isFetching || !effectiveScenarioId || !gatePassed}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-medium text-white shadow-sm hover:opacity-95 disabled:opacity-60 cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${planQuery.isFetching ? 'animate-spin' : ''}`} />
@@ -702,7 +712,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
             <button
               type="button"
               onClick={() => calibrateMutation.mutate()}
-              disabled={calibrateMutation.isPending || !effectiveScenarioId}
+              disabled={calibrateMutation.isPending || !effectiveScenarioId || !gatePassed}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] disabled:opacity-60 cursor-pointer"
             >
               <Activity className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
@@ -732,7 +742,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
             <button
               type="button"
               onClick={() => reconcileMutation.mutate()}
-              disabled={reconcileMutation.isPending || !effectiveNoPath}
+              disabled={reconcileMutation.isPending || !effectiveNoPath || !gatePassed}
               title={effectiveNoPath ? `数据源：${effectiveNoPath}` : '当前案例下未检测到 ALX NO 实跑目录'}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] disabled:opacity-50 cursor-pointer"
             >
@@ -778,7 +788,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
             <button
               type="button"
               onClick={() => exportErpReviewMutation.mutate()}
-              disabled={exportErpReviewMutation.isPending || !effectiveScenarioId}
+              disabled={exportErpReviewMutation.isPending || !effectiveScenarioId || !gatePassed}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] disabled:opacity-60 cursor-pointer"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -788,7 +798,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
             <button
               type="button"
               onClick={() => planVsActualMutation.mutate()}
-              disabled={planVsActualMutation.isPending || !effectiveScenarioId}
+              disabled={planVsActualMutation.isPending || !effectiveScenarioId || !gatePassed}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] disabled:opacity-60 cursor-pointer"
             >
               <ClipboardCheck className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
@@ -798,7 +808,7 @@ export function SopWorkbenchPage({ project, scenarios }: SopWorkbenchPageProps) 
             <button
               type="button"
               onClick={() => diagnoseIisMutation.mutate()}
-              disabled={diagnoseIisMutation.isPending || !effectiveScenarioId}
+              disabled={diagnoseIisMutation.isPending || !effectiveScenarioId || !gatePassed}
               title="按严格硬约束（不允许破线松弛与强制全额履约）检测不可行冲突核（Gurobi IIS / 开源 Farkas）"
               className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-60 cursor-pointer"
             >

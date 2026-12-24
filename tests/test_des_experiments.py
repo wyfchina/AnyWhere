@@ -201,6 +201,11 @@ def test_des_experiments_fastapi_routes_end_to_end(tmp_path: Path) -> None:
         assert r_meta.status_code == 200
         assert len(r_meta.json()["variation_params"]) >= 8
 
+        # P3.3 运行前输入硬门禁：先确认两个参与对比的情景输入版本
+        for sid in ("Anylo_Sandbox_24W_SIM", "Anylo_Sandbox_24W_Mitigation"):
+            ok = client.post(f"/api/projects/sandbox_24w/scenarios/{sid}/confirm")
+            assert ok.status_code == 200, ok.text
+
         r_var = client.post(
             "/api/des/variation",
             json={

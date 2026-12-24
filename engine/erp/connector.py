@@ -12,7 +12,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
 
-from engine.twin.snapshot import (
+from engine.sop.contracts import (
     InTransitShipmentRecord,
     InventorySnapshotRecord,
     OperationalSnapshot,

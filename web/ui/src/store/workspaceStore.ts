@@ -5,6 +5,7 @@ import type {
   CompareViewStyle,
   CurrencyUnit,
   NavSection,
+  OverviewTab,
 } from '../api/types'
 
 export interface ToastItem {
@@ -13,10 +14,22 @@ export interface ToastItem {
   message: string
 }
 
+/** P3.3：从运行页一键跳回数据工坊的定位目标（表 + 行 + 单元格）。 */
+export interface StudioJumpTarget {
+  projectId: string
+  scenarioId: string
+  table: string
+  rowIndex: number | null
+  field: string | null
+  message: string
+  code: string
+}
+
 interface WorkspaceState {
   theme: 'light' | 'dark'
   sidebarCollapsed: boolean
   activeNav: NavSection
+  overviewTab: OverviewTab
   projectId: string | null
   benchmarkRunId: string | null
   selectedRunIds: string[]
@@ -31,12 +44,15 @@ interface WorkspaceState {
   createProjectModalOpen: boolean
   excelImportModalOpen: boolean
   importAlxTarget: { projectId: string; scenarioId: string } | null
+  /** P3.3：待消费的数据工坊定位目标（由运行页门禁状态条写入） */
+  studioJump: StudioJumpTarget | null
   toasts: ToastItem[]
 
   toggleTheme: () => void
   toggleSidebar: () => void
   setSidebarCollapsed: (collapsed: boolean) => void
   setActiveNav: (nav: NavSection) => void
+  setOverviewTab: (tab: OverviewTab) => void
   setProjectId: (pid: string | null) => void
   setBenchmarkRunId: (rid: string | null) => void
   setSelectedRunIds: (rids: string[]) => void
@@ -52,6 +68,9 @@ interface WorkspaceState {
   setCreateProjectModalOpen: (open: boolean) => void
   setExcelImportModalOpen: (open: boolean) => void
   setImportAlxTarget: (target: { projectId: string; scenarioId: string } | null) => void
+  setStudioJump: (target: StudioJumpTarget | null) => void
+  /** 切换到数据工坊并定位到指定表 / 行 / 单元格 */
+  jumpToStudio: (target: StudioJumpTarget) => void
   pushToast: (tone: ToastItem['tone'], message: string) => void
   dismissToast: (id: string) => void
 }
@@ -68,6 +87,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   theme: getInitialTheme(),
   sidebarCollapsed: false,
   activeNav: 'overview',
+  overviewTab: 'summary',
   projectId: null,
   benchmarkRunId: null,
   selectedRunIds: [],
@@ -82,6 +102,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   createProjectModalOpen: false,
   excelImportModalOpen: false,
   importAlxTarget: null,
+  studioJump: null,
   toasts: [],
 
   toggleTheme: () =>
@@ -103,6 +124,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
   setActiveNav: (activeNav) => set({ activeNav }),
+  setOverviewTab: (overviewTab) => set({ overviewTab }),
   setProjectId: (projectId) => set({ projectId, benchmarkRunId: null, selectedRunIds: [] }),
   setBenchmarkRunId: (benchmarkRunId) =>
     set((s) => {
@@ -135,6 +157,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   setCreateProjectModalOpen: (createProjectModalOpen) => set({ createProjectModalOpen }),
   setExcelImportModalOpen: (excelImportModalOpen) => set({ excelImportModalOpen }),
   setImportAlxTarget: (importAlxTarget) => set({ importAlxTarget }),
+  setStudioJump: (studioJump) => set({ studioJump }),
+  jumpToStudio: (studioJump) => set({ studioJump, activeNav: 'studio' }),
   pushToast: (tone, message) => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
     set((s) => ({ toasts: [...s.toasts.slice(-3), { id, tone, message }] }))

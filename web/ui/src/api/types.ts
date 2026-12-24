@@ -2,18 +2,14 @@ export type CompareMode = 'union' | 'intersection'
 export type CompareScope = 'all' | 'interplant' | 'shopfloor' | 'lastmile'
 export type CompareViewStyle = 'auto' | 'matrix' | 'pareto'
 export type CurrencyUnit = 'USD' | 'CNY'
-export type NavSection =
-  | 'overview'
-  | 'sop'
-  | 'des'
-  | 'financials'
-  | 'network'
-  | 'operations'
-  | 'shopfloor'
-  | 'simio'
-  | 'twin'
-  | 'governance'
-  | 'studio'
+/** 一级导航（Phase 1 收口为 6 页）：决策总览 / 数据工坊 / 路网与 GFA / NO / DES / 治理。 */
+export type NavSection = 'overview' | 'studio' | 'network' | 'sop' | 'des' | 'governance'
+
+/** 决策总览内部子页签：原「财务 P&L 与对账」「库存、运输与碳排」两个一级页面并入此处。 */
+export type OverviewTab = 'summary' | 'financials' | 'operations'
+
+/** AI 治理前提质询给出的验证入口；后端仍可能返回已下线的 shopfloor，前端需做映射。 */
+export type SuggestedNavTarget = 'des' | 'sop' | 'network' | 'studio' | 'shopfloor'
 
 export interface ProjectItem {
   project_id: string
@@ -612,6 +608,31 @@ export interface InputValidationReport {
   blocking: boolean
 }
 
+/** P3.3 运行前输入硬门禁的判定原因（与 engine/run_gate.py 常量对应）。 */
+export type RunGateReasonCode =
+  | 'OK'
+  | 'VALIDATION_ERROR'
+  | 'CSV_SYNC_PENDING'
+  | 'NOT_CONFIRMED'
+  | 'DATA_CHANGED'
+
+/** P3.3 运行前输入硬门禁判定结果（与 engine/run_gate.RunGateDecision.to_dict 对应）。 */
+export interface RunGateStatus {
+  project_id: string
+  scenario_id: string
+  passed: boolean
+  reason_code: RunGateReasonCode
+  status_code: number
+  message: string
+  data_hash: string
+  confirmed_data_hash: string | null
+  confirmed_at: string | null
+  error_count: number
+  warning_count: number
+  csv_sync_pending_tables: string[]
+  report: InputValidationReport
+}
+
 export interface TableColumnConstraints {
   ge: number | null
   gt: number | null
@@ -833,85 +854,7 @@ export interface CalibrationSignoffResult {
 }
 
 // ============================================================
-// 阶段 5：Simio L2 双通道联调与对账
-// ============================================================
-
-export interface SimioStagedRunItem {
-  run_id: string
-  case_id: string
-  scenario_id: string
-  mode: 'plan' | 'sim' | 'experiment'
-  routing_mode: 'product' | 'order'
-  contract_version: string
-  table_row_counts: Record<string, number>
-  updated_at: string
-  has_outputs: boolean
-  output_files: string[]
-  table_urls: Record<string, string>
-}
-
-export interface SimioRunsListResponse {
-  runs: SimioStagedRunItem[]
-}
-
-export interface StageSimioRunResponse {
-  run_id: string
-  manifest: Record<string, unknown> & {
-    case_id?: string
-    scenario_id?: string
-    mode?: string
-    routing_mode?: string
-    input_tables?: Record<string, number>
-  }
-  table_urls: Record<string, string>
-}
-
-export interface SimioL1L2Metrics {
-  orders: number
-  completed_qty: number
-  changeover_hours: number
-  avg_delay_minutes: number
-  otif_ratio: number
-  avg_effective_cap_ratio: number
-  delay_reasons: Record<string, number>
-}
-
-export interface SimioLineCapDiff {
-  line_id: string
-  l1_effective_cap_ratio: number
-  l2_effective_cap_ratio: number
-  delta: number
-}
-
-export interface SimioL1L2Diff {
-  l1: SimioL1L2Metrics
-  l2: SimioL1L2Metrics
-  deltas: {
-    changeover_hours: number
-    avg_delay_minutes: number
-    otif_ratio: number
-    avg_effective_cap_ratio: number
-    max_line_cap_ratio_diff: number
-  }
-  line_diffs: SimioLineCapDiff[]
-}
-
-export interface SimioRunResultResponse {
-  run_id: string
-  project_id: string
-  scenario_id: string
-  backend: string
-  mode?: string
-  status?: string
-  orders_count?: number
-  wo_rows: number
-  capacity_rows: number
-  persisted?: boolean
-  l1_vs_l2: SimioL1L2Diff | null
-}
-
-// ============================================================
-// 阶段 6：运营级数字孪生（快照推演、分级预警、应急对策权衡）
+// 运营级时点快照契约（Phase 1 起数字孪生模块已下线，快照结构仅供 S&OP 月末滚动复用）
 // ============================================================
 
 export interface InventorySnapshotRecord {
@@ -959,120 +902,6 @@ export interface OperationalSnapshot {
   }>
   active_events: Array<Record<string, unknown>>
   notes?: string
-}
-
-export interface AlertThresholds {
-  safety_stock_breach_warn_ratio?: number
-  safety_stock_breach_crit_ratio?: number
-  otif_warn_floor?: number
-  otif_crit_floor?: number
-  line_utilization_warn?: number
-  line_utilization_crit?: number
-  dock_wait_warn_minutes?: number
-  dock_wait_crit_minutes?: number
-}
-
-export interface TwinAlert {
-  alert_id: string
-  fingerprint: string
-  snapshot_id: string
-  as_of: string
-  alert_type:
-    | 'SAFETY_STOCK_BREACH'
-    | 'CUSTOMER_OTIF_RISK'
-    | 'LINE_OVERLOAD'
-    | 'DOCK_QUEUE_OVERFLOW'
-    | 'SUPPLY_DISRUPTION_WINDOW'
-  severity: 'INFO' | 'WARNING' | 'CRITICAL'
-  lifecycle_status: 'NEW' | 'PERSISTING' | 'ESCALATED' | 'RESOLVED'
-  entity_type: string
-  entity_id: string
-  sku_id?: string | null
-  period_id?: string | null
-  metric_name: string
-  observed_value: number
-  threshold_value: number
-  estimated_financial_impact_cny: number
-  recommended_actions: string[]
-  summary_zh: string
-}
-
-export interface ProjectedInventoryRow {
-  site_id: string
-  site_type: string
-  sku_id: string
-  initial_effective_qty: number
-  in_transit_qty: number
-  projected_demand_qty: number
-  projected_ending_qty: number
-  safety_stock_s: number
-  ss_coverage_ratio: number
-  stockout_penalty_cny_per_unit: number
-}
-
-export interface LineLoadRow {
-  factory_id: string
-  line_id: string
-  period_id: string
-  nominal_cap_hours: number
-  processing_hours: number
-  wip_load_hours: number
-  changeover_loss_hours: number
-  downtime_loss_hours: number
-  effective_cap_ratio: number
-  utilization_proxy: number
-}
-
-export interface RollingForecastResponse {
-  snapshot_id: string
-  as_of: string
-  horizon_weeks: number
-  run_id: string
-  elapsed_seconds: number
-  summary: Record<string, unknown>
-  projected_inventory: ProjectedInventoryRow[]
-  line_load: LineLoadRow[]
-  alerts: {
-    summary: Record<string, unknown>
-    active_alerts: TwinAlert[]
-    resolved_alerts: TwinAlert[]
-  }
-}
-
-export interface CountermeasureOutcome {
-  action_id: string
-  action_type: string
-  name: string
-  incremental_action_cost_cny: number
-  baseline_network_cost_cny: number
-  after_network_cost_cny: number
-  network_cost_delta_cny: number
-  otif_before: number
-  otif_after: number
-  otif_delta: number
-  stockout_orders_before: number
-  stockout_orders_after: number
-  saved_stockout_orders: number
-  recovered_value_cny: number
-  net_benefit_cny: number
-  roi_ratio: number
-  remaining_critical_alerts: number
-  remaining_total_alerts: number
-  elapsed_seconds: number
-}
-
-export interface CountermeasureTradeoffReport {
-  snapshot_id: string
-  alert_id: string
-  baseline_summary: Record<string, unknown>
-  recommended_action_id: string | null
-  total_elapsed_seconds: number
-  outcomes: CountermeasureOutcome[]
-}
-
-export interface EvaluateCountermeasuresResponse {
-  target_alert: TwinAlert | null
-  tradeoff_report: CountermeasureTradeoffReport
 }
 
 export type SopStrategyPreset =
@@ -1886,7 +1715,7 @@ export interface GovernancePremiseChallenge {
   falsification_evidence: string
   failure_consequence: string
   suggested_experiment: string
-  suggested_nav_target: NavSection
+  suggested_nav_target: SuggestedNavTarget
   question_for_owner: string
   mandatory_challenge: boolean
   technical_detail?: string

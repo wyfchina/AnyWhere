@@ -12,7 +12,6 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from engine.orchestrator import run_fast_loop
 from engine.routing import (
     CachedRoutingService,
     GfaConfig,
@@ -23,6 +22,7 @@ from engine.routing import (
 )
 from engine.scenario_loader import CaseBundle, CaseManifest, load_case_scenario
 from engine.solvers.lastmile_vrp import solve_lastmile_vrp_and_gates
+from engine.sop.fast_loop import run_fast_loop
 from engine.storage import load_bundle_from_db, sync_case_to_db
 from tests.test_blackbox_invariants import _build_micro_3node_2period_bundle
 from web.api.config import AppConfig
@@ -463,6 +463,10 @@ def test_routing_and_gfa_api_endpoints(tmp_path: Path) -> None:
         first_lane = od_apply.json()["rows"][0]
         matched = reloaded.transport_lanes[reloaded.transport_lanes["lane_id"] == first_lane["lane_id"]]
         assert float(matched.iloc[0]["distance_km"]) == pytest.approx(first_lane["new_distance_km"], abs=0.05)
+
+        # P3.3 运行前输入硬门禁：OD 校准写库后重新确认输入版本
+        ok = client.post("/api/projects/sandbox_24w/scenarios/Anylo_Sandbox_24W_SIM/confirm")
+        assert ok.status_code == 200, ok.text
 
         gfa_resp = client.post(
             "/api/routing/gfa",

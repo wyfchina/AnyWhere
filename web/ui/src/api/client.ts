@@ -16,7 +16,6 @@ import type {
   DesScenarioCompareResponse,
   DesVariationResponse,
   EtlCheckResponse,
-  EvaluateCountermeasuresResponse,
   ExampleProjectItem,
   ExcelImportResponse,
   GfaResponse,
@@ -33,16 +32,14 @@ import type {
   ProjectTemplateItem,
   ReconcileEnginesResponse,
   ResyncTableResponse,
-  RollingForecastResponse,
   RoutingBackendName,
   RoutingStatusResponse,
   RunDetail,
+  RunGateStatus,
   RunSnapshotSummary,
   ScanAlxDirResponse,
   ScenarioNode,
   ShopfloorComparisonResponse,
-  SimioRunResultResponse,
-  SimioRunsListResponse,
   SopCalibrateResponse,
   SopDiagnoseIisResponse,
   SopErpCheckResponse,
@@ -56,14 +53,12 @@ import type {
   SopReconcileAlxNoResponse,
   SopSolverPreference,
   SopStrategyPreset,
-  StageSimioRunResponse,
   StochasticDisruptionSpec,
   TablePreviewResponse,
   TablesSummaryResponse,
   TimeseriesResponse,
   TraceChainResponse,
   TraceListResponse,
-  TwinAlert,
   UpdateTableResponse,
 } from './types'
 
@@ -233,19 +228,6 @@ export const apiClient = {
     cny_per_usd?: number
   }) =>
     requestJson<CompareResponse>('/api/runs/compare', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
-
-  triggerFastLoop: (payload: {
-    project_id: string
-    scenario_id: string
-    max_iters?: number
-    seed?: number
-    info_delay_weeks?: number
-  }) =>
-    requestJson<AsyncJob>('/api/runs/fast-loop', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -455,6 +437,22 @@ export const apiClient = {
       { method: 'POST' },
     ),
 
+  /** P3.3：查询运行前输入硬门禁状态（恒 200，供界面渲染门禁状态条；无任何绕过参数）。 */
+  getRunGate: (projectId: string, scenarioId: string) =>
+    requestJson<RunGateStatus>(
+      `/api/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/run-gate`,
+    ),
+
+  /**
+   * P3.3：确认当前输入数据版本。存在任一 ERROR（422）或 CSV 待同步（409）时服务端拒绝确认，
+   * 前端抛出 ApiError（detail 即门禁判定，含单元格级校验报告）。
+   */
+  confirmScenarioInputs: (projectId: string, scenarioId: string) =>
+    requestJson<RunGateStatus>(
+      `/api/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/confirm`,
+      { method: 'POST' },
+    ),
+
   runEtlCheck: (projectId: string, scenarioId: string) =>
     requestJson<EtlCheckResponse>('/api/studio/etl-check', {
       method: 'POST',
@@ -541,89 +539,6 @@ export const apiClient = {
     }
     setTimeout(() => URL.revokeObjectURL(url), 10000)
   },
-
-  // 阶段 5：Simio L2 双通道联调
-  listSimioRuns: () => requestJson<SimioRunsListResponse>('/api/simio/runs'),
-
-  stageSimioRun: (payload: {
-    project_id: string
-    scenario_id: string
-    run_id?: string
-    source_run_id?: string | null
-    mode: 'plan' | 'sim' | 'experiment'
-    routing_mode: 'product' | 'order'
-  }) =>
-    requestJson<StageSimioRunResponse>('/api/simio/runs/stage', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
-
-  getSimioTablePage: (runId: string, tableName: string, offset = 0, limit = 100) =>
-    requestJson<Array<Record<string, unknown>>>(
-      `/api/simio/runs/${encodeURIComponent(runId)}/tables/${encodeURIComponent(tableName)}?offset=${offset}&limit=${limit}`,
-    ),
-
-  runSimioMcp: (payload: {
-    project_id: string
-    scenario_id: string
-    run_id?: string
-    source_run_id?: string | null
-    endpoint_url: string
-    mode: 'plan' | 'sim' | 'experiment'
-    routing_mode: 'product' | 'order'
-    expected_contract_version: string
-    expected_model_name?: string | null
-    max_orders?: number | null
-    compare_l1: boolean
-    persist: boolean
-  }) =>
-    requestJson<SimioRunResultResponse>('/api/simio/runs/run-mcp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
-
-  finalizeSimioRun: (runId: string, compareL1 = true) =>
-    requestJson<SimioRunResultResponse>(
-      `/api/simio/runs/${encodeURIComponent(runId)}/finalize`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ compare_l1: compareL1 }),
-      },
-    ),
-
-  // 阶段 6：运营级数字孪生
-  runTwinRollingForecast: (payload: {
-    project_id: string
-    scenario_id: string
-    snapshot: OperationalSnapshot
-    previous_alerts?: TwinAlert[]
-    max_iters?: number
-    seed?: number
-    persist?: boolean
-  }) =>
-    requestJson<RollingForecastResponse>('/api/twin/rolling-forecast', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
-
-  evaluateTwinCountermeasures: (payload: {
-    project_id: string
-    scenario_id: string
-    snapshot: OperationalSnapshot
-    alert_type?: string | null
-    alert_index?: number
-    max_iters?: number
-    seed?: number
-  }) =>
-    requestJson<EvaluateCountermeasuresResponse>('/api/twin/countermeasures/evaluate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
 
   // 18 个月月度 S&OP 双模工作台
   getSopMeta: (params: { project_id: string; scenario_id?: string; horizon_months?: number }) => {

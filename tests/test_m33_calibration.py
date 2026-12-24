@@ -23,9 +23,9 @@ from engine.calibration import (
     render_calibration_signoff_markdown,
 )
 from engine.calibration.evaluator import _extract_fast_loop_sim_tables
-from engine.orchestrator import run_fast_loop
 from engine.parsers.alx_results import parse_alx_results_dir
 from engine.scenario_loader import load_case_scenario
+from engine.sop.fast_loop import run_fast_loop
 
 ROOT = Path(__file__).resolve().parent.parent
 SANDBOX_CASE = ROOT / "cases" / "examples" / "sandbox_24w"

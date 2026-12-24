@@ -19,6 +19,8 @@ interface DesRiskAnalysisTabProps {
   isDark: boolean
   gridColor: string
   onPersistedRun: (runId: string) => void
+  /** P3.3：运行门禁未通过时禁用运行按钮 */
+  runDisabled?: boolean
 }
 
 export function DesRiskAnalysisTab({
@@ -28,6 +30,7 @@ export function DesRiskAnalysisTab({
   isDark,
   gridColor,
   onPersistedRun,
+  runDisabled,
 }: DesRiskAnalysisTabProps) {
   const { pushToast } = useWorkspaceStore()
   const [nReps, setNReps] = useState<number>(20)
@@ -433,7 +436,7 @@ export function DesRiskAnalysisTab({
           <button
             type="button"
             onClick={() => riskMut.mutate()}
-            disabled={!project || !scenarioId || riskMut.isPending}
+            disabled={!project || !scenarioId || riskMut.isPending || runDisabled}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent-primary)] px-3.5 text-xs font-medium text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-50"
           >
             <ShieldAlert className="h-3.5 w-3.5" />

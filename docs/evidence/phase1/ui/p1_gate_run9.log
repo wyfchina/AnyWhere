@@ -1,0 +1,47 @@
+PASS | [P1-1] 工程选择成功 | 
+PASS | [P1-1] 一级导航恰为 6 项且顺序正确 | {"titles":["决策总览与方案对比","模型数据与体检","路网与绿地选址（GFA）","网络优化与 S&OP（NO）","风险仿真压测（DES）","批跑自动化与治理"]}
+PASS | [P1-1] 分组为「决策与数据」「规划、压测与治理」 | 
+PASS | [P1-1] 导航无 Simio / 数字孪生 / 车间瓶颈 入口 | {"navText":"决策与数据 决策总览与方案对比 模型数据与体检 规划、压测与治理 路网与绿地选址（GFA） 网络优化与 S&OP NO 风险仿真压测（DES） DES 批跑自动化与治理 Gate"}
+PASS | [P1-1] 「决策总览与方案对比」页面渲染（命中标识「Base + Overlay 场景谱系」） | 
+PASS | [P1-1] 「模型数据与体检」页面渲染（命中标识「业务对象」） | 
+PASS | [P1-1] 「路网与绿地选址（GFA）」页面渲染（命中标识「自主 GFA 选址」） | 
+PASS | [P1-1] 「网络优化与 S&OP（NO）」页面渲染（命中标识「18 个月月度 S&OP 资源匹配与双模决策台」） | 
+PASS | [P1-1] 「风险仿真压测（DES）」页面渲染（命中标识「自主表驱动供应链离散事件仿真（DES）与安全库存寻参」） | 
+PASS | [P1-1] 「批跑自动化与治理」页面渲染（命中标识「分权式 AI 异常诊断、规则合规与前提证伪」） | 
+PASS | [P1-2] 状态条显示「尚未确认输入版本」 | 
+PASS | [P1-2] 存在可点击的「确认输入版本」按钮 | {"count":1,"disabled":false}
+PASS | [P1-2] run-gate 接口返回 NOT_CONFIRMED / 409 | {"reason":"NOT_CONFIRMED","status":409,"errors":0,"warnings":0}
+PASS | [P1-3] 门禁条显示「输入版本尚未确认，运行已被阻断」 | 
+PASS | [P1-3] 6 个求解 / 标定 / 对账 / 复盘入口全部禁用 | {"秒算 4 策略对比":{"count":1,"disabled":true},"代表周物理标定":{"count":1,"disabled":true},"载入 ALX NO 实跑对账":{"count":1,"disabled":true},"导出 ERP 复核包":{"count":1,"disabled":true},"Plan vs Actual 复盘":{"count":1,"disabled":true},"IIS 硬冲突溯源":{"count":1,"disabled":true}}
+PASS | [P1-3] 未确认态下页面未自动触发 /api/sop/plan | {"plan":null}
+PASS | [P1-3] 纯导出入口不挂门禁（保持可用） | {"count":1,"disabled":false}
+PASS | [P1-3] 界面无「强制运行 / 跳过门禁 / skip_gate」入口 | 
+PASS | [P1-4] 门禁条显示「输入版本尚未确认，运行已被阻断」 | 
+PASS | [P1-4] 「运行自主 DES 仿真」按钮禁用 | {"count":1,"disabled":true}
+PASS | [P1-4] 变化 / 对比 / 风险 / 寻优 四个子页签的运行按钮全部禁用 | {"参数变化实验":{"count":1,"disabled":true},"多场景对比实验":{"count":1,"disabled":true},"风险分析实验":{"count":1,"disabled":true},"安全库存自动寻优":{"count":1,"disabled":true}}
+PASS | [P1-4] 服务端 /api/des/run 在 skip_gate=true&force=true 下仍返回 409 NOT_CONFIRMED | {"status":409,"reason":"NOT_CONFIRMED","issues":0}
+PASS | [P1-5] 点击门禁条按钮后落到数据工坊 | 
+PASS | [P1-5] 确认后 run-gate 为 OK / 200 | {"reason":"OK","status":200,"confirmed_at":"2026-12-25T04:39:56.556912"}
+PASS | [P1-6] 门禁条显示「输入版本已确认，可启动运行」 | 
+PASS | [P1-6] 门禁通过后自动求解 /api/sop/plan 返回 200 | {"status":200,"url":"api/sop/plan"}
+PASS | [P1-6] 求解 / 标定 / 复核 / 复盘 / IIS 入口恢复可用 | {"秒算 4 策略对比":{"count":1,"disabled":false},"代表周物理标定":{"count":1,"disabled":false},"导出 ERP 复核包":{"count":1,"disabled":false},"Plan vs Actual 复盘":{"count":1,"disabled":false},"IIS 硬冲突溯源":{"count":1,"disabled":false}}
+PASS | [P1-6] 「运行自主 DES 仿真」按钮恢复可用 | 
+PASS | [P1-6] 点击运行后 /api/des/run 返回 200 | {"status":200,"url":"api/des/run"}
+PASS | [P1-7] 保存后状态条显示「数据已修改，需重新确认」 | {"orig":"供应商-01-昆山精密件","now":"供应商-01-昆山精密件_P1"}
+PASS | [P1-7] run-gate 为 DATA_CHANGED / 409 | {"reason":"DATA_CHANGED","status":409}
+PASS | [P1-7] 按钮切换为「重新确认输入版本」且可点击 | {"count":1,"disabled":false}
+PASS | [P1-7] DES 门禁条显示「输入数据在确认之后已被修改，运行已被阻断」 | 
+PASS | [P1-7] 改数据后「运行自主 DES 仿真」再次禁用 | {"count":1,"disabled":true}
+PASS | [P1-7] 重新确认后 run-gate 回到 OK / 200 | {"reason":"OK","status":200}
+PASS | [P1-8] 刷新后重新选中隔离工程与目标情景（取证环境复位） | {"projOk":true,"scenOk":true}
+PASS | [P1-8] 门禁条显示「输入数据存在校验错误，运行已被阻断」 | 
+PASS | [P1-8] 存在「跳回数据工坊定位出错单元格」按钮 | {"label":"跳回数据工坊定位出错单元格（1 项）"}
+PASS | [P1-8] 存在错误时「运行自主 DES 仿真」禁用 | {"count":1,"disabled":true}
+PASS | [P1-8] 服务端 /api/des/run 返回 422 且带单元格级报告（sites / latitude / E_RANGE） | {"status":422,"reason":"VALIDATION_ERROR","first":{"table":"sites","row_id":"site_id=SUP_01","field":"latitude","severity":"ERROR","code":"E_RANGE","message":"纬度（latitude）取值 95.0 超出允许范围（需 <= 90.0）","hint":"","row_index":0}}
+PASS | [P1-8] 跳转后工坊出现错误提示（含 E_RANGE / 纬度 / latitude） | 
+PASS | [P1-8] 出错单元格显示 E_RANGE 提示与错误样式（单元格级） | {"exists":true,"title":null,"inputTitle":"[E_RANGE] 纬度（latitude）取值 95.0 超出允许范围（需 <= 90.0）","inputClass":"h-7 min-w-[100px] w-full rounded border px-2 text-xs outline-none focus:border-[var(--accent-primary)] border-[var(--danger)] bg-[var(--danger-soft)]/40 ","message":"纬度（latitude）取值 95.0 超出允许范围（需 <= 90.0）"}
+PASS | [P1-8] 焦点落在出错单元格（列 latitude） | {"tag":"INPUT","cell":"0|latitude"}
+PASS | [P1-8] 存在错误时「确认输入版本」按钮禁用 | {"count":1,"disabled":true}
+PASS | [P1-8] 恢复出错数据后 run-gate 回到 OK / 200（哈希按内容计算） | {"reason":"OK","status":200,"errors":0}
+
+=== 汇总：PASS 45 / FAIL 0 / INFO 0；consoleErrors=0 pageErrors=0

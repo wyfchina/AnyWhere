@@ -18,21 +18,21 @@ from sqlalchemy.orm import Session
 
 from engine.exporters import export_bundles_to_alx_sqlite, export_case_to_alx_excel
 from engine.exporters.alx_inventory_policy import AlxPolicyExportBlocked, sidecar_path_for
-from engine.orchestrator import run_fast_loop, run_monte_carlo
 from engine.parsers.alx_results import parse_alx_results_dir
 from engine.reconcile import compare_run_snapshots
 from engine.routing import CachedRoutingService, GraphHopperProvider, OsrmProvider
+from engine.sop.fast_loop import run_monte_carlo
 from engine.storage.models import ProjectRow, ScenarioRow, SimulationRunRow
 from engine.storage.repository import (
     load_bundle_from_db,
     load_inventory_policy_config,
     save_alx_run_to_db,
-    save_fast_loop_run_to_db,
 )
 from web.api.bootstrap import _match_run_folder_to_scenario
 from web.api.config import AppConfig
 from web.api.deps import get_app_config, get_db_session, get_job_manager
 from web.api.jobs import JobManager
+from web.api.run_gate import enforce_run_gate
 
 router = APIRouter(tags=["runs"])
 
@@ -54,15 +54,6 @@ class CompareRunsRequest(BaseModel):
     scope: Literal["all", "interplant", "shopfloor", "lastmile", "coupled"] = "all"
     currency: Literal["USD", "CNY"] = "USD"
     cny_per_usd: float = Field(default=7.2, gt=0.0)
-
-
-class FastLoopRequest(BaseModel):
-    project_id: str
-    scenario_id: str
-    max_iters: int = Field(default=4, ge=1, le=10)
-    seed: int = 42
-    info_delay_weeks: int = Field(default=1, ge=0, le=8)
-    shopfloor_overrides: dict[str, Any] | None = None
 
 
 class MonteCarloRequest(BaseModel):
@@ -169,52 +160,13 @@ def compare_runs_endpoint(
     )
 
 
-@router.post("/runs/fast-loop")
-def trigger_fast_loop(
-    req: FastLoopRequest,
-    cfg: AppConfig = Depends(get_app_config),
-    jm: JobManager = Depends(get_job_manager),
-) -> dict[str, Any]:
-    try:
-        load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
-    except (KeyError, ValueError) as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    def _task(progress: Any) -> dict[str, Any]:
-        progress(15.0, "从工程库加载标准化场景数据包")
-        bundle = load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
-        routing_service = _production_routing_service(cfg)
-        progress(35.0, "正在执行厂际-车间-末端三层跨层闭环求解")
-        res = run_fast_loop(
-            bundle,
-            max_iters=req.max_iters,
-            seed=req.seed,
-            info_delay_weeks=req.info_delay_weeks,
-            shopfloor_overrides=req.shopfloor_overrides,
-            validate_contracts=True,
-            max_vrp_seconds_per_wave=1,
-            routing_service=routing_service,
-            routing_mode=cfg.routing_provider,
-        )
-        progress(85.0, "保存全链路台账与四段式归因至工程库")
-        rid = save_fast_loop_run_to_db(cfg.project_db, req.project_id, req.scenario_id, res, backend="L1_FAST")
-        return {
-            "run_id": rid,
-            "scenario_id": req.scenario_id,
-            "converged": res.converged,
-            "iterations": len(res.iterations),
-            "summary": res.summary,
-        }
-
-    return jm.submit_job("fast_loop", req.project_id, req.scenario_id, _task, initial_message="快循环求解任务已提交")
-
-
 @router.post("/runs/monte-carlo")
 def trigger_monte_carlo(
     req: MonteCarloRequest,
     cfg: AppConfig = Depends(get_app_config),
     jm: JobManager = Depends(get_job_manager),
 ) -> dict[str, Any]:
+    enforce_run_gate(cfg, req.project_id, req.scenario_id)
     try:
         load_bundle_from_db(cfg.project_db, req.project_id, req.scenario_id)
     except (KeyError, ValueError) as exc:

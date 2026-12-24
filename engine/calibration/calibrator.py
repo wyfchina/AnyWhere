@@ -23,8 +23,8 @@ from engine.calibration.evaluator import (
     HistoricalBaseline,
     evaluate_fast_loop_vs_actuals,
 )
-from engine.orchestrator import run_fast_loop
 from engine.scenario_loader import CaseBundle
+from engine.sop.fast_loop import run_fast_loop
 
 CalibrationTarget = Literal["lead_time", "changeover_time", "inventory", "transport_cost"]
 

@@ -598,6 +598,30 @@ class ScenarioCsvSyncStateRow(Base):
     last_attempt_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class ScenarioConfirmationRow(Base):
+    """情景输入版本确认记录（``scenario_confirmations``，P3.3 运行前硬门禁）。
+
+    - 每个情景至多一行（唯一约束）；重新确认即覆盖 ``data_hash`` 与确认时间；
+    - ``data_hash`` 为确认当时输入数据的确定性快照哈希（见 ``engine/run_gate.py``），
+      运行入口据此判定「未确认 / 确认之后又被修改」；
+    - ``validation_summary_json`` 记录确认当时的校验摘要（各级别条数与哈希口径版本）；
+    - Q8-A：只增新表，不改任何既有表列。
+    """
+
+    __tablename__ = "scenario_confirmations"
+    __table_args__ = (UniqueConstraint("scenario_pk", name="uq_scen_confirmation"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128))
+    data_hash: Mapped[str] = mapped_column(String(64))
+    validation_summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
 class InventoryPolicyTemplateRow(Base):
     """库存策略库模板（含版本，追加式）（``inventory_policy_templates``）。
 

@@ -19,9 +19,9 @@ import yaml
 from pydantic import BaseModel, Field
 
 from engine.adapters._calendar import resolve_tz, to_aware_dt
-from engine.orchestrator import FastLoopResult
 from engine.parsers.alx_results import AlxScenarioMetrics
 from engine.scenario_loader import CaseBundle, CaseManifest
+from engine.sop.fast_loop import FastLoopResult
 
 PERIOD_METRIC_COLS = (
     "actual_shipped_qty",

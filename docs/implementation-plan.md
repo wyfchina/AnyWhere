@@ -624,3 +624,34 @@
     * 双引擎对账**未覆盖**：委外、`CROSS_DOCK` 期末零库存、锁定工单 / 冻结区 / 防抖动 / 产能阻尼、库容溢流（均由 L1 单测覆盖）；安全库存、供应商份额上下限 / MOQ、停线停供事件、周桶粒度、收入与毛利按 NO-L3 与后续阶段处理。
     * 零持货组合仍**不 fail-closed**（按 0 计价并双处披露），如需硬门禁留待后续阶段决定。
     * `docs/evidence/phase2` 日志仍含本机绝对路径，作为分发材料前需脱敏。
+
+* **2.3 NO-L2 实施（2026-12-25，已通过独立验收并按拍板收口）**：
+  * **范围自检**：只新增 `engine/no/` 的 L2 结构（`tightener.py`、`solution_pool.py`、`compiler_l2.py`、`gfa_bridge.py`、`modules/facility_open_close.py`、`modules/assets_constraints.py`）与 `engine/schema_registry.py` 的 L2 规则登记；**未删除** `engine/sop/planner.py` / `interplant.py` / `fast_loop.py`；**未切换** `/api/sop/*` 默认路由；未改库存四表写入语义；未扩大工坊可编辑范围；未改运行门禁规则；无案例专属硬编码（`tests/test_engine_decoupling.py` 通过）。**收口阶段按用户授权提交并推送**（见 2.3-h）。
+  * **2.3-a 规范字段登记（单一真相源）**：`engine/schema_registry.py` 登记 `site_facility_options`（`inclusion_type` INCLUDE / CONSIDER / EXCLUDE、`initially_open`、`initial_cost`、`closing_cost`、`other_cost_per_day`）、`assets_constraints`（资产组、站点列表、期间范围、`min_open` / `max_open`）、`facility_capacity_tiers`（站点、档位名、容量上限、一次性 CapEx、按期维护固定费）三张表的字段级规则；按 Q8-A 口径**本轮只登记规则、不建 ORM / DB 表、不改既有库表列**，三张表由案例数据包（bundle）直接提供同名列 DataFrame。
+  * **2.3-b `tightener.py` 自动紧界 Big-M**：按「需求上界（自该期累计需求 + 期初库存）× BOM 展开系数」与「物理上限（库容 / 出入库吞吐 / 产线可用工时 × 最快速率 / 供应边期间上限 / 最大仓容分档，按最大每托件数折算为件）」取小，为流入、流出、期末持货、自产、采购、委外与源点供给推导站点级 Big-M，**禁止全局 `1e9`**；每条紧界的取值与依据写入结果包 `tight_bounds` 明细表，`tightener_notes` 记录退化情形（缺 `units_per_pallet` 时只用需求上界、BOM 存在环时退化为保守上界）。
+  * **2.3-c `facility_open_close.py`（`requires_mip=True`）**：三态纳入（INCLUDE 强制开、EXCLUDE 强制关、CONSIDER 由模型决定；未登记站点视为常开、不建变量）；跨期状态转移 `open[s,t] − open[s,t−1] = opened[s,t] − closed[s,t]`（首期用 `initially_open`）且 `opened + closed ≤ 1`；**`Initial Cost` / `Closing Cost` 只在状态切换当期计提一次**，`Other Cost` 按当期天数在 `Status = Open` 时计提、关仓当期停止（对齐 §8.3 实测口径）；关闭站点的流入 / 流出 / 期末持货 / 自产 / 采购 / 委外全部与 `open[s,t]` 联动归零；`facility_capacity_tiers` 互斥 0-1 档位变量（选中即生效该档容量上限 + 首次生效当期一次性 CapEx + 按期维护固定费；有档位站点跳过 `warehouse_capacity` 自有库容行）；输出对齐 ALX 语义的 `site_state` / `other_costs` / `operating_sites` / `capacity_tiers` / `tight_bounds` / `tightener_notes`，成本科目为「站点开办费 / 站点关闭费 / 站点固定运营费 / 仓容分档投资 / 仓容分档维护费」。
+  * **2.3-d `assets_constraints.py`（`requires_mip=True`）**：按站点组与期间范围（`period_from` / `period_to` 含端点，留空为首期 / 末期）约束开启设施总数落在 `[min_open, max_open]`；直接作用在 `facility_open_close` 的 `open[s,t]` 上、不新建变量；引用未登记选址属性的站点时 fail-closed。
+  * **2.3-e Top-K 解池与 GFA 衔接**：`NoRunConfig.solution_pool_size`（默认 1；取默认值时从配置指纹中剔除，保持 2.1 / 2.2 指纹不变）；`solution_pool.py` 用后端无关的 No-Good Cut + 严格劣化下界循环产出 `iteration = 1..K`，第 1 套即最优解，实际套数不足时在 `warnings` 如实披露；`gfa_bridge.py` 把 GFA 选址结果一键转换为 `sites` + `site_facility_options`（现状仓 `initially_open=True`、新增候选 `initially_open=False`、纳入类型默认 `CONSIDER`），并入 bundle 时不覆盖已登记行、不臆造车道。
+  * **2.3-f 手算单测与 ALX 3.4.3 Pro 标杆对账**：
+    * 单测：`tests/test_no_l2_engine.py`（17 项：三态纳入、跨期开仓 / 关仓一次性费用、固定运营费停计、资产数量约束、档位切换与容量绑定、Top-K 严格单调劣化、关闭站点零业务量、4 个 MIP 后端结果一致）与 `tests/test_no_l2_kernel.py`（21 项：`kernel.py` < 400 行红线、L2 三段为空时输入指纹不变、`attach_no_l2` fail-closed、GFA 转换与并入、解池配置校验）。
+    * ALX 标杆：`docs/evidence/phase2/no-l2/verify_no_l2_alx_us_dist.py` 对 `NO_US_Distribution_Network`（单期、19 设施 / 70 客户 / 5 SKU / 需求 72,288 件、4 组 `Assets Constraints` Min=Max=1）做三模式对账，报告 `docs/evidence/phase2/no-l2/alx-us-dist-reconciliation.md` / `.json`：
+      * **模式 A 逐迭代复算**（10 轮，固定 ALX 该轮弧集与开闭）：运输、入库装卸、出库装卸、`Initial Cost`、`Other Cost` 与合计**逐项差额 0.000000**；104 个（弧 × SKU）流量对全部一致（最大差 0.0）；选址一致；4 组资产约束全部满足。
+      * **模式 B 观测弧集优选**（184 条 ALX 实测弧、站点全 `CONSIDER`）：NO 最优解 = ALX 第 1 轮（DC Austin + DC Lynchburg + DC Reno + Port of New Orleans），成本逐项一致，合计 `12,173,230.984306`。
+      * **模式 C 全弧集 + Top-K**（补齐 1430 条弧，缺失距离按「球面 × 通道中位绕行系数」回填，`solution_pool_size=10`）：最优解仍等于 ALX 第 1 轮，且**在用弧 100% 为 ALX 实测距离**（回填弧未被采纳）；Top-K 10 套严格单调劣化，与 ALX 10 轮选址集合交集 9 套；把 ALX 10 轮与 NO 解池共 11 套选址逐一固定回全弧集模型复核，**漏掉更优网络 0 套、解池内目标值不一致 0 套**。
+      * 口径映射与已解释项：`unit_weight_kg` ← 每件 m³、`units_per_pallet = 1 / 每件 m³`（NO 托盘口径 ≡ ALX m³ 口径）、车道 `PER_KG_WITH_MIN` 单价 = 每 m³ 每公里费率 × 距离、装卸单价 = ALX In/Out 每 m³、不登记 `inventory_policies`（等价 ALX 禁止存储）、`period_days=365` 单期（`Other Cost` = 每日报价 × 365 天）；**Supply Cost 20,160,000.00 不建模**（NO 无制造资质边即无 `supply_edges`），作为已解释常数项。
+      * 距离来源：Path1（`Straight=True`）球面距离与 ALX 逐位一致（地球半径 6378.137 km，最大差 2.7e-12 km）；Path2 / 3 / 4 为道路里程、离线不可复现，实测绕行系数中位 1.1411（Port→DC）/ 1.1536（DC→Customer）/ 1.2023（Port→Customer）。
+  * **本轮修正的缺陷（由 ALX 对账暴露）**：Top-K 解池原先沿用 `SolverOptions` 默认 MIP Gap 0.005，后一轮可能在 0.5% 间隙内提前停机，**漏掉目标值更优的备选网络**（首轮对账中 ALX 第 5 轮网络 `12,312,998.97` 优于解池第 5 套 `12,325,552.24`，相对差 0.10%；ALX 第 10 轮 `12,350,030.55` 优于解池第 10 套 `12,409,884.87`，相对差 0.48%，均落在默认 Gap 内）。修正：`_run_single` 增加可选 `mip_gap` 形参（为空时沿用默认，不改变既有行为），`solution_pool.py` 以 `POOL_MIP_GAP = 0.0` 逐轮求解，保证「次优」严格成立；未证明最优的候选在 `warnings` 显式披露；新增单测 `test_l2_top_k_pool_rounds_force_zero_mip_gap`（同时断言非解池调用仍为 0.005）。修正后复跑对账：解池与 ALX 交集由 8 套升至 9 套，交叉验证漏项 0。
+  * **2.3-g 验收结果（真实执行）**：
+    * NO 侧 + 解耦 **105 项 / 0 失败 / 0 错误 / 0 跳过**（12.302 秒，junit 权威计数；= 2.2 同口径 52 项 + L2 新增 38 项 + `test_no_modules_capacity_damping` / `test_no_postprocess_kpi_gate` 15 项）。
+    * 全量回归 `pytest tests -q -p no:cacheprovider --ignore=tests/test_routing_and_gfa.py` **377 项 / 0 失败 / 0 错误 / 0 跳过**（768.281 秒，junit 权威计数，= 2.2 的 339 + 本轮 38）。
+    * `ruff check .` 为 `All checks passed!`；`kernel.py` 371 行（红线 < 400）；本轮无前端改动，**未执行 `npm run build`**（不记 PASS）；`tests/test_routing_and_gfa.py` 本轮未重跑（改动不涉及路网链路）。
+    * 2.2 证据保全：重跑 `docs/evidence/phase2/no-l1/verify_no_l1_reconciliation.py`，输入 / 输出指纹与 2.2 基线逐位一致（basis=360 输入 `73f48fde…` / 输出 `daf18e47…`；basis=365 输入 `60ec0a45…` / 输出 `eda12393…`），仅 `elapsed_seconds` 变化的 `reconciliation.json` 已还原，2.2 证据目录保持干净。
+    * 证据：`docs/evidence/phase2/no-l2/`（`verify_no_l2_alx_us_dist.py`、`alx-us-dist-reconciliation.json`、`alx-us-dist-reconciliation.md`、`pytest-2.3-no-engine.xml`、`pytest-2.3-full-no-routing.xml` 与同名 `.log`）。
+  * **遗留 / 未做（已按 2026-12-25 独立验收拍板收口）**：
+    * 三张 NO-L2 表**本轮未持久化**：**同意按 Q8-A 持久化**，但延至 **2.5 收尾切片**与 NO-L3 新表一次性统一建表与三向验证；本轮保持 `engine/schema_registry.py` 规则登记 + bundle DataFrame 输入。
+    * 关闭站点「禁止流入 / 流出 / 生产 / 期末持货」在站点带结转库存时判不可行：**完全接受**（守恒优先，由 IIS 诊断明确指出对应联动约束），不做自动清库。
+    * 本轮对标只用 `NO_US_Distribution_Network`；**`NO_Master_Planning`（多周期预生产 + `Open → Closed` 关闭）纳入 2.4 标杆对账集**，不阻塞 2.3 提交。
+    * ALX `Demand` 表两行表头语义仍未解码（需求改从输出 `Custom Table 10` 读取）；ALX Path2 / 3 / 4 道路里程离线不可复现，模式 C 的回填距离仅用于敏感性检验。
+    * `NoRunConfig` 仍不能调小**单轮（非解池）**求解的 MIP Gap（沿用 `SolverOptions` 默认 0.005）；精确对账需在报告中披露实际 `mip_gap`。
+    * 工作树中 `anylo.bat` 的既有本地改动经核查为**用户名乱码**（把 `吴一帆` 写成乱码），非本轮所需改动，已按收口要求**还原为仓库版本**（正确用户名），不纳入 2.3 提交。
+  * **2.3-h 收口（按用户拍板，2026-12-25）**：2.3 全部代码、测试、ALX 标杆对账证据与本计划登记提交到 `refactor/phase2-no-engine` 并推送远端，保持干净基线后启动 2.4 NO-L3。

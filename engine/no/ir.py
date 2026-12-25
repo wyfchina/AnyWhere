@@ -1,6 +1,7 @@
 """NO 引擎中间表示（IR）：编译器产出的不可变模型输入。
 
-NO-L0 只描述「站点—车道—需求—期初库存」四类要素，不含任何案例专属逻辑。
+NO-L0 只描述「站点—车道—需求—期初库存」四类要素，不含任何案例专属逻辑；
+NO-L1 追加制造/采购/仓储/运力/滚动稳定性要素，NO-L2 追加站点选址属性、资产数量约束与离散仓容分档。
 所有对象均为不可变 dataclass，可整体序列化为规范 JSON 并计算输入指纹，
 用于结果可重复性与输入/输出证据绑定。
 """
@@ -15,6 +16,18 @@ from typing import Any
 SOURCE_ROLE = "source"
 TRANSIT_ROLE = "transit"
 SINK_ROLE = "sink"
+
+INCLUDE_FACILITY = "INCLUDE"
+CONSIDER_FACILITY = "CONSIDER"
+EXCLUDE_FACILITY = "EXCLUDE"
+FACILITY_INCLUSION_TYPES: tuple[str, ...] = (
+    INCLUDE_FACILITY,
+    CONSIDER_FACILITY,
+    EXCLUDE_FACILITY,
+)
+
+#: 为空时不参与输入指纹的 NO-L2 段（保持 L0/L1 既有证据指纹不变）
+_L2_FINGERPRINT_SECTIONS: tuple[str, ...] = ("facilities", "assets_constraints", "capacity_tiers")
 
 
 def _normalize(value: Any) -> Any:
@@ -239,10 +252,59 @@ class NoPreviousBaseline:
 
 
 @dataclass(frozen=True)
+class NoFacility:
+    """站点选址属性（NO-L2）：三态纳入、初始开闭与一次性/按日费用。
+
+    ``inclusion_type`` 取值见 :data:`FACILITY_INCLUSION_TYPES`：
+    ``INCLUDE`` 强制开启、``CONSIDER`` 由模型决定开闭、``EXCLUDE`` 强制关闭。
+    未在 IR 中登记的站点视为常开，不参与开闭决策。
+    """
+
+    site_id: str
+    inclusion_type: str = INCLUDE_FACILITY
+    initially_open: bool = True
+    initial_cost_cny: float = 0.0
+    closing_cost_cny: float = 0.0
+    other_cost_cny_per_day: float = 0.0
+
+
+@dataclass(frozen=True)
+class NoAssetsConstraint:
+    """资产数量约束：期间范围内某站点组开启设施总数落在 [min_open, max_open]。
+
+    ``period_from`` / ``period_to`` 为期间标签（含端点）；``None`` 表示首期 / 末期。
+    ``max_open=None`` 表示不设上限。
+    """
+
+    constraint_id: str
+    group_name: str
+    site_ids: tuple[str, ...]
+    min_open: int = 0
+    max_open: int | None = None
+    period_from: str | None = None
+    period_to: str | None = None
+
+
+@dataclass(frozen=True)
+class NoCapacityTier:
+    """离散仓容分档（NO-L2 一等公民）：选中某档即生效该档容量上限。
+
+    ``capex_cny`` 在档位首次生效当期计提一次；``maintenance_cny_per_period`` 按生效期间计提。
+    """
+
+    site_id: str
+    tier_name: str
+    capacity_pallets: float
+    capex_cny: float = 0.0
+    maintenance_cny_per_period: float = 0.0
+
+
+@dataclass(frozen=True)
 class NoModelInput:
     """NO 模型输入（不可变）。
 
-    L0 只使用前七项；L1 追加制造/采购/库容/运力/滚动稳定性要素（默认为空，L0 行为不变）。
+    L0 只使用前七项；L1 追加制造/采购/库容/运力/滚动稳定性要素（默认为空，L0 行为不变）；
+    L2 追加站点选址属性、资产数量约束与离散仓容分档（默认为空，L0/L1 行为与指纹不变）。
     """
 
     periods: tuple[NoPeriod, ...]
@@ -262,9 +324,21 @@ class NoModelInput:
     transport_pools: tuple[NoTransportPool, ...] = ()
     firm_orders: tuple[NoFirmOrder, ...] = ()
     previous_baseline: NoPreviousBaseline | None = None
+    facilities: tuple[NoFacility, ...] = ()
+    assets_constraints: tuple[NoAssetsConstraint, ...] = ()
+    capacity_tiers: tuple[NoCapacityTier, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return _normalize(self)
 
     def fingerprint(self) -> str:
-        return canonical_sha256(self)
+        """输入指纹。
+
+        L2 三段为空时从规范化载荷中剔除，保证 NO-L0/NO-L1 的既有证据指纹逐字节不变；
+        一旦登记了 L2 要素，指纹自然随之变化（证据按新指纹绑定）。
+        """
+        payload = self.to_dict()
+        for key in _L2_FINGERPRINT_SECTIONS:
+            if not payload.get(key):
+                payload.pop(key, None)
+        return canonical_sha256(payload)

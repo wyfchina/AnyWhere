@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from typing import Any, Literal
 
@@ -55,6 +55,10 @@ class NoRunConfig:
     # 持货成本年化口径：单期持货 = 年费率 × 货值 × 计划期天数 / holding_day_count_basis。
     # 默认 365（精确日历年口径）；与旧链「÷ 12」对账时显式传 360（= 30 天 × 12 个月）。
     holding_day_count_basis: float = 365.0
+    # ---- NO-L2 战略选址与 Top-K 解池 ----
+    # 候选解池大小：1 表示只要最优解；K > 1 时用 No-Good Cut 逐轮追加约束，
+    # 产出最多 K 套严格次优的备选网络（iteration = 1..K）。
+    solution_pool_size: int = 1
 
     def __post_init__(self) -> None:
         if self.period_days < 1:
@@ -88,9 +92,27 @@ class NoRunConfig:
             raise ValueError("kpi_relaxation_tolerance 不能为负")
         if self.holding_day_count_basis <= 0:
             raise ValueError("holding_day_count_basis 必须大于 0")
+        if self.solution_pool_size < 1:
+            raise ValueError("solution_pool_size 必须是不小于 1 的整数")
 
     def fingerprint(self) -> str:
-        return canonical_sha256(self)
+        """配置指纹；``solution_pool_size`` 取默认值 1 时剔除，保持既有证据指纹不变。"""
+        payload = asdict(self)
+        if self.solution_pool_size == 1:
+            payload.pop("solution_pool_size", None)
+        return canonical_sha256(payload)
+
+
+@dataclass(frozen=True)
+class NoSolutionCandidate:
+    """Top-K 候选解池中的一套网络方案（``iteration`` = 1..K，1 为最优解）。"""
+
+    iteration: int
+    status: str
+    objective_total: float
+    cost_breakdown: dict[str, float]
+    mip_gap: float | None
+    tables: dict[str, pd.DataFrame]
 
 
 @dataclass(frozen=True)
@@ -120,6 +142,10 @@ class NoPlanResult:
     output_fingerprint: str
     kpi_publishable: bool = False
     kpi_gate_reason: str = ""
+    #: 已求解时给出全部 0-1 变量的取值 ``(变量族, 变量键, 0/1)``，供 Top-K 的 No-Good Cut 复用
+    binary_assignment: tuple[tuple[str, tuple[str, ...], int], ...] = ()
+    #: ``solution_pool_size > 1`` 时的候选解池（iteration = 1..K）；默认只含最优解时为空
+    solution_pool: tuple[NoSolutionCandidate, ...] = ()
 
     @property
     def flows(self) -> pd.DataFrame:
@@ -152,6 +178,14 @@ class NoPlanResult:
             "output_fingerprint": self.output_fingerprint,
             "kpi_publishable": self.kpi_publishable,
             "kpi_gate_reason": self.kpi_gate_reason,
+            "solution_pool": [
+                {
+                    "iteration": candidate.iteration,
+                    "status": candidate.status,
+                    "objective_total": round(candidate.objective_total, 9),
+                }
+                for candidate in self.solution_pool
+            ],
             "table_rows": {name: int(len(frame)) for name, frame in sorted(self.tables.items())},
         }
 

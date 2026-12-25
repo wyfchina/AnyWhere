@@ -1213,6 +1213,181 @@ TABLES.update(
 
 
 # ---------------------------------------------------------------------------
+# NO-L2 战略选址与资产约束（Phase 2 / 2.3）
+# 规则来源：docs/no-first-architecture-v2.md §3.2–3.3、§8.3 与 ALX 3.4.3 Pro 实测口径。
+# Q8-A：仅登记规范字段规则，暂不建库表、不改既有 sites 等库表列；
+# 当前由案例数据包（bundle）直接提供同名列的 DataFrame。
+# ---------------------------------------------------------------------------
+
+#: 站点选址纳入类型：INCLUDE=强制开启；CONSIDER=由模型决定开闭；EXCLUDE=强制关闭
+FACILITY_INCLUSION_TYPES: tuple[str, ...] = ("INCLUDE", "CONSIDER", "EXCLUDE")
+
+SITE_FACILITY_OPTIONS = TableRule(
+    name="site_facility_options",
+    display_name="站点选址属性",
+    entity="站点选址",
+    key_fields=("site_id",),
+    source="docs/no-first-architecture-v2.md §3.2–3.3、§8.3；ALX Distribution Centers / Facility Expenses 实测口径",
+    description=(
+        "按站点登记 Include/Consider/Exclude 三态、初始开闭状态与一次性/按日费用；"
+        "未登记的站点视为常开且不参与开闭决策"
+    ),
+    fields=(
+        FieldRule("site_id", "站点编码", key=True, references="sites.site_id", description="站点编码"),
+        FieldRule(
+            "inclusion_type",
+            "选址纳入类型",
+            enum=FACILITY_INCLUSION_TYPES,
+            default="INCLUDE",
+            has_default=True,
+            description="INCLUDE=强制开启；CONSIDER=由模型决定开闭；EXCLUDE=强制关闭",
+        ),
+        FieldRule(
+            "initially_open",
+            "初始是否开启",
+            dtype="bool",
+            default=True,
+            has_default=True,
+            description="首期之前的开闭状态；Initially Open=True 的 Consider 站点可在首期关闭",
+        ),
+        FieldRule(
+            "initial_cost",
+            "一次性开办费",
+            dtype="float",
+            unit="元",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="Closed→Open 状态切换当期计提一次",
+        ),
+        FieldRule(
+            "closing_cost",
+            "一次性关闭费",
+            dtype="float",
+            unit="元",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="Open→Closed 状态切换当期计提一次",
+        ),
+        FieldRule(
+            "other_cost_per_day",
+            "按日固定运营费",
+            dtype="float",
+            unit="元/天",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="当期 Status=Open 时按当期天数计提，关仓当期停止",
+        ),
+    ),
+)
+
+ASSETS_CONSTRAINTS = TableRule(
+    name="assets_constraints",
+    display_name="资产数量约束",
+    entity="资产数量约束",
+    key_fields=("constraint_id",),
+    source="docs/no-first-architecture-v2.md §3.2–3.3；ALX Assets Constraints + Groups Sites 实测口径",
+    description="按站点组与期间范围约束开启设施总数落在 [min_open, max_open]",
+    fields=(
+        FieldRule("constraint_id", "约束编码", key=True, description="约束唯一编码"),
+        FieldRule("group_name", "站点组名称", description="约束所作用的站点组名称"),
+        FieldRule(
+            "site_ids",
+            "站点编码列表",
+            dtype="json",
+            description="JSON 数组，元素为 sites.site_id；也可由编译器接受逗号/分号分隔文本",
+        ),
+        FieldRule(
+            "period_from",
+            "起始期间",
+            required=False,
+            description="期间标签（如 P1）；留空表示从首期起",
+        ),
+        FieldRule(
+            "period_to",
+            "结束期间",
+            required=False,
+            description="期间标签（如 P12）；留空表示到末期止",
+        ),
+        FieldRule(
+            "min_open",
+            "最少开启数",
+            dtype="int",
+            ge=0,
+            default=0,
+            has_default=True,
+            description="期间内该组至少开启的设施数",
+        ),
+        FieldRule(
+            "max_open",
+            "最多开启数",
+            dtype="int",
+            ge=0,
+            required=False,
+            description="期间内该组最多开启的设施数；留空表示不设上限",
+        ),
+    ),
+)
+
+FACILITY_CAPACITY_TIERS = TableRule(
+    name="facility_capacity_tiers",
+    display_name="离散仓容分档",
+    entity="仓容分档",
+    key_fields=("site_id", "tier_name"),
+    source="docs/no-first-architecture-v2.md §8.3.3；ALX Step Functions 实测口径（不照搬 Step Functions）",
+    description=(
+        "站点可选的离散仓容档位；选中某档即生效该档容量上限，"
+        "并计提一次性投资（档位首次生效当期）与按期维护固定费"
+    ),
+    fields=(
+        FieldRule("site_id", "站点编码", key=True, references="sites.site_id", description="站点编码"),
+        FieldRule("tier_name", "档位名称", key=True, description="档位唯一名称"),
+        FieldRule(
+            "capacity_pallets",
+            "容量上限",
+            dtype="float",
+            unit="托",
+            gt=0.0,
+            description="选中该档时生效的库容上限",
+        ),
+        FieldRule(
+            "capex",
+            "一次性投资",
+            dtype="float",
+            unit="元",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="档位首次生效当期计提一次",
+        ),
+        FieldRule(
+            "maintenance_per_period",
+            "按期维护固定费",
+            dtype="float",
+            unit="元/期",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="档位生效的每个期间计提",
+        ),
+    ),
+)
+
+#: NO-L2 新增的三张规范字段表（仅登记规则，尚未建库表）
+NO_L2_TABLE_NAMES: tuple[str, ...] = (
+    "site_facility_options",
+    "assets_constraints",
+    "facility_capacity_tiers",
+)
+
+TABLES.update(
+    {t.name: t for t in (SITE_FACILITY_OPTIONS, ASSETS_CONSTRAINTS, FACILITY_CAPACITY_TIERS)}
+)
+
+
+# ---------------------------------------------------------------------------
 # 只读访问接口（供校验服务、仓储层、API 与前端元数据使用）
 # ---------------------------------------------------------------------------
 def has_table(name: str) -> bool:
@@ -1398,4 +1573,9 @@ __all__ = [
     "INHERITED_POLICY_SOURCE",
     "NO_FLOOR_SOURCE",
     "POLICY_CONFIG_TABLE_NAMES",
+    "FACILITY_INCLUSION_TYPES",
+    "SITE_FACILITY_OPTIONS",
+    "ASSETS_CONSTRAINTS",
+    "FACILITY_CAPACITY_TIERS",
+    "NO_L2_TABLE_NAMES",
 ]

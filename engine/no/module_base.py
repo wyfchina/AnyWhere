@@ -194,6 +194,29 @@ class NoBuildContext:
     def _var(self, family: str, key: tuple[str, ...], category: str, description_zh: str) -> MipVar:
         return self.variable(family, key, category=category, description_zh=description_zh)
 
+    def peek(self, family: str, *key: str) -> MipVar | None:
+        """按「族 + 键」取回已登记变量；不存在时返回 ``None``（不惰性创建）。
+
+        供 NO-L2 模块在约束阶段引用其他模块已建好的变量（流量、库存、产量等），
+        避免凭空创建无人约束的变量。
+        """
+        return self._vars.get((family, *key))
+
+    def variable_keys(self, family: str) -> tuple[tuple[str, ...], ...]:
+        """某变量族已登记的全部键（不含族名），按登记顺序返回。"""
+        return tuple(key[1:] for key in self._vars if key[0] == family)
+
+    def binary_variables(self) -> tuple[tuple[tuple[str, ...], MipVar], ...]:
+        """全部 0-1 变量（整数且界为 [0, 1]），按登记顺序返回 ``(族+键, 变量)``。
+
+        供 NO-L2 的 Top-K 解池生成 No-Good Cut。
+        """
+        return tuple(
+            (key, var)
+            for key, var in self._vars.items()
+            if var.is_int and float(var.lb) == 0.0 and float(var.ub) == 1.0
+        )
+
     def flow(self, lane_id: str, sku_id: str, period: int) -> MipVar:
         label = self.period_label(period)
         return self._var(

@@ -4,6 +4,8 @@
 
 * **库容峰值**：期末库存按托盘折算后乘 ``intra_month_peak_factor``（月内峰值系数）占用自有库容，
   超出部分由外租溢流仓承接；溢流仓按「托盘 × 月」计价。
+  站点若登记了 ``facility_capacity_tiers``（NO-L2 离散仓容分档），自有库容上限改由分档容量生效，
+  本模块不再叠加该站点的自有库容行。
 * **出入库吞吐**：入向流量与采购量按托盘折算后受 ``max_inbound_pallets`` 限制，
   出向流量与送达量受 ``max_outbound_pallets`` 限制；装卸费按托盘折算后计入目标函数。
 * **越库（CROSS_DOCK）**：显式禁止跨期留存，期末库存恒为 0（硬约束）。
@@ -72,6 +74,8 @@ class WarehouseCapacityModule:
                     ctx.slack("WSLK", (site_id, ctx.period_label(period)))
 
     def register_constraints(self, ctx: NoBuildContext) -> None:
+        # 有离散仓容分档的站点由 facility_open_close 施加档位容量，不再叠加自有库容上限
+        tiered_sites = {tier.site_id for tier in ctx.ir.capacity_tiers}
         for site_id, wh in sorted(self._warehouses.items()):
             node = ctx.node(site_id)
             holding_skus = self._holding_skus(ctx, site_id)
@@ -90,7 +94,7 @@ class WarehouseCapacityModule:
                 storage_terms.append((ctx.overflow_rent(site_id, period), -1.0))
                 if not ctx.config.strict_hard_constraints:
                     storage_terms.append((ctx.slack("WSLK", (site_id, label)), -1.0))
-                if storage_terms:
+                if storage_terms and site_id not in tiered_sites:
                     ctx.add_constraint(
                         f"STO|{site_id}|{label}",
                         lb=None,

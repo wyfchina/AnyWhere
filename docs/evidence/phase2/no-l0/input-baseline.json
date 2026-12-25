@@ -1,0 +1,115 @@
+{
+  "periods": [
+    {
+      "index": 0,
+      "label": "P1",
+      "start_date": "2027-01-01",
+      "end_date": "2027-01-30"
+    },
+    {
+      "index": 1,
+      "label": "P2",
+      "start_date": "2027-01-31",
+      "end_date": "2027-03-01"
+    }
+  ],
+  "nodes": [
+    {
+      "site_id": "CUST_1",
+      "site_type": "CUSTOMER",
+      "role": "sink"
+    },
+    {
+      "site_id": "DC_1",
+      "site_type": "DC",
+      "role": "transit"
+    },
+    {
+      "site_id": "SUP_1",
+      "site_type": "SUPPLIER",
+      "role": "source"
+    }
+  ],
+  "arcs": [
+    {
+      "lane_id": "L_DC_CUST",
+      "origin": "DC_1",
+      "dest": "CUST_1",
+      "unit_costs": [
+        [
+          "SKU_A",
+          1.0
+        ]
+      ],
+      "cost_basis": "按整车满载折算单件固定费（固定费 × 单件重量 / 整车载重）"
+    },
+    {
+      "lane_id": "L_SUP_CUST",
+      "origin": "SUP_1",
+      "dest": "CUST_1",
+      "unit_costs": [
+        [
+          "SKU_A",
+          4.0
+        ]
+      ],
+      "cost_basis": "按公斤费率折算单件变动费（最低收费 min_charge_cny 未计入）"
+    },
+    {
+      "lane_id": "L_SUP_DC",
+      "origin": "SUP_1",
+      "dest": "DC_1",
+      "unit_costs": [
+        [
+          "SKU_A",
+          2.0
+        ]
+      ],
+      "cost_basis": "按公斤费率折算单件变动费（最低收费 min_charge_cny 未计入）"
+    }
+  ],
+  "skus": [
+    "SKU_A"
+  ],
+  "demands": [
+    {
+      "customer_id": "CUST_1",
+      "sku_id": "SKU_A",
+      "period": 0,
+      "qty": 50.0,
+      "penalty_per_unit": null,
+      "trace_ids": [
+        "D1"
+      ]
+    },
+    {
+      "customer_id": "CUST_1",
+      "sku_id": "SKU_A",
+      "period": 1,
+      "qty": 40.0,
+      "penalty_per_unit": null,
+      "trace_ids": [
+        "D2"
+      ]
+    }
+  ],
+  "inventories": [
+    {
+      "site_id": "DC_1",
+      "sku_id": "SKU_A",
+      "initial_on_hand": 60.0,
+      "holding_cost_per_unit_period": 1.643835616438356,
+      "stockout_penalty_per_unit": null
+    }
+  ],
+  "assumptions": [
+    "供给：入度为 0 的非需求站点视为供给源（SUP_1），期内供给无限且不含采购成本。",
+    "运输：按单件变动成本线性计价；最低收费 min_charge_cny 与整车趟次未建模（运力池属 NO-L1）。",
+    "时效：车道 transit_hours 未建模，期内发货即期内到货。",
+    "容量：车道与站点容量未建模。",
+    "需求：硬约束，不允许缺货。",
+    "持货：按期末库存计价，单件单期持货成本 = 年费率 × 货值 × 30 / 365；期初库存为沉没资产。",
+    "越库：CROSS_DOCK 站点按中转节点处理，允许持货并计持货成本，不强制零库存。"
+  ],
+  "warnings": []
+}

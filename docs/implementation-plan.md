@@ -551,3 +551,31 @@
   * ③ 同意进入 2.1 NO-L0，范围边界：只新增 `engine/no/` 的 L0 结构与三类 L0 模块；不删除 `engine/sop/interplant.py` 与 `engine/sop/fast_loop.py`；不切换 `/api/sop/*` 默认路由；不改库存四表写入语义；不扩大工坊可编辑范围；不改运行门禁规则；不引入案例专属硬编码。
   * 2.1 独立验收必须覆盖：3 节点 × 2 周期手算守恒基线、厂际直发、总仓→分仓→客户多跳、越库、误差 < 1e-6、`kernel.py` < 400 行、结果可重复且输入输出证据绑定。
   * 遗留观察：复核方环境缺依赖（环境问题）；`docs/evidence/phase2` 日志含本机绝对路径，作为分发材料前需脱敏；四表暂从 `tables-summary` 隐藏的兼容策略须在 C3-3b 完成时重新验收。
+
+* **2.1 NO-L0 实施（2026-12-25，未提交，待复核）**：
+  * **范围自检**：只新增 `engine/no/` 的 L0 结构与三类 L0 模块；未删除 `engine/sop/interplant.py` / `engine/sop/fast_loop.py`；未切换 `/api/sop/*` 默认路由；未改库存四表写入语义；未扩大工坊可编辑范围；未改运行门禁规则；无案例专属硬编码（`tests/test_engine_decoupling.py` 在全量回归中通过）。
+  * **新增文件**：
+    * `engine/no/ir.py`（132 行）：不可变 IR（`NoPeriod` / `NoNode` / `NoArc` / `NoDemand` / `NoInventory` / `NoModelInput`）、规范 JSON 与 SHA-256 输入指纹。
+    * `engine/no/contracts.py`（121 行）：`NoRunConfig`（构造即校验）与 `NoPlanResult`（成本分解、诊断、假设、指纹、`kpi_publishable=False`）。`OperationalSnapshot` 仍留 `engine/sop/contracts.py`，按 NO-L1 计划迁移。
+    * `engine/no/module_base.py`（210 行）：`NoModelModule` 协议、`NoModuleResult`、`NoBuildContext`（IR 派生索引、5 个决策变量族、约束与目标登记辅助）。
+    * `engine/no/kernel.py`（188 行，红线 < 400 行）：统一管线「建变量 → 建约束 → 建目标 → 求解 → 提取」，不含任何业务公式；INFEASIBLE 时调 `compute_iis()` 转中文诊断。
+    * `engine/no/compiler.py`（517 行）：CaseBundle 或表名字典 → IR，含期限映射、单件成本折算、稀疏化剪枝、fail-closed 校验与显式假设清单。
+    * `engine/no/modules/flow_balance.py`（165 行）/ `demand_fulfillment.py`（111 行）/ `inventory_carry.py`（73 行）：L0 三模块。
+    * `engine/no/__init__.py`、`engine/no/modules/__init__.py`：docstring 与导出同步。
+    * `tests/test_no_l0_engine.py`（20 项）、`docs/evidence/phase2/no-l0/verify_no_l0_acceptance.py`（取证脚本）。
+  * **L0 建模口径（已在 IR 假设清单与结果包中显式披露，待用户确认）**：
+    * 供给：入度为 0 的非需求站点视为供给源，期内供给无限、不含采购成本。
+    * 运输：按单件变动成本线性计价——`PER_KG_WITH_MIN` 取 `rate_per_kg × 单件重量`（最低收费未计入）；`FIXED_PER_TRIP` / `DISTANCE_AND_FIXED` 按整车满载折算单件（需 `capacity_weight_kg > 0`，否则 fail-closed）；整车趟次与运力池属 NO-L1。
+    * 时效：忽略 `transit_hours`，期内发货即期内到货。
+    * 容量：车道与站点容量未建模。
+    * 需求：默认硬约束；`allow_unmet_demand=True` 时按缺货惩罚计价，可选服务下限。
+    * 持货：期末库存 × 年费率 × 货值 × 计划期天数 ÷ 365（与 `planner.py` 的「÷ 12」月度口径在 NO-L1 对账时统一）。
+    * 越库：`CROSS_DOCK` 按中转节点处理，允许持货并计成本，不强制零库存。
+    * 边界 fail-closed：需求超出计划期、需求站点有出向车道或期初库存、SKU / 站点未登记、允许缺货但无惩罚、趟次费率缺整车载重，均显式报错。
+  * **验收结果（真实执行）**：
+    * `pytest tests/test_no_l0_engine.py` **20 项全部通过**。
+    * 全量回归 `pytest tests -q -p no:cacheprovider --ignore=tests/test_routing_and_gfa.py` **311 项 / 0 失败 / 0 错误 / 0 跳过**（652.242 秒，junit 权威计数，= 2.0 的 291 项 + 本轮 20 项），同时满足 2.0 复核条件「补一次依赖完整环境下的独立测试复跑」。
+    * `ruff check .` 为 `All checks passed!`；本轮无前端改动，**未执行 `npm run build`**（不记 PASS）。
+    * 取证脚本 **33 / 33 项通过**：3 节点 × 2 周期手算基线（目标 166.438356164 = 运输 150 + 持货 16.438356164）、厂际直发（250）、总仓 → 分仓 → 客户多跳（560）、越库（280），误差均 < 1e-6 且逐点守恒通过；两次运行输入 / 输出指纹一致，输入变化后指纹同步变化；`kernel.py` 188 行；不可行场景输出中文 IIS 诊断。
+    * 证据：`docs/evidence/phase2/no-l0/`（`summary.md`、`input-*.json`、`output-*.json`、`handcalc-baseline.xlsx`、`pytest-2.1-full-no-routing.xml` 与同名 `.log`）。
+  * **未做 / 待确认**：2.1 改动**仅在工作树，未提交、未推送**（Git 授权仅覆盖 2.0 检查点）；L0 口径待确认后再进入 2.2；`postprocess` 尚未接入 L0（结果包固定 `kpi_publishable=False`）；`docs/evidence/phase2` 日志仍含本机绝对路径。

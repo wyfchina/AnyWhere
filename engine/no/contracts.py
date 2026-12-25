@@ -21,6 +21,13 @@ from engine.no.ir import canonical_sha256
 SolverPreference = Literal["AUTO", "GUROBI", "HIGHS", "CBC", "SCIP", "GLOP"]
 _SOLVER_PREFERENCES: tuple[str, ...] = ("AUTO", "GUROBI", "HIGHS", "CBC", "SCIP", "GLOP")
 
+#: NO-L3 目标模式：总成本最小化 / 总利润最大化
+ObjectiveMode = Literal["MIN_COST", "MAX_PROFIT"]
+_OBJECTIVE_MODES: tuple[str, ...] = ("MIN_COST", "MAX_PROFIT")
+
+#: 单轮已得 0-1 解的取值集合 ``(变量族, 变量键, 0/1)``；供 Top-K 解池生成 No-Good Cut
+BinaryAssignment = tuple[tuple[str, tuple[str, ...], int], ...]
+
 
 @dataclass(frozen=True)
 class NoRunConfig:
@@ -59,6 +66,13 @@ class NoRunConfig:
     # 候选解池大小：1 表示只要最优解；K > 1 时用 No-Good Cut 逐轮追加约束，
     # 产出最多 K 套严格次优的备选网络（iteration = 1..K）。
     solution_pool_size: int = 1
+    # ---- NO-L3 商业规则、关税财务与目标模式 ----
+    # 目标模式：MIN_COST=总成本最小化；MAX_PROFIT=总利润最大化。
+    # 两种模式都走「最小化」目标：MAX_PROFIT 时收入以负系数进入目标（总成本 − 收入），
+    # cost_breakdown 中的「收入」为负值，objective_total = 总成本 − 收入 = −利润。
+    objective_mode: str = "MIN_COST"
+    # 营运资金成本年化率（WACC）：按期末库存货值计提营运资金成本；0 表示不计。
+    wacc_annual_rate: float = 0.0
 
     def __post_init__(self) -> None:
         if self.period_days < 1:
@@ -94,12 +108,23 @@ class NoRunConfig:
             raise ValueError("holding_day_count_basis 必须大于 0")
         if self.solution_pool_size < 1:
             raise ValueError("solution_pool_size 必须是不小于 1 的整数")
+        if self.objective_mode not in _OBJECTIVE_MODES:
+            raise ValueError(f"不支持的目标模式：{self.objective_mode}")
+        if self.wacc_annual_rate < 0:
+            raise ValueError("wacc_annual_rate 不能为负")
 
     def fingerprint(self) -> str:
-        """配置指纹；``solution_pool_size`` 取默认值 1 时剔除，保持既有证据指纹不变。"""
+        """配置指纹。
+
+        ``solution_pool_size`` 与 NO-L3 新增参数取默认值时剔除，保持既有证据指纹不变。
+        """
         payload = asdict(self)
         if self.solution_pool_size == 1:
             payload.pop("solution_pool_size", None)
+        if self.objective_mode == "MIN_COST":
+            payload.pop("objective_mode", None)
+        if self.wacc_annual_rate == 0.0:
+            payload.pop("wacc_annual_rate", None)
         return canonical_sha256(payload)
 
 
@@ -143,7 +168,7 @@ class NoPlanResult:
     kpi_publishable: bool = False
     kpi_gate_reason: str = ""
     #: 已求解时给出全部 0-1 变量的取值 ``(变量族, 变量键, 0/1)``，供 Top-K 的 No-Good Cut 复用
-    binary_assignment: tuple[tuple[str, tuple[str, ...], int], ...] = ()
+    binary_assignment: BinaryAssignment = ()
     #: ``solution_pool_size > 1`` 时的候选解池（iteration = 1..K）；默认只含最优解时为空
     solution_pool: tuple[NoSolutionCandidate, ...] = ()
 

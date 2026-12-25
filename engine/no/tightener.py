@@ -73,6 +73,7 @@ class NoTightener:
         self._lines_by_site: dict[str, list[NoLine]] = {}
         for line in ir.lines:
             self._lines_by_site.setdefault(line.factory_id, []).append(line)
+        self._lines_by_id: dict[str, NoLine] = {line.line_id: line for line in ir.lines}
         self._edges_by_line: dict[str, list[str]] = {}
         for edge in ir.manufacturing_edges:
             self._edges_by_line.setdefault(edge.line_id, []).append(edge.sku_id)
@@ -268,6 +269,21 @@ class NoTightener:
                 source=PHYSICAL_BASIS,
             )
         return best
+
+    def line_production_bound(self, line_id: str, period: int) -> TightBound:
+        """单条产线单期产量上界（可用工时 × 最快速率）；供停线事件窗口折减能力用。"""
+        line = self._lines_by_id.get(line_id)
+        if line is None:
+            raise KeyError(f"IR 中不存在产线 {line_id}")
+        value = self._line_max_units(line, period)
+        return TightBound(
+            value=value,
+            basis=(
+                f"物理上限：产线 {line_id} 在 {self.period_label(period)} 的可用工时 × 最快速率 "
+                f"{value:,.0f} 件"
+            ),
+            source=PHYSICAL_BASIS,
+        )
 
     def site_purchase_bound(self, site_id: str, period: int) -> TightBound:
         """站点单期采购量上界：按采购原料 SKU 的 BOM 展开需求上界之和与供应边期间上限取小。"""

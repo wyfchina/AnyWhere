@@ -26,12 +26,57 @@ from dataclasses import replace
 from engine.no.contracts import NoPlanResult, NoRunConfig, NoSolutionCandidate
 from engine.no.ir import NoModelInput
 from engine.no.kernel import BinaryAssignment, _run_single
-from engine.no.module_base import NoModelModule
+from engine.no.module_base import NoBuildContext, NoModelModule
+from engine.sop.solver_backend import MipVar
 
 STRICT_IMPROVE_ABSOLUTE = 1e-6
 STRICT_IMPROVE_RELATIVE = 1e-9
 #: 解池轮次必须证明最优：沿用默认 0.005 会漏掉间隙内更优的备选网络
 POOL_MIP_GAP = 0.0
+
+
+def register_pool_constraints(
+    ctx: NoBuildContext,
+    no_good_cuts: tuple[BinaryAssignment, ...],
+    min_objective: float | None,
+) -> None:
+    """Top-K 解池的附加约束：逐轮排除已得到的 0-1 组合，并要求目标严格劣于上一轮。
+
+    由 ``kernel._run_single`` 在存在附加约束时局部导入调用（避免 ``kernel`` ↔ ``solution_pool`` 循环依赖）。
+    """
+    for index, cut in enumerate(no_good_cuts, start=1):
+        terms: list[tuple[MipVar, float]] = []
+        ones = 0
+        for family, key, value in cut:
+            var = ctx.peek(family, *key)
+            if var is None:
+                continue
+            if int(value) == 1:
+                terms.append((var, 1.0))
+                ones += 1
+            else:
+                terms.append((var, -1.0))
+        if not terms:
+            continue
+        ctx.add_constraint(
+            f"NOGOOD|{index}",
+            lb=None,
+            ub=float(ones - 1),
+            terms=terms,
+            category="SOLUTION_POOL",
+            description_zh=f"Top-K 解池：排除第 {index} 轮已得到的 0-1 组合",
+            suggested_action_zh="如需更多备选网络，请调大 solution_pool_size",
+        )
+    if min_objective is not None:
+        ctx.add_constraint(
+            "POOL|STRICT_IMPROVE",
+            lb=float(min_objective),
+            ub=None,
+            terms=list(ctx.objective_terms()),
+            category="SOLUTION_POOL",
+            description_zh=f"Top-K 解池：目标函数须严格劣于上一轮（≥ {min_objective:.6f}）",
+            suggested_action_zh="如需保留目标相同的并列最优解，请改用单轮求解（solution_pool_size=1）",
+        )
 
 
 def run_no_plan_pool(

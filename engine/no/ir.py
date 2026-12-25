@@ -29,6 +29,74 @@ FACILITY_INCLUSION_TYPES: tuple[str, ...] = (
 #: 为空时不参与输入指纹的 NO-L2 段（保持 L0/L1 既有证据指纹不变）
 _L2_FINGERPRINT_SECTIONS: tuple[str, ...] = ("facilities", "assets_constraints", "capacity_tiers")
 
+#: 为空时不参与输入指纹的 NO-L3 段（同上，保持既有证据指纹不变）
+_L3_FINGERPRINT_SECTIONS: tuple[str, ...] = (
+    "business_rules",
+    "tariffs",
+    "piecewise_rates",
+    "revenue_rates",
+    "safety_stock_targets",
+    "outage_windows",
+    "planning_buckets",
+    "carbon_factors",
+)
+
+#: NO-L3 声明式业务规则类型（与 ``engine.schema_registry.NO_L3_RULE_TYPES`` 同源）
+RULE_TYPE_MOQ = "MOQ"
+RULE_TYPE_SINGLE_SOURCE = "SINGLE_SOURCE"
+RULE_TYPE_SHARE_BOUNDS = "SHARE_BOUNDS"
+RULE_TYPE_CARBON_CAP = "CARBON_CAP"
+RULE_TYPE_WORKING_CAPITAL_CAP = "WORKING_CAPITAL_CAP"
+RULE_TYPE_SHARED_CAPACITY_CAP = "SHARED_CAPACITY_CAP"
+NO_L3_RULE_TYPES: tuple[str, ...] = (
+    RULE_TYPE_MOQ,
+    RULE_TYPE_SINGLE_SOURCE,
+    RULE_TYPE_SHARE_BOUNDS,
+    RULE_TYPE_CARBON_CAP,
+    RULE_TYPE_WORKING_CAPITAL_CAP,
+    RULE_TYPE_SHARED_CAPACITY_CAP,
+)
+
+#: 关税计税基数：AUTO=设施间按单位成本、对客户按售价；COST / PRICE 为显式覆盖
+TAX_BASE_AUTO = "AUTO"
+TAX_BASE_COST = "COST"
+TAX_BASE_PRICE = "PRICE"
+NO_L3_TAX_BASES: tuple[str, ...] = (TAX_BASE_AUTO, TAX_BASE_COST, TAX_BASE_PRICE)
+
+#: 分段费率类型
+RATE_KIND_TIERED = "TIERED_RATE"
+RATE_KIND_VOLUME_DISCOUNT = "VOLUME_DISCOUNT"
+NO_L3_RATE_KINDS: tuple[str, ...] = (RATE_KIND_TIERED, RATE_KIND_VOLUME_DISCOUNT)
+
+#: 分段费率作用域
+RATE_SCOPE_LANE = "LANE"
+RATE_SCOPE_POOL = "POOL"
+RATE_SCOPE_SITE = "SITE"
+RATE_SCOPE_CUSTOMER = "CUSTOMER"
+NO_L3_RATE_SCOPES: tuple[str, ...] = (
+    RATE_SCOPE_LANE,
+    RATE_SCOPE_POOL,
+    RATE_SCOPE_SITE,
+    RATE_SCOPE_CUSTOMER,
+)
+
+#: 停线/停供事件作用对象
+OUTAGE_TARGET_LINE = "LINE"
+OUTAGE_TARGET_SUPPLIER = "SUPPLIER"
+OUTAGE_TARGET_SITE = "SITE"
+OUTAGE_TARGET_LANE = "LANE"
+NO_L3_OUTAGE_TARGETS: tuple[str, ...] = (
+    OUTAGE_TARGET_LINE,
+    OUTAGE_TARGET_SUPPLIER,
+    OUTAGE_TARGET_SITE,
+    OUTAGE_TARGET_LANE,
+)
+
+#: 计划时间桶类型
+BUCKET_TYPE_WEEK = "WEEK"
+BUCKET_TYPE_MONTH = "MONTH"
+NO_L3_BUCKET_TYPES: tuple[str, ...] = (BUCKET_TYPE_WEEK, BUCKET_TYPE_MONTH)
+
 
 def _normalize(value: Any) -> Any:
     if is_dataclass(value) and not isinstance(value, type):
@@ -300,11 +368,152 @@ class NoCapacityTier:
 
 
 @dataclass(frozen=True)
+class NoBusinessRule:
+    """声明式业务规则（NO-L3）：由 ``custom_constraints`` 按 ``rule_type`` 解释。
+
+    参数列按规则类型解释，未使用的列留空：
+
+    * ``MOQ``：``site_ids``（供应/生产站点）+ ``sku_ids`` + ``min_qty``；
+    * ``SINGLE_SOURCE``：``customer_ids`` + ``sku_ids``（每个客户单品只能由一个上游站点满足）；
+    * ``SHARE_BOUNDS``：``site_ids``（份额分子站点组）+ ``sku_ids`` + ``min_share`` / ``max_share``；
+    * ``CARBON_CAP`` / ``WORKING_CAPITAL_CAP``：``max_value`` + ``cap_unit``（作用域为空表示全网）；
+    * ``SHARED_CAPACITY_CAP``：``pool_id`` + ``min_qty`` / ``max_qty``（多方式共享运力上限）。
+    """
+
+    rule_id: str
+    rule_type: str
+    enabled: bool = True
+    period_from: str | None = None
+    period_to: str | None = None
+    site_ids: tuple[str, ...] = ()
+    sku_ids: tuple[str, ...] = ()
+    customer_ids: tuple[str, ...] = ()
+    pool_id: str | None = None
+    min_qty: float | None = None
+    max_qty: float | None = None
+    min_share: float | None = None
+    max_share: float | None = None
+    max_value: float | None = None
+    cap_unit: str | None = None
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class NoTariff:
+    """关税（NO-L3）：``COMPOUND = ad_valorem × tax_base + fixed_per_unit``。
+
+    ``from_scope`` / ``to_scope`` 可为站点编码、站点组名或位置编码（``*`` 表示全部）；
+    作用域展开由编译器完成，模块只接收展开后的站点对。
+    """
+
+    tariff_id: str
+    from_scope: str
+    to_scope: str
+    sku_id: str | None = None
+    tariff_type: str = "COMPOUND"
+    ad_valorem: float = 0.0
+    fixed_per_unit: float = 0.0
+    tax_base: str = TAX_BASE_AUTO
+    period_from: str | None = None
+    period_to: str | None = None
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class NoPiecewiseRate:
+    """分段阶梯费率 / 量价折扣（NO-L3）：区间左闭右开，``tier_to=None`` 表示无上限。"""
+
+    rate_id: str
+    rate_kind: str
+    scope_type: str
+    scope_id: str
+    sku_id: str | None = None
+    period_from: str | None = None
+    period_to: str | None = None
+    tier_from: float = 0.0
+    tier_to: float | None = None
+    unit_rate: float | None = None
+    discount_rate: float | None = None
+    fixed_fee: float = 0.0
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class NoRevenueRate:
+    """收入单价（NO-L3）：收入 = 送达量 × 售价；单位成本沿用 ``NoSkuSpec.unit_value_cny``。"""
+
+    rate_id: str
+    sku_id: str
+    selling_price: float
+    customer_id: str | None = None
+    period_from: str | None = None
+    period_to: str | None = None
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class NoSafetyStockTarget:
+    """安全库存软约束（NO-L3）：期末库存低于 ``min_qty`` 的缺口按 ``penalty_per_unit`` 计罚金。"""
+
+    target_id: str
+    site_id: str
+    sku_id: str
+    min_qty: float
+    penalty_per_unit: float = 0.0
+    period: str | None = None
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class NoOutageWindow:
+    """停线/停供事件窗口（NO-L3）：期间范围内按 ``capacity_factor`` 折减目标对象可用能力。"""
+
+    event_id: str
+    target_type: str
+    target_id: str
+    period_from: str
+    period_to: str
+    capacity_factor: float = 0.0
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class NoPlanningBucket:
+    """计划时间桶（NO-L3）：支持周桶与月桶混合；``parent_bucket_id`` 把周桶归属到月桶。"""
+
+    bucket_id: str
+    bucket_type: str
+    start_date: str
+    end_date: str
+    sequence: int
+    parent_bucket_id: str | None = None
+
+
+@dataclass(frozen=True)
+class NoCarbonFactor:
+    """车道碳排因子（NO-L3）：碳排 = 流量 × (每件固定 + 每件每公里 × 距离)。
+
+    ``distance_km`` 为该车道的计费距离；登记了 ``kg_co2e_per_unit_km`` 却缺少距离时，
+    约束引擎显式失败（不静默按 0 计）。
+    """
+
+    factor_id: str
+    lane_id: str
+    sku_id: str | None = None
+    kg_co2e_per_unit: float = 0.0
+    kg_co2e_per_unit_km: float = 0.0
+    distance_km: float | None = None
+    description: str = ""
+
+
+@dataclass(frozen=True)
 class NoModelInput:
     """NO 模型输入（不可变）。
 
     L0 只使用前七项；L1 追加制造/采购/库容/运力/滚动稳定性要素（默认为空，L0 行为不变）；
-    L2 追加站点选址属性、资产数量约束与离散仓容分档（默认为空，L0/L1 行为与指纹不变）。
+    L2 追加站点选址属性、资产数量约束与离散仓容分档；
+    L3 追加声明式业务规则、关税、分段费率、收入、安全库存、事件窗口、时间桶与碳排因子
+    （默认为空，L0/L1/L2 行为与指纹不变）。
     """
 
     periods: tuple[NoPeriod, ...]
@@ -327,6 +536,14 @@ class NoModelInput:
     facilities: tuple[NoFacility, ...] = ()
     assets_constraints: tuple[NoAssetsConstraint, ...] = ()
     capacity_tiers: tuple[NoCapacityTier, ...] = ()
+    business_rules: tuple[NoBusinessRule, ...] = ()
+    tariffs: tuple[NoTariff, ...] = ()
+    piecewise_rates: tuple[NoPiecewiseRate, ...] = ()
+    revenue_rates: tuple[NoRevenueRate, ...] = ()
+    safety_stock_targets: tuple[NoSafetyStockTarget, ...] = ()
+    outage_windows: tuple[NoOutageWindow, ...] = ()
+    planning_buckets: tuple[NoPlanningBucket, ...] = ()
+    carbon_factors: tuple[NoCarbonFactor, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return _normalize(self)
@@ -334,11 +551,11 @@ class NoModelInput:
     def fingerprint(self) -> str:
         """输入指纹。
 
-        L2 三段为空时从规范化载荷中剔除，保证 NO-L0/NO-L1 的既有证据指纹逐字节不变；
-        一旦登记了 L2 要素，指纹自然随之变化（证据按新指纹绑定）。
+        L2 / L3 各段为空时从规范化载荷中剔除，保证 NO-L0/NO-L1 的既有证据指纹逐字节不变；
+        一旦登记了对应要素，指纹自然随之变化（证据按新指纹绑定）。
         """
         payload = self.to_dict()
-        for key in _L2_FINGERPRINT_SECTIONS:
+        for key in (*_L2_FINGERPRINT_SECTIONS, *_L3_FINGERPRINT_SECTIONS):
             if not payload.get(key):
                 payload.pop(key, None)
         return canonical_sha256(payload)

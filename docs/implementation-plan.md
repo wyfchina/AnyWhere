@@ -655,3 +655,27 @@
     * `NoRunConfig` 仍不能调小**单轮（非解池）**求解的 MIP Gap（沿用 `SolverOptions` 默认 0.005）；精确对账需在报告中披露实际 `mip_gap`。
     * 工作树中 `anylo.bat` 的既有本地改动经核查为**用户名乱码**（把 `吴一帆` 写成乱码），非本轮所需改动，已按收口要求**还原为仓库版本**（正确用户名），不纳入 2.3 提交。
   * **2.3-h 收口（按用户拍板，2026-12-25）**：2.3 全部代码、测试、ALX 标杆对账证据与本计划登记提交到 `refactor/phase2-no-engine` 并推送远端，保持干净基线后启动 2.4 NO-L3。
+* **2.4 NO-L3 实施（2026-12-25，进行中；2.4-a～g 已本地检查点提交、暂不推送；3 组 ALX 对账未完成，尚未终验）**：
+  * **范围自检**：本轮只新增 `engine/no/` 的 L3 结构与 `engine/schema_registry.py` 的 L3 规则登记；**未改数据库 DDL**、**未切换 `/api/sop/*`**、**未删除** `engine/sop/planner.py` / `interplant.py` / `fast_loop.py`（留作 2.5 独立切流与持久化切片）；无案例专属硬编码（`tests/test_engine_decoupling.py` 通过）；未新增第三方 Python 依赖。
+  * **2.4-a `kernel.py` 瘦身**：IIS 中文诊断装配与结果指纹辅助函数抽到 `engine/no/diagnostics.py`（87 行），默认模块组合抽到 `engine/no/module_registry.py`（97 行）；`kernel.py` 由 371 行降至 **229 行**（红线 < 400，目标 ≤ 260），`__all__` 保持旧导入路径不变。
+  * **2.4-b 规范字段登记（单一真相源）**：`engine/schema_registry.py` 登记 8 张 NO-L3 表——`no_business_rules`（`MOQ / SINGLE_SOURCE / SHARE_BOUNDS / CARBON_CAP / WORKING_CAPITAL_CAP / SHARED_CAPACITY_CAP`）、`no_tariffs`（`tariff_type=COMPOUND`、`tax_base=AUTO|COST|PRICE`）、`no_piecewise_rates`（`TIERED_RATE / VOLUME_DISCOUNT`，作用域 `LANE / POOL / SITE / CUSTOMER`）、`no_revenue_rates`、`no_safety_stock_targets`、`no_outage_windows`（`LINE / SUPPLIER / SITE / LANE`）、`no_planning_buckets`（`WEEK / MONTH`）、`no_carbon_factors`（含 `distance_km`）；`TABLES` 共 25 张，新增 `NO_L3_TABLE_NAMES`。按 Q8-A 口径**本轮只登记规则、不建 ORM / DB 表**，建表与三向验证延至 2.5 与 NO-L2 三表统一做。
+  * **2.4-c `custom_constraints.py` 表驱动声明式约束**：MOQ（站点出向量 0-1 起订开关，`outflow ≥ min_qty × switch`、`outflow ≤ Big-M × switch`）、单客单品单源（每期每条入向车道一个开关、最多一个上游）、供应商/工厂份额上下限（分子站点组占同 SKU 当期全网供给量份额）、碳排总量上限（流量 ×（每件固定 + 每件每公里 × 距离），缺距离时 fail-closed、不按 0 计）、营运资金上限（期末库存 × 货值，缺货值 fail-closed）、多方式共享运力上下限（按运力池关联车道合计）。所有 Big-M 由 `NoTightener` 推导，**禁止全局 `1e9`**；`custom_constraints` 明细表逐条记录 `rule_id / rule_type / period / scope / sense / lhs / rhs / satisfied / note`（`lhs` / `rhs` 为已登记约束本身，业务阈值写在 `note`）；`enabled=False` 的规则以 `sense=SKIPPED` 显式留痕，不静默消失。
+  * **2.4-d `tariffs_and_finance.py` 关税与财务**：严格对齐 §8.3 实测口径 `COMPOUND = ad_valorem × tax_base + fixed_per_unit`；`tax_base=AUTO` 时设施间调拨按 `Products.Cost` 计入 **`关税`**、面向客户按 `Products.Selling Price` 计入 **`客户关税`**；收入与毛利核算、`MAX_PROFIT` 目标模式（收入以负系数进入「总成本 − 收入」目标，等价利润最大化，`cost_breakdown["收入"]` 为负值）与 WACC 营运资金成本；输出 `tariffs` / `revenue` / `working_capital` 明细表；作用域无法解析或缺售价/成本时 fail-closed。
+  * **2.4-e `piecewise_pricing.py` 分段费率与量价折扣**：`TIERED_RATE` 边际分段（区间必须首尾相接，后区间启用前前区间必须用满）、`VOLUME_DISCOUNT` 全量折扣（仅支持 LANE，基准单价取车道单件成本）；LANE 作用域以「分段费用 − `flow_balance` 已计基准费用」的调整项进入目标避免重复计价，非 LANE 按绝对费用计入；`pareto_sweep()` 支持 `carbon_cap` / `min_service_level` / `wacc_annual_rate` 三个扫描参数；`piecewise_pricing` 表记录区间量、区间费用、基准费用与调整额。
+  * **2.4-f 配套模块与全路径还原器**：`safety_stock.py`（期末库存缺口变量 + 缺口罚金目标项）、`outage_windows.py`（停线 / 停供 / 停站 / 停车道四类事件窗口，能力上界来自 tightener，引用未登记产线或供应边时 fail-closed）、`postprocess/path_reconstructor.py`（确定性按入向流量比例逐层回溯、路径不限三段、`hops` 为 JSON 数组，按 §8.2B 输出 `path_detail` / `gross_margin` / `product_profitability` / `destination_profitability` 四张标准视图）。
+  * **2.4-g L3 模块启用口径**：`module_registry.default_l3_modules(config)`；`default_modules_for()` 在「IR 任一 L3 段非空」**或**「`NoRunConfig.wacc_annual_rate > 0`」时启用 L3 组合（`objective_mode` 默认 `MIN_COST`、`wacc_annual_rate` 默认 `0.0`，取默认值时从配置指纹载荷剔除）。
+  * **2.4-h 单测**：`tests/test_no_l3_engine.py` **21 项**（登记表与枚举、MOQ 开关、单源、份额、碳排、营运资金、共享运力、禁用规则留痕、关税双科目、MAX_PROFIT、WACC、阶梯费率、全量折扣、非 LANE 折扣拒绝、安全库存、事件窗口、4 视图、L3 段为空时指纹不变、HiGHS 与 Gurobi 结果一致）。
+  * **2.4-i 验收结果（真实执行）**：
+    * NO 侧 + 解耦 **126 项 / 0 失败 / 0 错误 / 0 跳过**（18.240 秒，junit 权威计数；= 2.3 同口径 105 项 + L3 新增 21 项）。
+    * 全量回归 `pytest tests -q -p no:cacheprovider --ignore=tests/test_routing_and_gfa.py` **398 项 / 0 失败 / 0 错误 / 0 跳过**（762.734 秒，junit 权威计数，= 2.3 的 377 + 本轮 21）。
+    * `ruff check .` 为 `All checks passed!`；`kernel.py` **229 行**（红线 < 400）；本轮无前端改动，**未执行 `npm run build`**（不记 PASS）；`tests/test_routing_and_gfa.py` 本轮未重跑（改动不涉及路网链路）。
+    * 2.2 证据保全：重跑 `docs/evidence/phase2/no-l1/verify_no_l1_reconciliation.py`，basis=360 输入 `73f48fde…` / 输出 `daf18e47…`、basis=365 输入 `60ec0a45…` / 输出 `eda12393…` 与 2.2 基线**逐位一致**（L3 空段从输入指纹载荷剔除生效），仅 `elapsed_seconds` 变化的 `reconciliation.json` 已还原。
+    * 证据：`docs/evidence/phase2/no-l3/pytest-2.4-no-engine.xml`、`docs/evidence/phase2/pytest-2.4-full-no-routing.xml`。
+  * **遗留 / 未做（2.4 尚未闭环，需拍板后继续）**：
+    * **3 组 ALX 3.4.3 Pro 标杆对账尚未开始**：`NO_Global_Network_Optimization`（关税 / 客户关税双科目与选址利润口径）、`NO_Customers_Profitability_CTS`（客户 / 产品全链路服务成本、营收与利润分摊）、`NO_Master_Planning`（12 期预生产 + `Initially Open=True` 候选 DC `Open → Closed` 关闭与资产约束）均未落盘，`docs/evidence/phase2/no-l3/` 目前只有单测 junit。
+    * `planning_buckets` 仅完成 schema / IR 登记，**周 / 月混合桶尚未接线**到编译器与 NO 期间生成。
+    * 尚无 `compiler_l3.py`（bundle → IR 的 L3 段接线），当前 L3 单测直接构造 IR；站点组 / Location ID 展开逻辑放在通用编译器还是案例对账脚本预展开，待拍板。
+    * `path_reconstructor.py` 当前只归因运输、关税、客户关税、持货与收入；**生产 / 采购 / 出入库处理成本尚未归因**（缺失项写入 `notes`，未臆造结果表）。
+    * CTS 运输成本口径（道路里程 / 显示距离、Min Load 0.8、货币转换）与 `Other Cost` / `Carrying Cost` 按 leg 分摊规则仍未确认；`NO_Master_Planning` 输入 / 输出结构尚未解码。
+    * Q8-A 建表延至 2.5；**2.4-a～g 已按用户拍板做本地检查点提交（暂不推送）**，保留干净回滚点，待 3 组 ALX 对账全部闭环后统一推送；`anylo.bat` 无本地改动。
+

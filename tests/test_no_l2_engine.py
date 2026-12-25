@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -20,6 +21,7 @@ import pandas as pd
 import pytest
 
 import engine.no.kernel as kernel_module
+import engine.no.solution_pool as solution_pool_module
 from engine.no.compiler import compile_no_model_input
 from engine.no.compiler_l1 import attach_no_l1
 from engine.no.compiler_l2 import attach_no_l2
@@ -602,6 +604,34 @@ def test_l2_top_k_pool_rounds_force_zero_mip_gap(monkeypatch: pytest.MonkeyPatch
     captured.clear()
     _run(bundle, config=NoRunConfig(period_days=30, num_periods=2, start_date=START))
     assert captured == [0.005]
+
+
+def test_l2_top_k_pool_tolerates_mip_gap_float_noise(monkeypatch: pytest.MonkeyPatch) -> None:
+    """求解器在 Gap=0 下仍返回 ~1e-15 的浮点噪声时，不得把已证明最优的候选误报为未证明。"""
+    real_run_single = solution_pool_module._run_single
+    gap = [3.7e-15]
+
+    def noisy_run_single(*args: Any, **kwargs: Any) -> Any:
+        return replace(real_run_single(*args, **kwargs), mip_gap=gap[0])
+
+    monkeypatch.setattr(solution_pool_module, "_run_single", noisy_run_single)
+
+    bundle = _dc_network(dc_ids=("DC_A", "DC_B"))
+    bundle["site_facility_options"] = pd.DataFrame(
+        [_facility("DC_A", initial_cost=10.0), _facility("DC_B", initial_cost=20.0)]
+    )
+    config = NoRunConfig(period_days=30, num_periods=2, start_date=START, solution_pool_size=2)
+
+    _, result = _run(bundle, config=config)
+
+    assert len(result.solution_pool) == 2
+    assert all(candidate.status == "OPTIMAL" for candidate in result.solution_pool)
+    assert not any("未证明最优" in line for line in result.warnings)
+
+    # 容差不是无差别静默：Gap 明显超出容差（真实未证明最优）时仍须告警
+    gap[0] = 1e-6
+    _, unproven = _run(bundle, config=config)
+    assert any("未证明最优" in line for line in unproven.warnings)
 
 
 # ---------------------------------------------------------------- 关闭站点零业务量（L1 + L2）

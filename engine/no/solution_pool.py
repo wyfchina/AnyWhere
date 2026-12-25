@@ -12,6 +12,8 @@
 每一轮都必须**证明最优**（MIP Gap 收紧到 0），否则「次优」没有意义：``SolverOptions``
 默认 Gap 为 0.005，若沿用默认，后一轮可能在 0.5% 的间隙内提前停机，从而漏掉目标值更优的
 备选网络（ALX 标杆对账已实测到该现象，见 ``docs/evidence/phase2/no-l2/``）。
+判定「已证明最优」时给 ``POOL_PROVEN_GAP_TOLERANCE`` 的浮点容差：求解器在 Gap=0 下仍会
+返回 ~1e-15 的噪声，按 ``> 0.0`` 判定会把已证明最优的候选误报为未证明。
 若某轮因时限只拿到可行解，会在结果包 ``warnings`` 中显式披露。
 
 候选解按 ``iteration = 1..K`` 编号，第 1 套即最优解；求解不到更多可行解时解池提前结束，
@@ -33,6 +35,9 @@ STRICT_IMPROVE_ABSOLUTE = 1e-6
 STRICT_IMPROVE_RELATIVE = 1e-9
 #: 解池轮次必须证明最优：沿用默认 0.005 会漏掉间隙内更优的备选网络
 POOL_MIP_GAP = 0.0
+#: 判定「已证明最优」的 Gap 容差：求解器在 Gap=0 时仍会返回 ~1e-15 的浮点噪声
+#: （ALX 标杆对账实测 Gurobi 返回 3.7e-15），按 ``> 0.0`` 判定会把已证明最优的候选误报为未证明
+POOL_PROVEN_GAP_TOLERANCE = 1e-9
 
 
 def register_pool_constraints(
@@ -131,7 +136,8 @@ def run_no_plan_pool(
     unproven = [
         candidate
         for candidate in candidates
-        if candidate.status != "OPTIMAL" or (candidate.mip_gap or 0.0) > 0.0
+        if candidate.status != "OPTIMAL"
+        or (candidate.mip_gap or 0.0) > POOL_PROVEN_GAP_TOLERANCE
     ]
     if unproven:
         warnings += (

@@ -7,12 +7,15 @@
 - 分段阶梯费率与全量折扣的调整额口径；
 - 安全库存软约束罚金与停线/停供事件窗口的能力折减；
 - 全路径还原器的 4 张标准视图与量/成本守恒；
+- 还原器分摊基数：采购按 ``raw_sku_id`` 逐 SKU 归因、站点级固定运营费按托盘出库占比分摊
+  （IR 未登记 ``units_per_pallet`` 时回退为件数并留痕）；
 - 开源 HiGHS 与 Gurobi 的后端兼容性（同一输入目标值一致）。
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pandas as pd
 import pytest
@@ -45,6 +48,7 @@ from engine.sop.solver_backend import probe_available_solvers
 
 TOLERANCE = 1e-6
 SKU = "SKU_A"
+SKU_B = "SKU_B"
 UNIT_VALUE = 100.0
 
 
@@ -412,6 +416,257 @@ def test_path_reconstructor_produces_four_views() -> None:
     assert float(views.path_detail["customer_tariff_cny"].sum()) > 0
 
 
+def _fake_result(tables: dict[str, pd.DataFrame]):
+    """复用一次真实求解的结果对象，只替换明细表（用于确定性归因单测）。"""
+    base = _solve(_base_input())
+    return base.__class__(
+        **{**{name: getattr(base, name) for name in base.__dataclass_fields__}, "tables": tables}
+    )
+
+
+def _two_customer_ir() -> NoModelInput:
+    """单期、1 供应商 + 1 仓 + 2 客户的网络（不求解，只用于归因口径验证）。"""
+    return NoModelInput(
+        periods=(NoPeriod(0, "P1", "2027-01-01", "2027-01-30"),),
+        nodes=(
+            NoNode("SUP_1", "SUPPLIER", SOURCE_ROLE),
+            NoNode("DC_1", "DC", TRANSIT_ROLE),
+            NoNode("CUST_1", "CUSTOMER", SINK_ROLE),
+            NoNode("CUST_2", "CUSTOMER", SINK_ROLE),
+        ),
+        arcs=(
+            NoArc("L_SUP_DC1", "SUP_1", "DC_1", ((SKU, 2.0),), "单件成本"),
+            NoArc("L_DC1_C1", "DC_1", "CUST_1", ((SKU, 3.0),), "单件成本"),
+            NoArc("L_DC1_C2", "DC_1", "CUST_2", ((SKU, 3.0),), "单件成本"),
+        ),
+        skus=(SKU,),
+        demands=(),
+        inventories=(),
+        sku_specs=(NoSkuSpec(SKU, 20.0, UNIT_VALUE),),
+        revenue_rates=(NoRevenueRate("R1", SKU, 200.0),),
+    )
+
+
+def _flow_row(
+    lane: str, origin: str, dest: str, qty: float, unit_cost: float, sku: str = SKU
+) -> dict[str, object]:
+    return {
+        "lane_id": lane,
+        "origin_site_id": origin,
+        "dest_site_id": dest,
+        "sku_id": sku,
+        "period": "P1",
+        "qty": qty,
+        "unit_cost_cny": unit_cost,
+        "cost_cny": qty * unit_cost,
+    }
+
+
+def test_path_reconstructor_attributes_costs_to_the_right_leg() -> None:
+    """节点级成本归因到该节点的出向跳；采购成本归因到采购弧所在跳；目的地成本不归因。"""
+    ir = _two_customer_ir()
+    tables = {
+        "flows": pd.DataFrame(
+            [
+                _flow_row("L_SUP_DC1", "SUP_1", "DC_1", 100.0, 2.0),
+                _flow_row("L_DC1_C1", "DC_1", "CUST_1", 100.0, 3.0),
+            ]
+        ),
+        "inventory": pd.DataFrame(
+            [
+                {
+                    "site_id": "DC_1",
+                    "sku_id": SKU,
+                    "period": "P1",
+                    "beginning_qty": 0.0,
+                    "ending_qty": 0.0,
+                    "holding_cost_cny_per_unit": 0.4,
+                    "holding_cost_cny": 40.0,
+                }
+            ]
+        ),
+        "production": pd.DataFrame(
+            [
+                {
+                    "factory_id": "DC_1",
+                    "line_id": "LINE_1",
+                    "sku_id": SKU,
+                    "period": "P1",
+                    "qty": 100.0,
+                    "hours": 10.0,
+                    "unit_cost_cny": 5.0,
+                    "cost_cny": 500.0,
+                }
+            ]
+        ),
+        "purchase": pd.DataFrame(
+            [
+                {
+                    "edge_id": "E1",
+                    "supplier_id": "SUP_1",
+                    "factory_id": "DC_1",
+                    "raw_sku_id": SKU,
+                    "period": "P1",
+                    "qty": 100.0,
+                    "unit_cost_cny": 9.0,
+                    "cost_cny": 900.0,
+                }
+            ]
+        ),
+        "other_costs": pd.DataFrame(
+            [
+                {
+                    "period": "P1",
+                    "site_id": "DC_1",
+                    "other_cost_per_day_cny": 4.0,
+                    "other_cost_per_period_cny": 120.0,
+                },
+                {
+                    "period": "P1",
+                    "site_id": "CUST_1",
+                    "other_cost_per_day_cny": 5.0,
+                    "other_cost_per_period_cny": 50.0,
+                },
+            ]
+        ),
+        "site_state": pd.DataFrame(
+            [
+                {
+                    "period": "P1",
+                    "site_id": "DC_1",
+                    "initial_state": "CLOSED",
+                    "new_state": "OPEN",
+                    "initial_cost_cny": 1000.0,
+                    "closing_cost_cny": 200.0,
+                }
+            ]
+        ),
+        "warehouse_load": pd.DataFrame(
+            [
+                {
+                    "site_id": "DC_1",
+                    "period": "P1",
+                    "own_cap_pallets": 0.0,
+                    "peak_factor": 1.0,
+                    "peak_pallets": 0.0,
+                    "overflow_pallets": 0.0,
+                    "inbound_pallets": 0.0,
+                    "outbound_pallets": 0.0,
+                    "inbound_cost_cny": 30.0,
+                    "outbound_cost_cny": 20.0,
+                },
+                {
+                    "site_id": "CUST_1",
+                    "period": "P1",
+                    "own_cap_pallets": 0.0,
+                    "peak_factor": 1.0,
+                    "peak_pallets": 0.0,
+                    "overflow_pallets": 0.0,
+                    "inbound_pallets": 0.0,
+                    "outbound_pallets": 0.0,
+                    "inbound_cost_cny": 10.0,
+                    "outbound_cost_cny": 0.0,
+                },
+            ]
+        ),
+    }
+
+    views = reconstruct_paths(ir, _fake_result(tables))
+    assert len(views.path_detail) == 1
+    row = views.path_detail.iloc[0]
+    legs = json.loads(str(row["legs"]))
+    assert [leg["origin"] for leg in legs] == ["SUP_1", "DC_1"]
+
+    leg_one, leg_two = legs[0], legs[1]
+    # 采购成本落在供应商→仓这一跳；仓的入库装卸费落在同一跳（到达侧）
+    assert abs(float(leg_one["purchase_cost_cny"]) - 900.0) < TOLERANCE
+    assert abs(float(leg_one["inbound_cost_cny"]) - 30.0) < TOLERANCE
+    assert abs(float(leg_one["transport_cost_cny"]) - 200.0) < TOLERANCE
+    # 仓的持货 / 自产 / 运营 / 开办 / 关闭 / 出库装卸全部落在仓的出向跳
+    assert abs(float(leg_two["carrying_cost_cny"]) - 40.0) < TOLERANCE
+    assert abs(float(leg_two["production_cost_cny"]) - 500.0) < TOLERANCE
+    assert abs(float(leg_two["other_cost_cny"]) - 120.0) < TOLERANCE
+    assert abs(float(leg_two["initial_cost_cny"]) - 1000.0) < TOLERANCE
+    assert abs(float(leg_two["closing_cost_cny"]) - 200.0) < TOLERANCE
+    assert abs(float(leg_two["outbound_cost_cny"]) - 20.0) < TOLERANCE
+    assert abs(float(leg_two["inbound_cost_cny"]) - 10.0) < TOLERANCE
+
+    # 目的地 CUST_1 的固定运营费没有出向跳，不归因，只留痕
+    assert abs(float(row["other_cost_cny"]) - 120.0) < TOLERANCE
+    assert any("目的地节点没有出向跳" in note for note in views.notes)
+
+    expected_total = 200.0 + 300.0 + 40.0 + 500.0 + 900.0 + 120.0 + 1000.0 + 200.0 + 40.0 + 20.0
+    assert abs(float(row["cost_to_serve_cny"]) - expected_total) < TOLERANCE
+    assert abs(float(row["revenue_cny"]) - 20000.0) < TOLERANCE
+    assert abs(float(row["profit_cny"]) - (20000.0 - expected_total)) < TOLERANCE
+
+
+def test_path_reconstructor_splits_facility_costs_by_flow_share() -> None:
+    """同一节点上的多条路径按流量份额分摊节点级成本，且分摊结果守恒。"""
+    ir = _two_customer_ir()
+    tables = {
+        "flows": pd.DataFrame(
+            [
+                _flow_row("L_SUP_DC1", "SUP_1", "DC_1", 100.0, 2.0),
+                _flow_row("L_DC1_C1", "DC_1", "CUST_1", 60.0, 3.0),
+                _flow_row("L_DC1_C2", "DC_1", "CUST_2", 40.0, 3.0),
+            ]
+        ),
+        "inventory": pd.DataFrame(
+            [
+                {
+                    "site_id": "DC_1",
+                    "sku_id": SKU,
+                    "period": "P1",
+                    "beginning_qty": 0.0,
+                    "ending_qty": 0.0,
+                    "holding_cost_cny_per_unit": 1.0,
+                    "holding_cost_cny": 100.0,
+                }
+            ]
+        ),
+        "other_costs": pd.DataFrame(
+            [
+                {
+                    "period": "P1",
+                    "site_id": "DC_1",
+                    "other_cost_per_day_cny": 1.0,
+                    "other_cost_per_period_cny": 200.0,
+                }
+            ]
+        ),
+    }
+
+    views = reconstruct_paths(ir, _fake_result(tables))
+    detail = views.path_detail.set_index("customer_id")
+    assert abs(float(detail.loc["CUST_1", "carrying_cost_cny"]) - 60.0) < TOLERANCE
+    assert abs(float(detail.loc["CUST_2", "carrying_cost_cny"]) - 40.0) < TOLERANCE
+    assert abs(float(detail.loc["CUST_1", "other_cost_cny"]) - 120.0) < TOLERANCE
+    assert abs(float(detail.loc["CUST_2", "other_cost_cny"]) - 80.0) < TOLERANCE
+    # 节点级成本全额分摊，不凭空增减
+    assert abs(float(detail["carrying_cost_cny"].sum()) - 100.0) < TOLERANCE
+    assert abs(float(detail["other_cost_cny"].sum()) - 200.0) < TOLERANCE
+
+
+def test_path_reconstructor_notes_missing_cost_tables() -> None:
+    """缺失的成本表不臆造：对应科目按 0 归因并写入 notes。"""
+    ir = _two_customer_ir()
+    tables = {
+        "flows": pd.DataFrame(
+            [
+                _flow_row("L_SUP_DC1", "SUP_1", "DC_1", 100.0, 2.0),
+                _flow_row("L_DC1_C1", "DC_1", "CUST_1", 100.0, 3.0),
+            ]
+        )
+    }
+    views = reconstruct_paths(ir, _fake_result(tables))
+    row = views.path_detail.iloc[0]
+    assert abs(float(row["cost_to_serve_cny"]) - 500.0) < TOLERANCE
+    joined = " ".join(views.notes)
+    for keyword in ("inventory", "production", "purchase", "other_costs", "site_state", "warehouse_load"):
+        assert keyword in joined
+
+
 def test_path_reconstructor_without_flows_returns_notes() -> None:
     ir = _base_input()
     result = _solve(ir)
@@ -424,6 +679,129 @@ def test_path_reconstructor_without_flows_returns_notes() -> None:
     views = reconstruct_paths(ir, empty)
     assert views.path_detail.empty
     assert views.notes
+
+
+def _two_sku_ir() -> NoModelInput:
+    """单期、1 供应商 + 1 仓 + 1 客户、2 个 SKU 的网络（不求解，只用于分摊基数验证）。"""
+    return NoModelInput(
+        periods=(NoPeriod(0, "P1", "2027-01-01", "2027-01-30"),),
+        nodes=(
+            NoNode("SUP_1", "SUPPLIER", SOURCE_ROLE),
+            NoNode("DC_1", "DC", TRANSIT_ROLE),
+            NoNode("CUST_1", "CUSTOMER", SINK_ROLE),
+        ),
+        arcs=(
+            NoArc("L_SUP_DC1", "SUP_1", "DC_1", ((SKU, 2.0), (SKU_B, 2.0)), "单件成本"),
+            NoArc("L_DC1_C1", "DC_1", "CUST_1", ((SKU, 3.0), (SKU_B, 3.0)), "单件成本"),
+        ),
+        skus=(SKU, SKU_B),
+        demands=(),
+        inventories=(),
+        sku_specs=(NoSkuSpec(SKU, 20.0, UNIT_VALUE), NoSkuSpec(SKU_B, 10.0, UNIT_VALUE)),
+        revenue_rates=(NoRevenueRate("R1", SKU, 200.0), NoRevenueRate("R2", SKU_B, 200.0)),
+    )
+
+
+def _two_sku_flows() -> pd.DataFrame:
+    """两个 SKU 在同一条「供应商 → 仓 → 客户」链路上各流 100 件。"""
+    return pd.DataFrame(
+        [
+            _flow_row("L_SUP_DC1", "SUP_1", "DC_1", 100.0, 2.0, SKU),
+            _flow_row("L_SUP_DC1", "SUP_1", "DC_1", 100.0, 2.0, SKU_B),
+            _flow_row("L_DC1_C1", "DC_1", "CUST_1", 100.0, 3.0, SKU),
+            _flow_row("L_DC1_C1", "DC_1", "CUST_1", 100.0, 3.0, SKU_B),
+        ]
+    )
+
+
+def test_path_reconstructor_attributes_purchase_by_raw_sku() -> None:
+    """采购按 ``raw_sku_id`` 逐 SKU 归因：同一采购弧上不同原料单价不得被车道平均稀释。"""
+    ir = _two_sku_ir()
+    tables = {
+        "flows": _two_sku_flows(),
+        "purchase": pd.DataFrame(
+            [
+                {
+                    "edge_id": "E1",
+                    "supplier_id": "SUP_1",
+                    "factory_id": "DC_1",
+                    "raw_sku_id": SKU,
+                    "period": "P1",
+                    "qty": 100.0,
+                    "unit_cost_cny": 9.0,
+                    "cost_cny": 900.0,
+                },
+                {
+                    "edge_id": "E2",
+                    "supplier_id": "SUP_1",
+                    "factory_id": "DC_1",
+                    "raw_sku_id": SKU_B,
+                    "period": "P1",
+                    "qty": 100.0,
+                    "unit_cost_cny": 5.0,
+                    "cost_cny": 500.0,
+                },
+            ]
+        ),
+    }
+
+    views = reconstruct_paths(ir, _fake_result(tables))
+    detail = views.path_detail.set_index("sku_id")
+    # 逐 SKU 归因：各自按自己的单价（9 / 5 元每件）全额归因
+    assert abs(float(detail.loc[SKU, "purchase_cost_cny"]) - 900.0) < TOLERANCE
+    assert abs(float(detail.loc[SKU_B, "purchase_cost_cny"]) - 500.0) < TOLERANCE
+    # 采购总额守恒（按车道全 SKU 流量平均会给出 700 / 700）
+    assert abs(float(detail["purchase_cost_cny"].sum()) - 1400.0) < TOLERANCE
+
+
+def test_path_reconstructor_splits_other_cost_by_pallet_outflow() -> None:
+    """站点级固定运营费按托盘出库占比分摊（件数 ÷ ``units_per_pallet``），不再按件数均摊。"""
+    ir = _two_sku_ir()
+    tables = {
+        "flows": _two_sku_flows(),
+        "other_costs": pd.DataFrame(
+            [
+                {
+                    "period": "P1",
+                    "site_id": "DC_1",
+                    "other_cost_per_day_cny": 10.0,
+                    "other_cost_per_period_cny": 300.0,
+                }
+            ]
+        ),
+    }
+
+    views = reconstruct_paths(ir, _fake_result(tables))
+    detail = views.path_detail.set_index("sku_id")
+    # SKU_A：100 件 ÷ 20 件/托 = 5 托；SKU_B：100 件 ÷ 10 件/托 = 10 托 → 按 5:10 分摊 300
+    assert abs(float(detail.loc[SKU, "other_cost_cny"]) - 100.0) < TOLERANCE
+    assert abs(float(detail.loc[SKU_B, "other_cost_cny"]) - 200.0) < TOLERANCE
+    assert abs(float(detail["other_cost_cny"].sum()) - 300.0) < TOLERANCE
+    assert not any("units_per_pallet" in note for note in views.notes)
+
+
+def test_path_reconstructor_falls_back_to_qty_basis_without_pallet_specs() -> None:
+    """IR 未登记 ``units_per_pallet`` 时整体回退为件数基数并留痕，不得混用分母。"""
+    ir = replace(_two_sku_ir(), sku_specs=())
+    tables = {
+        "flows": _two_sku_flows(),
+        "other_costs": pd.DataFrame(
+            [
+                {
+                    "period": "P1",
+                    "site_id": "DC_1",
+                    "other_cost_per_day_cny": 10.0,
+                    "other_cost_per_period_cny": 300.0,
+                }
+            ]
+        ),
+    }
+
+    views = reconstruct_paths(ir, _fake_result(tables))
+    detail = views.path_detail.set_index("sku_id")
+    assert abs(float(detail.loc[SKU, "other_cost_cny"]) - 150.0) < TOLERANCE
+    assert abs(float(detail.loc[SKU_B, "other_cost_cny"]) - 150.0) < TOLERANCE
+    assert any("units_per_pallet" in note for note in views.notes)
 
 
 # ---------------------------------------------------------------- 求解器兼容

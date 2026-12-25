@@ -1,0 +1,2372 @@
+{
+  "engine_entry": "engine/no/kernel.py::run_no_plan(model_input, config)；阶段 A solution_pool_size=3，阶段 B solution_pool_size=1（按 ALX 选址固定）",
+  "pool_run": {
+    "status": "OPTIMAL",
+    "solver": "GUROBI",
+    "is_mip": true,
+    "mip_gap": 3.676767557696886e-15,
+    "elapsed_seconds": 0.48499999999989996,
+    "modules": [
+      "flow_balance",
+      "demand_fulfillment",
+      "inventory_carry",
+      "bom_production",
+      "shift_capacity",
+      "warehouse_capacity",
+      "transport_pools",
+      "rolling_stability",
+      "facility_open_close",
+      "assets_constraints",
+      "custom_constraints",
+      "tariffs_and_finance",
+      "piecewise_pricing",
+      "safety_stock",
+      "outage_windows"
+    ],
+    "input_fingerprint": "7550e8c22b45b22512b535beb4e3787f1282658ea99ccbc3298bdea573eac463",
+    "config_fingerprint": "838f624090ed2d100324dbc8fe15190b6febe1dd9efce5f3e1a2644a585851c6",
+    "output_fingerprint": "c22830854e53d630392a642b1e044e9bfcc607111b7f0cc77617ad76e8a93b68",
+    "objective_total": -443273.73977320374,
+    "objective_check_delta": 5.820766091346741e-11,
+    "kpi_publishable": true,
+    "kpi_gate_reason": "",
+    "warnings": [],
+    "assumptions": [
+      "弧集合只含 ALX CT1 观测到的 131 条弧；未观测的 490 条 WH→Customer 弧因道路里程无法由经纬度复原而未建模。",
+      "持货按引擎单一费率（平均天数 365/12 × 日费率 × 0.007）计价，ALX 为逐期天数费率且按平均库存计价。",
+      "产能按 Max Throughput 反推为 1 班 × 160 小时/月 × 20 件/小时（等价每期 ≤ 3200 件）。"
+    ]
+  },
+  "input": {
+    "periods": 12,
+    "nodes": 110,
+    "arcs": 131,
+    "skus": 1,
+    "demands": 1200,
+    "inventories": 10,
+    "facilities": 9,
+    "assets_constraints": 1,
+    "arcs_by_class": {
+      "factory_to_dc": 3,
+      "dc_to_warehouse": 18,
+      "warehouse_to_customer": 110
+    },
+    "observed_wh_to_customer_arcs": 110,
+    "potential_wh_to_customer_arcs": 600
+  },
+  "rate_verification": {
+    "path_rates": {
+      "Laval location -> DCs": {
+        "rate": 0.02,
+        "amount_unit": "m³",
+        "straight": false,
+        "min_load_ratio": 0.0,
+        "vehicle_policy": "LTL"
+      },
+      "DCs -> Warehouses": {
+        "rate": 0.05,
+        "amount_unit": "m³",
+        "straight": false,
+        "min_load_ratio": 0.0,
+        "vehicle_policy": "LTL"
+      },
+      "Warehouses -> Customers": {
+        "rate": 0.09,
+        "amount_unit": "m³",
+        "straight": false,
+        "min_load_ratio": 0.0,
+        "vehicle_policy": "LTL"
+      }
+    },
+    "ct1_per_item_max_abs_diff": 5.551115123125783e-17,
+    "arc_distance_conflicts": []
+  },
+  "capacity_derivation": {
+    "alx_max_throughput": 3200.0,
+    "alx_min_throughput": 0.0,
+    "hours_per_shift_month": 160.0,
+    "base_shifts": 1,
+    "rate_units_per_hour": 20.0,
+    "implied_cap_units_per_period": 3200.0,
+    "processing_cost_cny_per_unit": 11.0,
+    "product_cost": 0.0,
+    "selling_price": 30.0
+  },
+  "holding_rate_derivation": {
+    "avg_days_per_period": 30.416666666666668,
+    "carrying_daily": {
+      "Laval": 1.0,
+      "DCs": 0.2,
+      "Warehouses": 0.7
+    },
+    "engine_rate_per_unit_period": {
+      "Laval": 0.21291666666666667,
+      "Site 1": 0.14904166666666668,
+      "Site 2": 0.14904166666666668,
+      "Site 3": 0.14904166666666668,
+      "Site 4": 0.14904166666666668,
+      "Site 5": 0.14904166666666668,
+      "Site 6": 0.14904166666666668,
+      "DC Auxerre": 0.04258333333333334,
+      "DC Limoges": 0.04258333333333334,
+      "DC Orleans": 0.04258333333333334
+    }
+  },
+  "demand_cross_check": {
+    "input_vs_satisfied": {
+      "engine_keys": 1200,
+      "alx_keys": 1200,
+      "common_keys": 1200,
+      "only_in_engine": [],
+      "only_in_engine_max_abs": 0.0,
+      "only_in_alx": [],
+      "only_in_alx_max_abs": 0.0,
+      "max_abs_diff": 0.0
+    },
+    "input_vs_demand_min": {
+      "engine_keys": 1200,
+      "alx_keys": 1200,
+      "common_keys": 1200,
+      "only_in_engine": [],
+      "only_in_engine_max_abs": 0.0,
+      "only_in_alx": [],
+      "only_in_alx_max_abs": 0.0,
+      "max_abs_diff": 0.0
+    },
+    "input_vs_demand_max": {
+      "engine_keys": 1200,
+      "alx_keys": 1200,
+      "common_keys": 1200,
+      "only_in_engine": [],
+      "only_in_engine_max_abs": 0.0,
+      "only_in_alx": [],
+      "only_in_alx_max_abs": 0.0,
+      "max_abs_diff": 0.0
+    },
+    "total_input": 37074.0,
+    "total_ct10_satisfied": 37074.0
+  },
+  "alx_objectives": {
+    "1": 443256.0290732037,
+    "2": 442462.1494097512,
+    "3": 441051.81183984573
+  },
+  "alx_closed_dcs": {
+    "1": [
+      "DC Auxerre",
+      "DC Limoges"
+    ],
+    "2": [
+      "DC Limoges",
+      "DC Orleans"
+    ],
+    "3": [
+      "DC Auxerre",
+      "DC Orleans"
+    ]
+  },
+  "phase_a_pool": [
+    {
+      "iteration": 1,
+      "status": "OPTIMAL",
+      "mip_gap": 3.676767557696886e-15,
+      "engine_objective_total": -443273.73977320374,
+      "kept_dcs": [
+        "DC Orleans"
+      ],
+      "open_dcs_by_period": {
+        "P1": [
+          "DC Orleans"
+        ],
+        "P10": [
+          "DC Orleans"
+        ],
+        "P11": [
+          "DC Orleans"
+        ],
+        "P12": [
+          "DC Orleans"
+        ],
+        "P2": [
+          "DC Orleans"
+        ],
+        "P3": [
+          "DC Orleans"
+        ],
+        "P4": [
+          "DC Orleans"
+        ],
+        "P5": [
+          "DC Orleans"
+        ],
+        "P6": [
+          "DC Orleans"
+        ],
+        "P7": [
+          "DC Orleans"
+        ],
+        "P8": [
+          "DC Orleans"
+        ],
+        "P9": [
+          "DC Orleans"
+        ]
+      },
+      "matched_alx_iteration": 1,
+      "engine_profit": 443273.73977320374,
+      "alx_objective": 443256.0290732037,
+      "profit_gap": 17.710700000054203,
+      "cost_vs_alx": {
+        "transport": {
+          "engine": 7991.3992267963,
+          "alx": 7991.399226796312
+        },
+        "production": {
+          "engine": 405020.0,
+          "alx": 405020.0
+        },
+        "other": {
+          "engine": 255500.0,
+          "alx": 255500.0
+        },
+        "carrying": {
+          "engine": 434.8610000000001,
+          "alx": 452.5717000000002
+        },
+        "revenue": {
+          "engine": 1112220.0,
+          "alx": 1112220.0
+        }
+      },
+      "profit_gap_decomposition": {
+        "components": {
+          "transport": -1.1823431123048067e-11,
+          "production": 0.0,
+          "other": 0.0,
+          "carrying": -17.710700000000088,
+          "revenue": 0.0
+        },
+        "unexplained_residual": 4.229150363244116e-11
+      },
+      "carrying_recalc_on_engine_inventory": {
+        "engine_single_rate": 434.8610000000001,
+        "ending_x_alx_period_rate": 431.62280000000004,
+        "average_x_alx_period_rate": 452.5717,
+        "alx_reported": 452.5717000000002
+      },
+      "storage_vs_ct5": {
+        "ending_qty": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "beginning_qty": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "in_flow": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "out_flow": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        }
+      },
+      "production_vs_ct6": {
+        "engine_keys": 12,
+        "alx_keys": 12,
+        "common_keys": 12,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "demand_vs_ct10": {
+        "engine_keys": 1200,
+        "alx_keys": 1200,
+        "common_keys": 1200,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "flow_qty_vs_ct1": {
+        "engine_keys": 1284,
+        "alx_keys": 1284,
+        "common_keys": 1284,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "flow_cost_vs_ct1": {
+        "engine_keys": 1284,
+        "alx_keys": 1284,
+        "common_keys": 1284,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 2.842170943040401e-14
+      },
+      "assets_constraints": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P1",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P2",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P3",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P4",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P5",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P6",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P7",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P8",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P9",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P10",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P11",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P12",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        }
+      ]
+    },
+    {
+      "iteration": 2,
+      "status": "OPTIMAL",
+      "mip_gap": 3.677198977792283e-15,
+      "engine_objective_total": -443221.7335586217,
+      "kept_dcs": [
+        "DC Auxerre",
+        "DC Orleans"
+      ],
+      "open_dcs_by_period": {
+        "P1": [
+          "DC Orleans"
+        ],
+        "P10": [
+          "DC Orleans"
+        ],
+        "P11": [
+          "DC Auxerre"
+        ],
+        "P12": [
+          "DC Orleans"
+        ],
+        "P2": [
+          "DC Orleans"
+        ],
+        "P3": [
+          "DC Orleans"
+        ],
+        "P4": [
+          "DC Orleans"
+        ],
+        "P5": [
+          "DC Orleans"
+        ],
+        "P6": [
+          "DC Orleans"
+        ],
+        "P7": [
+          "DC Orleans"
+        ],
+        "P8": [
+          "DC Orleans"
+        ],
+        "P9": [
+          "DC Orleans"
+        ]
+      },
+      "matched_alx_iteration": null,
+      "engine_profit": 443221.7335586217,
+      "alx_objective": null,
+      "profit_gap": null,
+      "cost_vs_alx": {
+        "transport": {
+          "engine": 8043.4054413783,
+          "alx": -0.0
+        },
+        "production": {
+          "engine": 405020.0,
+          "alx": -0.0
+        },
+        "other": {
+          "engine": 255500.0,
+          "alx": -0.0
+        },
+        "carrying": {
+          "engine": 434.8610000000001,
+          "alx": -0.0
+        },
+        "revenue": {
+          "engine": 1112220.0,
+          "alx": 0.0
+        }
+      },
+      "profit_gap_decomposition": {
+        "components": {
+          "transport": 8043.4054413783,
+          "production": 405020.0,
+          "other": 255500.0,
+          "carrying": 434.8610000000001,
+          "revenue": 1112220.0
+        },
+        "unexplained_residual": null
+      },
+      "carrying_recalc_on_engine_inventory": {
+        "engine_single_rate": 434.8610000000001,
+        "ending_x_alx_period_rate": 0.0,
+        "average_x_alx_period_rate": 0.0,
+        "alx_reported": -0.0
+      },
+      "storage_vs_ct5": {
+        "ending_qty": {
+          "engine_keys": 120,
+          "alx_keys": 0,
+          "common_keys": 0,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 2356.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "beginning_qty": {
+          "engine_keys": 120,
+          "alx_keys": 0,
+          "common_keys": 0,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 2356.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "in_flow": {
+          "engine_keys": 120,
+          "alx_keys": 0,
+          "common_keys": 0,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 3200.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "out_flow": {
+          "engine_keys": 120,
+          "alx_keys": 0,
+          "common_keys": 0,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 4374.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        }
+      },
+      "production_vs_ct6": {
+        "engine_keys": 12,
+        "alx_keys": 0,
+        "common_keys": 0,
+        "only_in_engine": [
+          "0",
+          "1",
+          "10",
+          "11",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7"
+        ],
+        "only_in_engine_max_abs": 3200.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "demand_vs_ct10": {
+        "engine_keys": 1200,
+        "alx_keys": 1200,
+        "common_keys": 1200,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "flow_qty_vs_ct1": {
+        "engine_keys": 1284,
+        "alx_keys": 0,
+        "common_keys": 0,
+        "only_in_engine": [
+          "(0, 'DC Orleans', 'Site 1')",
+          "(0, 'DC Orleans', 'Site 2')",
+          "(0, 'DC Orleans', 'Site 3')",
+          "(0, 'DC Orleans', 'Site 4')",
+          "(0, 'DC Orleans', 'Site 5')",
+          "(0, 'DC Orleans', 'Site 6')",
+          "(0, 'Laval', 'DC Orleans')",
+          "(0, 'Site 1', 'Aix-en-Provence')",
+          "(0, 'Site 1', 'Ajaccio')",
+          "(0, 'Site 1', 'Antibes')"
+        ],
+        "only_in_engine_max_abs": 3200.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "flow_cost_vs_ct1": {
+        "engine_keys": 1284,
+        "alx_keys": 0,
+        "common_keys": 0,
+        "only_in_engine": [
+          "(0, 'DC Orleans', 'Site 1')",
+          "(0, 'DC Orleans', 'Site 2')",
+          "(0, 'DC Orleans', 'Site 3')",
+          "(0, 'DC Orleans', 'Site 4')",
+          "(0, 'DC Orleans', 'Site 5')",
+          "(0, 'DC Orleans', 'Site 6')",
+          "(0, 'Laval', 'DC Orleans')",
+          "(0, 'Site 1', 'Aix-en-Provence')",
+          "(0, 'Site 1', 'Ajaccio')",
+          "(0, 'Site 1', 'Antibes')"
+        ],
+        "only_in_engine_max_abs": 147.8633488353,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "assets_constraints": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P1",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P2",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P3",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P4",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P5",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P6",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P7",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P8",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P9",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P10",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P11",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P12",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        }
+      ]
+    },
+    {
+      "iteration": 3,
+      "status": "OPTIMAL",
+      "mip_gap": 3.93988251368799e-15,
+      "engine_objective_total": -443218.7562287069,
+      "kept_dcs": [
+        "DC Auxerre",
+        "DC Orleans"
+      ],
+      "open_dcs_by_period": {
+        "P1": [
+          "DC Orleans"
+        ],
+        "P10": [
+          "DC Orleans"
+        ],
+        "P11": [
+          "DC Orleans"
+        ],
+        "P12": [
+          "DC Auxerre"
+        ],
+        "P2": [
+          "DC Orleans"
+        ],
+        "P3": [
+          "DC Orleans"
+        ],
+        "P4": [
+          "DC Orleans"
+        ],
+        "P5": [
+          "DC Orleans"
+        ],
+        "P6": [
+          "DC Orleans"
+        ],
+        "P7": [
+          "DC Orleans"
+        ],
+        "P8": [
+          "DC Orleans"
+        ],
+        "P9": [
+          "DC Orleans"
+        ]
+      },
+      "matched_alx_iteration": null,
+      "engine_profit": 443218.7562287069,
+      "alx_objective": null,
+      "profit_gap": null,
+      "cost_vs_alx": {
+        "transport": {
+          "engine": 8046.38277129302,
+          "alx": -0.0
+        },
+        "production": {
+          "engine": 405020.0,
+          "alx": -0.0
+        },
+        "other": {
+          "engine": 255500.0,
+          "alx": -0.0
+        },
+        "carrying": {
+          "engine": 434.8610000000001,
+          "alx": -0.0
+        },
+        "revenue": {
+          "engine": 1112220.0,
+          "alx": 0.0
+        }
+      },
+      "profit_gap_decomposition": {
+        "components": {
+          "transport": 8046.38277129302,
+          "production": 405020.0,
+          "other": 255500.0,
+          "carrying": 434.8610000000001,
+          "revenue": 1112220.0
+        },
+        "unexplained_residual": null
+      },
+      "carrying_recalc_on_engine_inventory": {
+        "engine_single_rate": 434.8610000000001,
+        "ending_x_alx_period_rate": 0.0,
+        "average_x_alx_period_rate": 0.0,
+        "alx_reported": -0.0
+      },
+      "storage_vs_ct5": {
+        "ending_qty": {
+          "engine_keys": 120,
+          "alx_keys": 0,
+          "common_keys": 0,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 2356.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "beginning_qty": {
+          "engine_keys": 120,
+          "alx_keys": 0,
+          "common_keys": 0,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 2356.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "in_flow": {
+          "engine_keys": 120,
+          "alx_keys": 0,
+          "common_keys": 0,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 3200.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "out_flow": {
+          "engine_keys": 120,
+          "alx_keys": 0,
+          "common_keys": 0,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 4374.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        }
+      },
+      "production_vs_ct6": {
+        "engine_keys": 12,
+        "alx_keys": 0,
+        "common_keys": 0,
+        "only_in_engine": [
+          "0",
+          "1",
+          "10",
+          "11",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7"
+        ],
+        "only_in_engine_max_abs": 3200.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "demand_vs_ct10": {
+        "engine_keys": 1200,
+        "alx_keys": 1200,
+        "common_keys": 1200,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "flow_qty_vs_ct1": {
+        "engine_keys": 1284,
+        "alx_keys": 0,
+        "common_keys": 0,
+        "only_in_engine": [
+          "(0, 'DC Orleans', 'Site 1')",
+          "(0, 'DC Orleans', 'Site 2')",
+          "(0, 'DC Orleans', 'Site 3')",
+          "(0, 'DC Orleans', 'Site 4')",
+          "(0, 'DC Orleans', 'Site 5')",
+          "(0, 'DC Orleans', 'Site 6')",
+          "(0, 'Laval', 'DC Orleans')",
+          "(0, 'Site 1', 'Aix-en-Provence')",
+          "(0, 'Site 1', 'Ajaccio')",
+          "(0, 'Site 1', 'Antibes')"
+        ],
+        "only_in_engine_max_abs": 3200.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "flow_cost_vs_ct1": {
+        "engine_keys": 1284,
+        "alx_keys": 0,
+        "common_keys": 0,
+        "only_in_engine": [
+          "(0, 'DC Orleans', 'Site 1')",
+          "(0, 'DC Orleans', 'Site 2')",
+          "(0, 'DC Orleans', 'Site 3')",
+          "(0, 'DC Orleans', 'Site 4')",
+          "(0, 'DC Orleans', 'Site 5')",
+          "(0, 'DC Orleans', 'Site 6')",
+          "(0, 'Laval', 'DC Orleans')",
+          "(0, 'Site 1', 'Aix-en-Provence')",
+          "(0, 'Site 1', 'Ajaccio')",
+          "(0, 'Site 1', 'Antibes')"
+        ],
+        "only_in_engine_max_abs": 147.8633488353,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "assets_constraints": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P1",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P2",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P3",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P4",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P5",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P6",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P7",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P8",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P9",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P10",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P11",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P12",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        }
+      ]
+    }
+  ],
+  "phase_b_fixed": [
+    {
+      "alx_iteration": 1,
+      "alx_closed_dcs": [
+        "DC Auxerre",
+        "DC Limoges"
+      ],
+      "forced_open_dcs": [
+        "DC Orleans"
+      ],
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 3.808080684757489e-15,
+      "elapsed_seconds": 0.25,
+      "engine_objective_total": -443273.73977320374,
+      "open_dcs_by_period": {
+        "P1": [
+          "DC Orleans"
+        ],
+        "P10": [
+          "DC Orleans"
+        ],
+        "P11": [
+          "DC Orleans"
+        ],
+        "P12": [
+          "DC Orleans"
+        ],
+        "P2": [
+          "DC Orleans"
+        ],
+        "P3": [
+          "DC Orleans"
+        ],
+        "P4": [
+          "DC Orleans"
+        ],
+        "P5": [
+          "DC Orleans"
+        ],
+        "P6": [
+          "DC Orleans"
+        ],
+        "P7": [
+          "DC Orleans"
+        ],
+        "P8": [
+          "DC Orleans"
+        ],
+        "P9": [
+          "DC Orleans"
+        ]
+      },
+      "cost_breakdown": {
+        "运输成本": 7991.399226796331,
+        "缺货惩罚": 0.0,
+        "持货成本": 434.86100000000005,
+        "生产成本": 405020.0,
+        "采购成本": 0.0,
+        "增开班次成本": 0.0,
+        "加班成本": 0.0,
+        "委外加工成本": 0.0,
+        "外租溢流仓成本": 0.0,
+        "入库装卸成本": 0.0,
+        "出库装卸成本": 0.0,
+        "诊断松弛惩罚": 0.0,
+        "长协运力成本": 0.0,
+        "现货外协运力成本": 0.0,
+        "锁定工单缺口惩罚": 0.0,
+        "冻结区偏离惩罚": 0.0,
+        "防抖动惩罚": 0.0,
+        "产能调整阻尼": 0.0,
+        "站点开办费": 0.0,
+        "站点关闭费": 0.0,
+        "站点固定运营费": 255500.0,
+        "仓容分档投资": 0.0,
+        "仓容分档维护费": 0.0,
+        "收入": -1112220.0
+      },
+      "warnings": [],
+      "engine_profit": 443273.73977320374,
+      "alx_objective": 443256.0290732037,
+      "profit_gap": 17.710700000054203,
+      "cost_vs_alx": {
+        "transport": {
+          "engine": 7991.3992267963,
+          "alx": 7991.399226796312
+        },
+        "production": {
+          "engine": 405020.0,
+          "alx": 405020.0
+        },
+        "other": {
+          "engine": 255500.0,
+          "alx": 255500.0
+        },
+        "carrying": {
+          "engine": 434.8610000000001,
+          "alx": 452.5717000000002
+        },
+        "revenue": {
+          "engine": 1112220.0,
+          "alx": 1112220.0
+        }
+      },
+      "profit_gap_decomposition": {
+        "components": {
+          "transport": -1.1823431123048067e-11,
+          "production": 0.0,
+          "other": 0.0,
+          "carrying": -17.710700000000088,
+          "revenue": 0.0
+        },
+        "unexplained_residual": 4.229150363244116e-11
+      },
+      "carrying_recalc_on_engine_inventory": {
+        "engine_single_rate": 434.8610000000001,
+        "ending_x_alx_period_rate": 431.62280000000004,
+        "average_x_alx_period_rate": 452.5717,
+        "alx_reported": 452.5717000000002
+      },
+      "storage_vs_ct5": {
+        "ending_qty": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "beginning_qty": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "in_flow": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "out_flow": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        }
+      },
+      "production_vs_ct6": {
+        "engine_keys": 12,
+        "alx_keys": 12,
+        "common_keys": 12,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "demand_vs_ct10": {
+        "engine_keys": 1200,
+        "alx_keys": 1200,
+        "common_keys": 1200,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "flow_qty_vs_ct1": {
+        "engine_keys": 1284,
+        "alx_keys": 1284,
+        "common_keys": 1284,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "flow_cost_vs_ct1": {
+        "engine_keys": 1284,
+        "alx_keys": 1284,
+        "common_keys": 1284,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 2.842170943040401e-14
+      },
+      "assets_constraints": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P1",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P2",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P3",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P4",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P5",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P6",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P7",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P8",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P9",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P10",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P11",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P12",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        }
+      ]
+    },
+    {
+      "alx_iteration": 2,
+      "alx_closed_dcs": [
+        "DC Limoges",
+        "DC Orleans"
+      ],
+      "forced_open_dcs": [
+        "DC Auxerre"
+      ],
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 3.5518155431386277e-15,
+      "elapsed_seconds": 0.23400000000015098,
+      "engine_objective_total": -442479.86010975123,
+      "open_dcs_by_period": {
+        "P1": [
+          "DC Auxerre"
+        ],
+        "P10": [
+          "DC Auxerre"
+        ],
+        "P11": [
+          "DC Auxerre"
+        ],
+        "P12": [
+          "DC Auxerre"
+        ],
+        "P2": [
+          "DC Auxerre"
+        ],
+        "P3": [
+          "DC Auxerre"
+        ],
+        "P4": [
+          "DC Auxerre"
+        ],
+        "P5": [
+          "DC Auxerre"
+        ],
+        "P6": [
+          "DC Auxerre"
+        ],
+        "P7": [
+          "DC Auxerre"
+        ],
+        "P8": [
+          "DC Auxerre"
+        ],
+        "P9": [
+          "DC Auxerre"
+        ]
+      },
+      "cost_breakdown": {
+        "运输成本": 8785.27889024885,
+        "缺货惩罚": 0.0,
+        "持货成本": 434.86100000000005,
+        "生产成本": 405020.0,
+        "采购成本": 0.0,
+        "增开班次成本": 0.0,
+        "加班成本": 0.0,
+        "委外加工成本": 0.0,
+        "外租溢流仓成本": 0.0,
+        "入库装卸成本": 0.0,
+        "出库装卸成本": 0.0,
+        "诊断松弛惩罚": 0.0,
+        "长协运力成本": 0.0,
+        "现货外协运力成本": 0.0,
+        "锁定工单缺口惩罚": 0.0,
+        "冻结区偏离惩罚": 0.0,
+        "防抖动惩罚": 0.0,
+        "产能调整阻尼": 0.0,
+        "站点开办费": 0.0,
+        "站点关闭费": 0.0,
+        "站点固定运营费": 255500.0,
+        "仓容分档投资": 0.0,
+        "仓容分档维护费": 0.0,
+        "收入": -1112220.0
+      },
+      "warnings": [],
+      "engine_profit": 442479.86010975123,
+      "alx_objective": 442462.1494097512,
+      "profit_gap": 17.710700000054203,
+      "cost_vs_alx": {
+        "transport": {
+          "engine": 8785.27889024884,
+          "alx": 8785.278890248866
+        },
+        "production": {
+          "engine": 405020.0,
+          "alx": 405020.0
+        },
+        "other": {
+          "engine": 255500.0,
+          "alx": 255500.0
+        },
+        "carrying": {
+          "engine": 434.8610000000001,
+          "alx": 452.5717000000002
+        },
+        "revenue": {
+          "engine": 1112220.0,
+          "alx": 1112220.0
+        }
+      },
+      "profit_gap_decomposition": {
+        "components": {
+          "transport": -2.7284841053187847e-11,
+          "production": 0.0,
+          "other": 0.0,
+          "carrying": -17.710700000000088,
+          "revenue": 0.0
+        },
+        "unexplained_residual": 2.6830093702301383e-11
+      },
+      "carrying_recalc_on_engine_inventory": {
+        "engine_single_rate": 434.8610000000001,
+        "ending_x_alx_period_rate": 431.62280000000004,
+        "average_x_alx_period_rate": 452.5717,
+        "alx_reported": 452.5717000000002
+      },
+      "storage_vs_ct5": {
+        "ending_qty": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Limoges', 0)",
+            "('DC Limoges', 1)",
+            "('DC Limoges', 10)",
+            "('DC Limoges', 11)",
+            "('DC Limoges', 2)",
+            "('DC Limoges', 3)",
+            "('DC Limoges', 4)",
+            "('DC Limoges', 5)",
+            "('DC Limoges', 6)",
+            "('DC Limoges', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "beginning_qty": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Limoges', 0)",
+            "('DC Limoges', 1)",
+            "('DC Limoges', 10)",
+            "('DC Limoges', 11)",
+            "('DC Limoges', 2)",
+            "('DC Limoges', 3)",
+            "('DC Limoges', 4)",
+            "('DC Limoges', 5)",
+            "('DC Limoges', 6)",
+            "('DC Limoges', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "in_flow": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Limoges', 0)",
+            "('DC Limoges', 1)",
+            "('DC Limoges', 10)",
+            "('DC Limoges', 11)",
+            "('DC Limoges', 2)",
+            "('DC Limoges', 3)",
+            "('DC Limoges', 4)",
+            "('DC Limoges', 5)",
+            "('DC Limoges', 6)",
+            "('DC Limoges', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "out_flow": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Limoges', 0)",
+            "('DC Limoges', 1)",
+            "('DC Limoges', 10)",
+            "('DC Limoges', 11)",
+            "('DC Limoges', 2)",
+            "('DC Limoges', 3)",
+            "('DC Limoges', 4)",
+            "('DC Limoges', 5)",
+            "('DC Limoges', 6)",
+            "('DC Limoges', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        }
+      },
+      "production_vs_ct6": {
+        "engine_keys": 12,
+        "alx_keys": 12,
+        "common_keys": 12,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "demand_vs_ct10": {
+        "engine_keys": 1200,
+        "alx_keys": 1200,
+        "common_keys": 1200,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "flow_qty_vs_ct1": {
+        "engine_keys": 1284,
+        "alx_keys": 1284,
+        "common_keys": 1284,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "flow_cost_vs_ct1": {
+        "engine_keys": 1284,
+        "alx_keys": 1284,
+        "common_keys": 1284,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 5.684341886080802e-14
+      },
+      "assets_constraints": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P1",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P2",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P3",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P4",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P5",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P6",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P7",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P8",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P9",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P10",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P11",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P12",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        }
+      ]
+    },
+    {
+      "alx_iteration": 3,
+      "alx_closed_dcs": [
+        "DC Auxerre",
+        "DC Orleans"
+      ],
+      "forced_open_dcs": [
+        "DC Limoges"
+      ],
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 3.959080684941839e-15,
+      "elapsed_seconds": 0.25,
+      "engine_objective_total": -441069.52253984567,
+      "open_dcs_by_period": {
+        "P1": [
+          "DC Limoges"
+        ],
+        "P10": [
+          "DC Limoges"
+        ],
+        "P11": [
+          "DC Limoges"
+        ],
+        "P12": [
+          "DC Limoges"
+        ],
+        "P2": [
+          "DC Limoges"
+        ],
+        "P3": [
+          "DC Limoges"
+        ],
+        "P4": [
+          "DC Limoges"
+        ],
+        "P5": [
+          "DC Limoges"
+        ],
+        "P6": [
+          "DC Limoges"
+        ],
+        "P7": [
+          "DC Limoges"
+        ],
+        "P8": [
+          "DC Limoges"
+        ],
+        "P9": [
+          "DC Limoges"
+        ]
+      },
+      "cost_breakdown": {
+        "运输成本": 10195.616460154324,
+        "缺货惩罚": 0.0,
+        "持货成本": 434.86100000000005,
+        "生产成本": 405020.0,
+        "采购成本": 0.0,
+        "增开班次成本": 0.0,
+        "加班成本": 0.0,
+        "委外加工成本": 0.0,
+        "外租溢流仓成本": 0.0,
+        "入库装卸成本": 0.0,
+        "出库装卸成本": 0.0,
+        "诊断松弛惩罚": 0.0,
+        "长协运力成本": 0.0,
+        "现货外协运力成本": 0.0,
+        "锁定工单缺口惩罚": 0.0,
+        "冻结区偏离惩罚": 0.0,
+        "防抖动惩罚": 0.0,
+        "产能调整阻尼": 0.0,
+        "站点开办费": 0.0,
+        "站点关闭费": 0.0,
+        "站点固定运营费": 255500.0,
+        "仓容分档投资": 0.0,
+        "仓容分档维护费": 0.0,
+        "收入": -1112220.0
+      },
+      "warnings": [],
+      "engine_profit": 441069.52253984567,
+      "alx_objective": 441051.81183984573,
+      "profit_gap": 17.710699999937788,
+      "cost_vs_alx": {
+        "transport": {
+          "engine": 10195.616460154299,
+          "alx": 10195.616460154326
+        },
+        "production": {
+          "engine": 405020.0,
+          "alx": 405020.0
+        },
+        "other": {
+          "engine": 255500.0,
+          "alx": 255500.0
+        },
+        "carrying": {
+          "engine": 434.8610000000001,
+          "alx": 452.5717000000002
+        },
+        "revenue": {
+          "engine": 1112220.0,
+          "alx": 1112220.0
+        }
+      },
+      "profit_gap_decomposition": {
+        "components": {
+          "transport": -2.7284841053187847e-11,
+          "production": 0.0,
+          "other": 0.0,
+          "carrying": -17.710700000000088,
+          "revenue": 0.0
+        },
+        "unexplained_residual": -8.958522812463343e-11
+      },
+      "carrying_recalc_on_engine_inventory": {
+        "engine_single_rate": 434.8610000000001,
+        "ending_x_alx_period_rate": 431.62280000000004,
+        "average_x_alx_period_rate": 452.5717,
+        "alx_reported": 452.5717000000002
+      },
+      "storage_vs_ct5": {
+        "ending_qty": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "beginning_qty": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "in_flow": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        },
+        "out_flow": {
+          "engine_keys": 120,
+          "alx_keys": 96,
+          "common_keys": 96,
+          "only_in_engine": [
+            "('DC Auxerre', 0)",
+            "('DC Auxerre', 1)",
+            "('DC Auxerre', 10)",
+            "('DC Auxerre', 11)",
+            "('DC Auxerre', 2)",
+            "('DC Auxerre', 3)",
+            "('DC Auxerre', 4)",
+            "('DC Auxerre', 5)",
+            "('DC Auxerre', 6)",
+            "('DC Auxerre', 7)"
+          ],
+          "only_in_engine_max_abs": 0.0,
+          "only_in_alx": [],
+          "only_in_alx_max_abs": 0.0,
+          "max_abs_diff": 0.0
+        }
+      },
+      "production_vs_ct6": {
+        "engine_keys": 12,
+        "alx_keys": 12,
+        "common_keys": 12,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "demand_vs_ct10": {
+        "engine_keys": 1200,
+        "alx_keys": 1200,
+        "common_keys": 1200,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "flow_qty_vs_ct1": {
+        "engine_keys": 1284,
+        "alx_keys": 1284,
+        "common_keys": 1284,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 0.0
+      },
+      "flow_cost_vs_ct1": {
+        "engine_keys": 1284,
+        "alx_keys": 1284,
+        "common_keys": 1284,
+        "only_in_engine": [],
+        "only_in_engine_max_abs": 0.0,
+        "only_in_alx": [],
+        "only_in_alx_max_abs": 0.0,
+        "max_abs_diff": 2.842170943040401e-14
+      },
+      "assets_constraints": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P1",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P2",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P3",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P4",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P5",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P6",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P7",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P8",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P9",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P10",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P11",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "DCs",
+          "period": "P12",
+          "site_count": 3,
+          "min_open": 1,
+          "max_open": 2,
+          "open_count": 1.0,
+          "satisfied": true
+        }
+      ]
+    }
+  ],
+  "period_days": {
+    "Month 01": 31,
+    "Month 02": 28,
+    "Month 03": 31,
+    "Month 04": 30,
+    "Month 05": 31,
+    "Month 06": 30,
+    "Month 07": 31,
+    "Month 08": 31,
+    "Month 09": 30,
+    "Month 10": 31,
+    "Month 11": 30,
+    "Month 12": 31
+  }
+}

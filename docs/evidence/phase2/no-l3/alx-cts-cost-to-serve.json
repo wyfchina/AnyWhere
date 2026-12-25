@@ -1,0 +1,61 @@
+{
+  "workbook": "NO Customer Profitability in Automotive Components Distribution.xlsx",
+  "rows": 113,
+  "tolerance": 1e-06,
+  "leg_component_residual": {
+    "leg I": 0.0,
+    "leg II": 2.2737367544323206e-13,
+    "leg III": 4.547473508864641e-13
+  },
+  "leg_sum_vs_total_residual": 1.8189894035458565e-12,
+  "profit_residual": 0.0,
+  "supply_production_penalty_on_leg_I": true,
+  "rows_with_production_cost": 0,
+  "production_on_single_leg_residual": {
+    "leg I": 0.0,
+    "leg II": 0.0,
+    "leg III": 0.0
+  },
+  "product_profitability_vs_ct3": {
+    "label": "product_profitability",
+    "rows": 5,
+    "amount_units": {
+      "detail": [
+        "pcs"
+      ],
+      "view": [
+        "pcs"
+      ]
+    },
+    "amount_comparable": true,
+    "amount_max_diff": 0.0,
+    "cost_max_diff": 0.0,
+    "revenue_max_diff": 0.0,
+    "profit_max_diff": 0.0
+  },
+  "destination_profitability_vs_ct4": {
+    "label": "destination_profitability",
+    "rows": 24,
+    "amount_units": {
+      "detail": [
+        "pcs"
+      ],
+      "view": [
+        "Pallet"
+      ]
+    },
+    "amount_comparable": false,
+    "amount_max_diff": null,
+    "cost_max_diff": 0.0,
+    "revenue_max_diff": 0.0,
+    "profit_max_diff": 0.0
+  },
+  "totals": {
+    "amount": 47741.0,
+    "cost_to_serve": 438002.72703271103,
+    "revenue": 491493.39999999997,
+    "profit": 53490.67296728898,
+    "supply_cost": 287786.80000000005,
+    "production_cost": 0.0
+  }
+}

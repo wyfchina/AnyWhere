@@ -1,0 +1,5 @@
+site_id,site_name,site_type,latitude,longitude,timezone,city,region,country
+SUP_1,供应商,SUPPLIER,31.2,121.4,Asia/Shanghai,上海,SH,China
+FAC_1,工厂,FACTORY,31.3,121.5,Asia/Shanghai,上海,SH,China
+DC_1,总仓,DC,31.4,121.6,Asia/Shanghai,上海,SH,China
+CUST_1,客户,CUSTOMER,31.5,121.7,Asia/Shanghai,上海,SH,China

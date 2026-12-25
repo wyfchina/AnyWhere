@@ -1,0 +1,1863 @@
+{
+  "case_dir": "C:\\AI\\Anylo\\docs\\evidence\\phase2\\no-l1\\case",
+  "period_map": {
+    "M01": "P1",
+    "M02": "P2",
+    "M03": "P3"
+  },
+  "legacy": {
+    "solver": "GUROBI",
+    "status": "OPTIMAL",
+    "elapsed_seconds": 0.047,
+    "summary": {
+      "total_demand_qty": 320.0,
+      "total_delivered_qty": 320.0,
+      "total_shortage_qty": 0.0,
+      "fill_rate": 1.0,
+      "total_cost_cny": 26946.67,
+      "gross_margin_cny": -26946.67
+    },
+    "cost_breakdown_cny": {
+      "procurement_cost_cny": 16960.0,
+      "manufacturing_cost_cny": 4800.0,
+      "extra_shift_and_overtime_cny": 120.0,
+      "subcontract_cost_cny": 0.0,
+      "holding_and_handling_cny": 600.0,
+      "overflow_warehouse_rent_cny": 0.0,
+      "contract_transport_cny": 2960.0,
+      "spot_transport_cny": 1506.67
+    },
+    "production": [
+      {
+        "period_id": "M01",
+        "factory_id": "FAC_1",
+        "line_id": "LINE_1",
+        "sku_id": "FG_1",
+        "planned_qty": 100.0,
+        "prev_planned_qty": 0.0,
+        "firm_locked_qty": 0.0,
+        "is_frozen": false,
+        "delta_vs_prev": 0.0
+      },
+      {
+        "period_id": "M02",
+        "factory_id": "FAC_1",
+        "line_id": "LINE_1",
+        "sku_id": "FG_1",
+        "planned_qty": 120.0,
+        "prev_planned_qty": 0.0,
+        "firm_locked_qty": 0.0,
+        "is_frozen": false,
+        "delta_vs_prev": 0.0
+      },
+      {
+        "period_id": "M03",
+        "factory_id": "FAC_1",
+        "line_id": "LINE_1",
+        "sku_id": "FG_1",
+        "planned_qty": 100.0,
+        "prev_planned_qty": 0.0,
+        "firm_locked_qty": 0.0,
+        "is_frozen": false,
+        "delta_vs_prev": 0.0
+      }
+    ],
+    "shipment": [
+      {
+        "period_id": "M01",
+        "origin_site_id": "FAC_1",
+        "dest_site_id": "DC_1",
+        "sku_id": "FG_1",
+        "planned_qty": 100.0,
+        "prev_planned_qty": 0.0,
+        "is_frozen": false,
+        "delta_vs_prev": 0.0
+      },
+      {
+        "period_id": "M02",
+        "origin_site_id": "FAC_1",
+        "dest_site_id": "DC_1",
+        "sku_id": "FG_1",
+        "planned_qty": 120.0,
+        "prev_planned_qty": 0.0,
+        "is_frozen": false,
+        "delta_vs_prev": 0.0
+      },
+      {
+        "period_id": "M03",
+        "origin_site_id": "FAC_1",
+        "dest_site_id": "DC_1",
+        "sku_id": "FG_1",
+        "planned_qty": 100.0,
+        "prev_planned_qty": 0.0,
+        "is_frozen": false,
+        "delta_vs_prev": 0.0
+      }
+    ],
+    "production_load": [
+      {
+        "factory_id": "FAC_1",
+        "line_id": "LINE_1",
+        "period_id": "M01",
+        "base_cap_hours": 10.0,
+        "effective_total_cap_hours": 10.0,
+        "used_hours": 10.0,
+        "extra_shifts": 0.0,
+        "overtime_hours": 0.0,
+        "subcontract_qty": 0.0,
+        "utilization_ratio": 1.0,
+        "status_level": "CRITICAL"
+      },
+      {
+        "factory_id": "FAC_1",
+        "line_id": "LINE_1",
+        "period_id": "M02",
+        "base_cap_hours": 10.0,
+        "effective_total_cap_hours": 12.0,
+        "used_hours": 12.0,
+        "extra_shifts": 0.0,
+        "overtime_hours": 2.0,
+        "subcontract_qty": 0.0,
+        "utilization_ratio": 1.2,
+        "status_level": "OVERFLOW"
+      },
+      {
+        "factory_id": "FAC_1",
+        "line_id": "LINE_1",
+        "period_id": "M03",
+        "base_cap_hours": 10.0,
+        "effective_total_cap_hours": 10.0,
+        "used_hours": 10.0,
+        "extra_shifts": 0.0,
+        "overtime_hours": 0.0,
+        "subcontract_qty": 0.0,
+        "utilization_ratio": 1.0,
+        "status_level": "CRITICAL"
+      }
+    ],
+    "warehouse_load": [
+      {
+        "site_id": "FAC_1",
+        "site_type": "FACTORY",
+        "period_id": "M01",
+        "own_capacity_pallets": 100.0,
+        "peak_stored_pallets": 0.0,
+        "overflow_rented_pallets": 0.0,
+        "storage_utilization_ratio": 0.0,
+        "inbound_pallets": 4.0,
+        "outbound_pallets": 5.0,
+        "inbound_utilization_ratio": 0.02,
+        "outbound_utilization_ratio": 0.025,
+        "status_level": "OK"
+      },
+      {
+        "site_id": "FAC_1",
+        "site_type": "FACTORY",
+        "period_id": "M02",
+        "own_capacity_pallets": 100.0,
+        "peak_stored_pallets": 0.0,
+        "overflow_rented_pallets": 0.0,
+        "storage_utilization_ratio": 0.0,
+        "inbound_pallets": 4.8,
+        "outbound_pallets": 6.0,
+        "inbound_utilization_ratio": 0.024,
+        "outbound_utilization_ratio": 0.03,
+        "status_level": "OK"
+      },
+      {
+        "site_id": "FAC_1",
+        "site_type": "FACTORY",
+        "period_id": "M03",
+        "own_capacity_pallets": 100.0,
+        "peak_stored_pallets": 0.0,
+        "overflow_rented_pallets": 0.0,
+        "storage_utilization_ratio": 0.0,
+        "inbound_pallets": 4.0,
+        "outbound_pallets": 5.0,
+        "inbound_utilization_ratio": 0.02,
+        "outbound_utilization_ratio": 0.025,
+        "status_level": "OK"
+      },
+      {
+        "site_id": "DC_1",
+        "site_type": "DC",
+        "period_id": "M01",
+        "own_capacity_pallets": 100.0,
+        "peak_stored_pallets": 1.15,
+        "overflow_rented_pallets": 0.0,
+        "storage_utilization_ratio": 0.0115,
+        "inbound_pallets": 5.0,
+        "outbound_pallets": 4.0,
+        "inbound_utilization_ratio": 0.025,
+        "outbound_utilization_ratio": 0.02,
+        "status_level": "OK"
+      },
+      {
+        "site_id": "DC_1",
+        "site_type": "DC",
+        "period_id": "M02",
+        "own_capacity_pallets": 100.0,
+        "peak_stored_pallets": 0.0,
+        "overflow_rented_pallets": 0.0,
+        "storage_utilization_ratio": 0.0,
+        "inbound_pallets": 6.0,
+        "outbound_pallets": 7.0,
+        "inbound_utilization_ratio": 0.03,
+        "outbound_utilization_ratio": 0.035,
+        "status_level": "OK"
+      },
+      {
+        "site_id": "DC_1",
+        "site_type": "DC",
+        "period_id": "M03",
+        "own_capacity_pallets": 100.0,
+        "peak_stored_pallets": 0.0,
+        "overflow_rented_pallets": 0.0,
+        "storage_utilization_ratio": 0.0,
+        "inbound_pallets": 5.0,
+        "outbound_pallets": 5.0,
+        "inbound_utilization_ratio": 0.025,
+        "outbound_utilization_ratio": 0.025,
+        "status_level": "OK"
+      }
+    ],
+    "transport_load": [
+      {
+        "pool_id": "POOL_TRUNK",
+        "scope": "INTERPLANT_TRUNK",
+        "origin_site_id": "FAC_1",
+        "dest_site_or_region": "DC_1",
+        "period_id": "M01",
+        "contract_cap_pallets": 4.0,
+        "contract_used_pallets": 4.0,
+        "spot_used_pallets": 1.56,
+        "utilization_ratio": 1.3889,
+        "status_level": "OVERFLOW"
+      },
+      {
+        "pool_id": "POOL_TRUNK",
+        "scope": "INTERPLANT_TRUNK",
+        "origin_site_id": "FAC_1",
+        "dest_site_or_region": "DC_1",
+        "period_id": "M02",
+        "contract_cap_pallets": 4.0,
+        "contract_used_pallets": 4.0,
+        "spot_used_pallets": 2.67,
+        "utilization_ratio": 1.6667,
+        "status_level": "OVERFLOW"
+      },
+      {
+        "pool_id": "POOL_TRUNK",
+        "scope": "INTERPLANT_TRUNK",
+        "origin_site_id": "FAC_1",
+        "dest_site_or_region": "DC_1",
+        "period_id": "M03",
+        "contract_cap_pallets": 4.0,
+        "contract_used_pallets": 4.0,
+        "spot_used_pallets": 1.56,
+        "utilization_ratio": 1.3889,
+        "status_level": "OVERFLOW"
+      },
+      {
+        "pool_id": "POOL_LM",
+        "scope": "LASTMILE_REGION",
+        "origin_site_id": "DC_1",
+        "dest_site_or_region": "*",
+        "period_id": "M01",
+        "contract_cap_pallets": 6.0,
+        "contract_used_pallets": 4.44,
+        "spot_used_pallets": 0.0,
+        "utilization_ratio": 0.7407,
+        "status_level": "OK"
+      },
+      {
+        "pool_id": "POOL_LM",
+        "scope": "LASTMILE_REGION",
+        "origin_site_id": "DC_1",
+        "dest_site_or_region": "*",
+        "period_id": "M02",
+        "contract_cap_pallets": 6.0,
+        "contract_used_pallets": 6.0,
+        "spot_used_pallets": 1.78,
+        "utilization_ratio": 1.2963,
+        "status_level": "OVERFLOW"
+      },
+      {
+        "pool_id": "POOL_LM",
+        "scope": "LASTMILE_REGION",
+        "origin_site_id": "DC_1",
+        "dest_site_or_region": "*",
+        "period_id": "M03",
+        "contract_cap_pallets": 6.0,
+        "contract_used_pallets": 5.56,
+        "spot_used_pallets": 0.0,
+        "utilization_ratio": 0.9259,
+        "status_level": "CRITICAL"
+      }
+    ],
+    "monthly_pnl": [
+      {
+        "period_id": "M01",
+        "demand_qty": 80.0,
+        "delivered_qty": 80.0,
+        "shortage_qty": 0.0,
+        "fill_rate": 1.0,
+        "revenue_cny": 0.0,
+        "total_cost_cny": 8228.89,
+        "gross_margin_cny": -8228.89,
+        "working_capital_cny": 2400.0,
+        "overflow_rent_cny": 0.0,
+        "flex_mfg_cny": 0.0,
+        "spot_transport_cny": 326.67
+      },
+      {
+        "period_id": "M02",
+        "demand_qty": 140.0,
+        "delivered_qty": 140.0,
+        "shortage_qty": 0.0,
+        "fill_rate": 1.0,
+        "revenue_cny": 0.0,
+        "total_cost_cny": 10408.33,
+        "gross_margin_cny": -10408.33,
+        "working_capital_cny": 0.0,
+        "overflow_rent_cny": 0.0,
+        "flex_mfg_cny": 120.0,
+        "spot_transport_cny": 853.33
+      },
+      {
+        "period_id": "M03",
+        "demand_qty": 100.0,
+        "delivered_qty": 100.0,
+        "shortage_qty": 0.0,
+        "fill_rate": 1.0,
+        "revenue_cny": 0.0,
+        "total_cost_cny": 8309.44,
+        "gross_margin_cny": -8309.44,
+        "working_capital_cny": 0.0,
+        "overflow_rent_cny": 0.0,
+        "flex_mfg_cny": 0.0,
+        "spot_transport_cny": 326.67
+      }
+    ]
+  },
+  "no_360": {
+    "solver": "GUROBI",
+    "status": "OPTIMAL",
+    "is_mip": false,
+    "elapsed_seconds": 0.0,
+    "objective_total": 26178.666666666664,
+    "objective_check_delta": 3.637978807091713e-12,
+    "cost_breakdown": {
+      "运输成本": 0.0,
+      "缺货惩罚": 0.0,
+      "持货成本": 40.0,
+      "生产成本": 4800.0,
+      "采购成本": 16000.0,
+      "增开班次成本": 0.0,
+      "加班成本": 120.0,
+      "委外加工成本": 0.0,
+      "外租溢流仓成本": 0.0,
+      "入库装卸成本": 320.0,
+      "出库装卸成本": 432.0,
+      "诊断松弛惩罚": 0.0,
+      "长协运力成本": 2960.0,
+      "现货外协运力成本": 1506.6666666666665,
+      "锁定工单缺口惩罚": 0.0,
+      "冻结区偏离惩罚": 0.0,
+      "防抖动惩罚": 0.0,
+      "产能调整阻尼": 0.0
+    },
+    "kpi_publishable": true,
+    "kpi_gate_reason": "",
+    "modules": [
+      "flow_balance",
+      "demand_fulfillment",
+      "inventory_carry",
+      "bom_production",
+      "shift_capacity",
+      "warehouse_capacity",
+      "transport_pools",
+      "rolling_stability"
+    ],
+    "assumptions": [
+      "时效：车道 transit_hours 未建模，期内发货即期内到货。",
+      "容量：车道与站点容量未建模。",
+      "需求：硬约束，不允许缺货。",
+      "持货：按期末库存计价，单件单期持货成本 = 年费率 × 货值 × 30 / 360（年化口径已显式配置，非默认 365）；期初库存为沉没资产。",
+      "供给：制造/采购工厂（FAC_1）已从 L0 的免费供给源降级为中转节点，其供给完全由生产、采购与期初库存决定。",
+      "运输：被运力池覆盖的车道单件成本置 0，只按运力池托盘单价计价；未被覆盖的车道仍按单件变动成本线性计价，最低收费与整车趟次未建模。",
+      "越库：CROSS_DOCK 站点按中转节点处理，允许持货并计持货成本，不强制零库存。",
+      "制造：Deny by Default，仅 manufacturing_edges 登记的产线×SKU 可生产；BOM 耗用按 component_qty / yield_rate 扣减，多级半成品在同一工厂内自产。",
+      "采购：只按 supply_edges 创建采购变量并直接注入工厂原料守恒方程（不经车道）；入库装卸费由仓储模块按托盘计价，不在采购单价中叠加。",
+      "委外：单件成本 = 工厂平均加工成本 + 工厂平均委外溢价 + BOM 物料成本估算（组件最低采购单价 × 单耗 + 入库装卸费），仅用于委外定价。",
+      "运力池覆盖：以下车道的单件运输成本置 0（cost_basis=POOL_BASED），运输成本只按运力池托盘单价计价：L_DC_CUST→POOL_LM, L_FAC_DC→POOL_TRUNK",
+      "L1 持货：制造/采购登记的原料与半成品若没有库存策略，其期末库存的持货成本按 0 计价。",
+      "仓储：库容按期末库存 × 月内峰值系数折算托盘，吞吐按托盘计价并计入装卸费。",
+      "运力：运力池按托盘计价，长协与现货分列。",
+      "未建模能力：停线/停供事件、供应商份额上下限、最小起订量、策略预设与周桶粒度（按 NO-L3 商业规则与后续阶段处理）。",
+      "L1 持货：以下 (site, sku) 没有库存策略，其期末库存的持货成本按 0 计价：(DC_1, RM_1)"
+    ],
+    "warnings": [
+      "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC_1, RM_1)"
+    ],
+    "input_fingerprint": "73f48fde8c46bc64a3fbeb621abe6eda07cd485a5203214adfffea2acd71e620",
+    "output_fingerprint": "daf18e4797dd9f7a2a7f4a123e6a10aa1bbd5069e06450952b4cb49619b2156d",
+    "tables": {
+      "demand": [
+        {
+          "customer_id": "CUST_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "demand_qty": 80.0,
+          "delivered_qty": 80.0,
+          "unmet_qty": 0.0,
+          "penalty_cny_per_unit": 0.0,
+          "penalty_cost_cny": 0.0
+        },
+        {
+          "customer_id": "CUST_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "demand_qty": 140.0,
+          "delivered_qty": 140.0,
+          "unmet_qty": 0.0,
+          "penalty_cny_per_unit": 0.0,
+          "penalty_cost_cny": 0.0
+        },
+        {
+          "customer_id": "CUST_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "demand_qty": 100.0,
+          "delivered_qty": 100.0,
+          "unmet_qty": 0.0,
+          "penalty_cny_per_unit": 0.0,
+          "penalty_cost_cny": 0.0
+        }
+      ],
+      "flows": [
+        {
+          "lane_id": "L_DC_CUST",
+          "origin_site_id": "DC_1",
+          "dest_site_id": "CUST_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "qty": 80.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_DC_CUST",
+          "origin_site_id": "DC_1",
+          "dest_site_id": "CUST_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "qty": 140.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_DC_CUST",
+          "origin_site_id": "DC_1",
+          "dest_site_id": "CUST_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "qty": 100.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_DC_CUST",
+          "origin_site_id": "DC_1",
+          "dest_site_id": "CUST_1",
+          "sku_id": "RM_1",
+          "period": "P1",
+          "qty": 0.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_DC_CUST",
+          "origin_site_id": "DC_1",
+          "dest_site_id": "CUST_1",
+          "sku_id": "RM_1",
+          "period": "P2",
+          "qty": 0.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_DC_CUST",
+          "origin_site_id": "DC_1",
+          "dest_site_id": "CUST_1",
+          "sku_id": "RM_1",
+          "period": "P3",
+          "qty": 0.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_FAC_DC",
+          "origin_site_id": "FAC_1",
+          "dest_site_id": "DC_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "qty": 80.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_FAC_DC",
+          "origin_site_id": "FAC_1",
+          "dest_site_id": "DC_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "qty": 140.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_FAC_DC",
+          "origin_site_id": "FAC_1",
+          "dest_site_id": "DC_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "qty": 100.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_FAC_DC",
+          "origin_site_id": "FAC_1",
+          "dest_site_id": "DC_1",
+          "sku_id": "RM_1",
+          "period": "P1",
+          "qty": 0.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_FAC_DC",
+          "origin_site_id": "FAC_1",
+          "dest_site_id": "DC_1",
+          "sku_id": "RM_1",
+          "period": "P2",
+          "qty": 0.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_FAC_DC",
+          "origin_site_id": "FAC_1",
+          "dest_site_id": "DC_1",
+          "sku_id": "RM_1",
+          "period": "P3",
+          "qty": 0.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        }
+      ],
+      "inventory": [
+        {
+          "site_id": "DC_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 2.0,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "DC_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 2.0,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "DC_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 2.0,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "DC_1",
+          "sku_id": "RM_1",
+          "period": "P1",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 0.0,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "DC_1",
+          "sku_id": "RM_1",
+          "period": "P2",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 0.0,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "DC_1",
+          "sku_id": "RM_1",
+          "period": "P3",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 0.0,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "FAC_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "beginning_qty": 0.0,
+          "ending_qty": 20.0,
+          "holding_cost_cny_per_unit": 2.0,
+          "holding_cost_cny": 40.0
+        },
+        {
+          "site_id": "FAC_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "beginning_qty": 20.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 2.0,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "FAC_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 2.0,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "FAC_1",
+          "sku_id": "RM_1",
+          "period": "P1",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 0.4166666667,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "FAC_1",
+          "sku_id": "RM_1",
+          "period": "P2",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 0.4166666667,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "FAC_1",
+          "sku_id": "RM_1",
+          "period": "P3",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 0.4166666667,
+          "holding_cost_cny": 0.0
+        }
+      ],
+      "production": [
+        {
+          "factory_id": "FAC_1",
+          "line_id": "LINE_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "qty": 100.0,
+          "hours": 10.0,
+          "unit_cost_cny": 15.0,
+          "cost_cny": 1500.0
+        },
+        {
+          "factory_id": "FAC_1",
+          "line_id": "LINE_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "qty": 120.0,
+          "hours": 12.0,
+          "unit_cost_cny": 15.0,
+          "cost_cny": 1800.0
+        },
+        {
+          "factory_id": "FAC_1",
+          "line_id": "LINE_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "qty": 100.0,
+          "hours": 10.0,
+          "unit_cost_cny": 15.0,
+          "cost_cny": 1500.0
+        }
+      ],
+      "production_load": [
+        {
+          "factory_id": "FAC_1",
+          "line_id": "LINE_1",
+          "period": "P1",
+          "base_cap_hours": 10.0,
+          "effective_total_cap_hours": 10.0,
+          "used_hours": 10.0,
+          "extra_shifts": 0.0,
+          "overtime_hours": 0.0,
+          "utilization_ratio": 1.0
+        },
+        {
+          "factory_id": "FAC_1",
+          "line_id": "LINE_1",
+          "period": "P2",
+          "base_cap_hours": 10.0,
+          "effective_total_cap_hours": 12.0,
+          "used_hours": 12.0,
+          "extra_shifts": 0.0,
+          "overtime_hours": 2.0,
+          "utilization_ratio": 1.2
+        },
+        {
+          "factory_id": "FAC_1",
+          "line_id": "LINE_1",
+          "period": "P3",
+          "base_cap_hours": 10.0,
+          "effective_total_cap_hours": 10.0,
+          "used_hours": 10.0,
+          "extra_shifts": 0.0,
+          "overtime_hours": 0.0,
+          "utilization_ratio": 1.0
+        }
+      ],
+      "purchase": [
+        {
+          "edge_id": "SE_SUP1_FAC1_RM1",
+          "supplier_id": "SUP_1",
+          "factory_id": "FAC_1",
+          "raw_sku_id": "RM_1",
+          "period": "P1",
+          "qty": 200.0,
+          "unit_cost_cny": 25.0,
+          "cost_cny": 5000.0
+        },
+        {
+          "edge_id": "SE_SUP1_FAC1_RM1",
+          "supplier_id": "SUP_1",
+          "factory_id": "FAC_1",
+          "raw_sku_id": "RM_1",
+          "period": "P2",
+          "qty": 240.0,
+          "unit_cost_cny": 25.0,
+          "cost_cny": 6000.0
+        },
+        {
+          "edge_id": "SE_SUP1_FAC1_RM1",
+          "supplier_id": "SUP_1",
+          "factory_id": "FAC_1",
+          "raw_sku_id": "RM_1",
+          "period": "P3",
+          "qty": 200.0,
+          "unit_cost_cny": 25.0,
+          "cost_cny": 5000.0
+        }
+      ],
+      "relaxations": [],
+      "stability": [],
+      "subcontract": [
+        {
+          "factory_id": "FAC_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "qty": 0.0,
+          "unit_cost_cny": 85.4,
+          "cost_cny": 0.0
+        },
+        {
+          "factory_id": "FAC_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "qty": 0.0,
+          "unit_cost_cny": 85.4,
+          "cost_cny": 0.0
+        },
+        {
+          "factory_id": "FAC_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "qty": 0.0,
+          "unit_cost_cny": 85.4,
+          "cost_cny": 0.0
+        }
+      ],
+      "supply": [],
+      "transport_load": [
+        {
+          "pool_id": "POOL_LM",
+          "scope": "LASTMILE_REGION",
+          "origin_site_id": "DC_1",
+          "dest_site_or_region": "*",
+          "period": "P1",
+          "required_pallets": 4.4444444444,
+          "contract_pallets": 4.4444444444,
+          "spot_pallets": 0.0,
+          "contract_cost_cny": 422.2222222222,
+          "spot_cost_cny": 0.0
+        },
+        {
+          "pool_id": "POOL_LM",
+          "scope": "LASTMILE_REGION",
+          "origin_site_id": "DC_1",
+          "dest_site_or_region": "*",
+          "period": "P2",
+          "required_pallets": 7.7777777778,
+          "contract_pallets": 6.0,
+          "spot_pallets": 1.7777777778,
+          "contract_cost_cny": 570.0,
+          "spot_cost_cny": 293.3333333333
+        },
+        {
+          "pool_id": "POOL_LM",
+          "scope": "LASTMILE_REGION",
+          "origin_site_id": "DC_1",
+          "dest_site_or_region": "*",
+          "period": "P3",
+          "required_pallets": 5.5555555556,
+          "contract_pallets": 5.5555555556,
+          "spot_pallets": 0.0,
+          "contract_cost_cny": 527.7777777778,
+          "spot_cost_cny": 0.0
+        },
+        {
+          "pool_id": "POOL_TRUNK",
+          "scope": "INTERPLANT_TRUNK",
+          "origin_site_id": "FAC_1",
+          "dest_site_or_region": "DC_1",
+          "period": "P1",
+          "required_pallets": 4.4444444444,
+          "contract_pallets": 4.0,
+          "spot_pallets": 0.4444444444,
+          "contract_cost_cny": 480.0,
+          "spot_cost_cny": 93.3333333333
+        },
+        {
+          "pool_id": "POOL_TRUNK",
+          "scope": "INTERPLANT_TRUNK",
+          "origin_site_id": "FAC_1",
+          "dest_site_or_region": "DC_1",
+          "period": "P2",
+          "required_pallets": 7.7777777778,
+          "contract_pallets": 4.0,
+          "spot_pallets": 3.7777777778,
+          "contract_cost_cny": 480.0,
+          "spot_cost_cny": 793.3333333333
+        },
+        {
+          "pool_id": "POOL_TRUNK",
+          "scope": "INTERPLANT_TRUNK",
+          "origin_site_id": "FAC_1",
+          "dest_site_or_region": "DC_1",
+          "period": "P3",
+          "required_pallets": 5.5555555556,
+          "contract_pallets": 4.0,
+          "spot_pallets": 1.5555555556,
+          "contract_cost_cny": 480.0,
+          "spot_cost_cny": 326.6666666667
+        }
+      ],
+      "warehouse_load": [
+        {
+          "site_id": "DC_1",
+          "period": "P1",
+          "own_cap_pallets": 100.0,
+          "peak_factor": 1.15,
+          "peak_pallets": 0.0,
+          "overflow_pallets": 0.0,
+          "inbound_pallets": 4.0,
+          "outbound_pallets": 4.0,
+          "inbound_cost_cny": 48.0,
+          "outbound_cost_cny": 60.0
+        },
+        {
+          "site_id": "DC_1",
+          "period": "P2",
+          "own_cap_pallets": 100.0,
+          "peak_factor": 1.15,
+          "peak_pallets": 0.0,
+          "overflow_pallets": 0.0,
+          "inbound_pallets": 7.0,
+          "outbound_pallets": 7.0,
+          "inbound_cost_cny": 84.0,
+          "outbound_cost_cny": 105.0
+        },
+        {
+          "site_id": "DC_1",
+          "period": "P3",
+          "own_cap_pallets": 100.0,
+          "peak_factor": 1.15,
+          "peak_pallets": 0.0,
+          "overflow_pallets": 0.0,
+          "inbound_pallets": 5.0,
+          "outbound_pallets": 5.0,
+          "inbound_cost_cny": 60.0,
+          "outbound_cost_cny": 75.0
+        },
+        {
+          "site_id": "FAC_1",
+          "period": "P1",
+          "own_cap_pallets": 100.0,
+          "peak_factor": 1.15,
+          "peak_pallets": 1.15,
+          "overflow_pallets": 0.0,
+          "inbound_pallets": 4.0,
+          "outbound_pallets": 4.0,
+          "inbound_cost_cny": 40.0,
+          "outbound_cost_cny": 48.0
+        },
+        {
+          "site_id": "FAC_1",
+          "period": "P2",
+          "own_cap_pallets": 100.0,
+          "peak_factor": 1.15,
+          "peak_pallets": 0.0,
+          "overflow_pallets": 0.0,
+          "inbound_pallets": 4.8,
+          "outbound_pallets": 7.0,
+          "inbound_cost_cny": 48.0,
+          "outbound_cost_cny": 84.0
+        },
+        {
+          "site_id": "FAC_1",
+          "period": "P3",
+          "own_cap_pallets": 100.0,
+          "peak_factor": 1.15,
+          "peak_pallets": 0.0,
+          "overflow_pallets": 0.0,
+          "inbound_pallets": 4.0,
+          "outbound_pallets": 5.0,
+          "inbound_cost_cny": 40.0,
+          "outbound_cost_cny": 60.0
+        }
+      ]
+    }
+  },
+  "no_365": {
+    "solver": "GUROBI",
+    "status": "OPTIMAL",
+    "is_mip": false,
+    "elapsed_seconds": 0.0,
+    "objective_total": 26178.118721461185,
+    "objective_check_delta": 0.0,
+    "cost_breakdown": {
+      "运输成本": 0.0,
+      "缺货惩罚": 0.0,
+      "持货成本": 39.45205479452055,
+      "生产成本": 4800.0,
+      "采购成本": 16000.0,
+      "增开班次成本": 0.0,
+      "加班成本": 120.0,
+      "委外加工成本": 0.0,
+      "外租溢流仓成本": 0.0,
+      "入库装卸成本": 320.0,
+      "出库装卸成本": 432.0,
+      "诊断松弛惩罚": 0.0,
+      "长协运力成本": 2960.0,
+      "现货外协运力成本": 1506.6666666666665,
+      "锁定工单缺口惩罚": 0.0,
+      "冻结区偏离惩罚": 0.0,
+      "防抖动惩罚": 0.0,
+      "产能调整阻尼": 0.0
+    },
+    "kpi_publishable": true,
+    "kpi_gate_reason": "",
+    "modules": [
+      "flow_balance",
+      "demand_fulfillment",
+      "inventory_carry",
+      "bom_production",
+      "shift_capacity",
+      "warehouse_capacity",
+      "transport_pools",
+      "rolling_stability"
+    ],
+    "assumptions": [
+      "时效：车道 transit_hours 未建模，期内发货即期内到货。",
+      "容量：车道与站点容量未建模。",
+      "需求：硬约束，不允许缺货。",
+      "持货：按期末库存计价，单件单期持货成本 = 年费率 × 货值 × 30 / 365；期初库存为沉没资产。",
+      "供给：制造/采购工厂（FAC_1）已从 L0 的免费供给源降级为中转节点，其供给完全由生产、采购与期初库存决定。",
+      "运输：被运力池覆盖的车道单件成本置 0，只按运力池托盘单价计价；未被覆盖的车道仍按单件变动成本线性计价，最低收费与整车趟次未建模。",
+      "越库：CROSS_DOCK 站点按中转节点处理，允许持货并计持货成本，不强制零库存。",
+      "制造：Deny by Default，仅 manufacturing_edges 登记的产线×SKU 可生产；BOM 耗用按 component_qty / yield_rate 扣减，多级半成品在同一工厂内自产。",
+      "采购：只按 supply_edges 创建采购变量并直接注入工厂原料守恒方程（不经车道）；入库装卸费由仓储模块按托盘计价，不在采购单价中叠加。",
+      "委外：单件成本 = 工厂平均加工成本 + 工厂平均委外溢价 + BOM 物料成本估算（组件最低采购单价 × 单耗 + 入库装卸费），仅用于委外定价。",
+      "运力池覆盖：以下车道的单件运输成本置 0（cost_basis=POOL_BASED），运输成本只按运力池托盘单价计价：L_DC_CUST→POOL_LM, L_FAC_DC→POOL_TRUNK",
+      "L1 持货：制造/采购登记的原料与半成品若没有库存策略，其期末库存的持货成本按 0 计价。",
+      "仓储：库容按期末库存 × 月内峰值系数折算托盘，吞吐按托盘计价并计入装卸费。",
+      "运力：运力池按托盘计价，长协与现货分列。",
+      "未建模能力：停线/停供事件、供应商份额上下限、最小起订量、策略预设与周桶粒度（按 NO-L3 商业规则与后续阶段处理）。",
+      "L1 持货：以下 (site, sku) 没有库存策略，其期末库存的持货成本按 0 计价：(DC_1, RM_1)"
+    ],
+    "warnings": [
+      "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC_1, RM_1)"
+    ],
+    "input_fingerprint": "60ec0a45e5ca32a4694ccf64c2a2a07e691175a1cc435e9c27f205cf0411140e",
+    "output_fingerprint": "eda12393cff353d253911721d36b176e64b0a3974aafbe98c8e3f1d8377062df",
+    "tables": {
+      "demand": [
+        {
+          "customer_id": "CUST_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "demand_qty": 80.0,
+          "delivered_qty": 80.0,
+          "unmet_qty": 0.0,
+          "penalty_cny_per_unit": 0.0,
+          "penalty_cost_cny": 0.0
+        },
+        {
+          "customer_id": "CUST_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "demand_qty": 140.0,
+          "delivered_qty": 140.0,
+          "unmet_qty": 0.0,
+          "penalty_cny_per_unit": 0.0,
+          "penalty_cost_cny": 0.0
+        },
+        {
+          "customer_id": "CUST_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "demand_qty": 100.0,
+          "delivered_qty": 100.0,
+          "unmet_qty": 0.0,
+          "penalty_cny_per_unit": 0.0,
+          "penalty_cost_cny": 0.0
+        }
+      ],
+      "flows": [
+        {
+          "lane_id": "L_DC_CUST",
+          "origin_site_id": "DC_1",
+          "dest_site_id": "CUST_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "qty": 80.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_DC_CUST",
+          "origin_site_id": "DC_1",
+          "dest_site_id": "CUST_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "qty": 140.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_DC_CUST",
+          "origin_site_id": "DC_1",
+          "dest_site_id": "CUST_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "qty": 100.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_DC_CUST",
+          "origin_site_id": "DC_1",
+          "dest_site_id": "CUST_1",
+          "sku_id": "RM_1",
+          "period": "P1",
+          "qty": 0.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_DC_CUST",
+          "origin_site_id": "DC_1",
+          "dest_site_id": "CUST_1",
+          "sku_id": "RM_1",
+          "period": "P2",
+          "qty": 0.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_DC_CUST",
+          "origin_site_id": "DC_1",
+          "dest_site_id": "CUST_1",
+          "sku_id": "RM_1",
+          "period": "P3",
+          "qty": 0.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_FAC_DC",
+          "origin_site_id": "FAC_1",
+          "dest_site_id": "DC_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "qty": 80.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_FAC_DC",
+          "origin_site_id": "FAC_1",
+          "dest_site_id": "DC_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "qty": 140.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_FAC_DC",
+          "origin_site_id": "FAC_1",
+          "dest_site_id": "DC_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "qty": 100.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_FAC_DC",
+          "origin_site_id": "FAC_1",
+          "dest_site_id": "DC_1",
+          "sku_id": "RM_1",
+          "period": "P1",
+          "qty": 0.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_FAC_DC",
+          "origin_site_id": "FAC_1",
+          "dest_site_id": "DC_1",
+          "sku_id": "RM_1",
+          "period": "P2",
+          "qty": 0.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        },
+        {
+          "lane_id": "L_FAC_DC",
+          "origin_site_id": "FAC_1",
+          "dest_site_id": "DC_1",
+          "sku_id": "RM_1",
+          "period": "P3",
+          "qty": 0.0,
+          "unit_cost_cny": 0.0,
+          "cost_cny": 0.0
+        }
+      ],
+      "inventory": [
+        {
+          "site_id": "DC_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 1.9726027397,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "DC_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 1.9726027397,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "DC_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 1.9726027397,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "DC_1",
+          "sku_id": "RM_1",
+          "period": "P1",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 0.0,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "DC_1",
+          "sku_id": "RM_1",
+          "period": "P2",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 0.0,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "DC_1",
+          "sku_id": "RM_1",
+          "period": "P3",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 0.0,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "FAC_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "beginning_qty": 0.0,
+          "ending_qty": 20.0,
+          "holding_cost_cny_per_unit": 1.9726027397,
+          "holding_cost_cny": 39.4520547945
+        },
+        {
+          "site_id": "FAC_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "beginning_qty": 20.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 1.9726027397,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "FAC_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 1.9726027397,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "FAC_1",
+          "sku_id": "RM_1",
+          "period": "P1",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 0.4109589041,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "FAC_1",
+          "sku_id": "RM_1",
+          "period": "P2",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 0.4109589041,
+          "holding_cost_cny": 0.0
+        },
+        {
+          "site_id": "FAC_1",
+          "sku_id": "RM_1",
+          "period": "P3",
+          "beginning_qty": 0.0,
+          "ending_qty": 0.0,
+          "holding_cost_cny_per_unit": 0.4109589041,
+          "holding_cost_cny": 0.0
+        }
+      ],
+      "production": [
+        {
+          "factory_id": "FAC_1",
+          "line_id": "LINE_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "qty": 100.0,
+          "hours": 10.0,
+          "unit_cost_cny": 15.0,
+          "cost_cny": 1500.0
+        },
+        {
+          "factory_id": "FAC_1",
+          "line_id": "LINE_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "qty": 120.0,
+          "hours": 12.0,
+          "unit_cost_cny": 15.0,
+          "cost_cny": 1800.0
+        },
+        {
+          "factory_id": "FAC_1",
+          "line_id": "LINE_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "qty": 100.0,
+          "hours": 10.0,
+          "unit_cost_cny": 15.0,
+          "cost_cny": 1500.0
+        }
+      ],
+      "production_load": [
+        {
+          "factory_id": "FAC_1",
+          "line_id": "LINE_1",
+          "period": "P1",
+          "base_cap_hours": 10.0,
+          "effective_total_cap_hours": 10.0,
+          "used_hours": 10.0,
+          "extra_shifts": 0.0,
+          "overtime_hours": 0.0,
+          "utilization_ratio": 1.0
+        },
+        {
+          "factory_id": "FAC_1",
+          "line_id": "LINE_1",
+          "period": "P2",
+          "base_cap_hours": 10.0,
+          "effective_total_cap_hours": 12.0,
+          "used_hours": 12.0,
+          "extra_shifts": 0.0,
+          "overtime_hours": 2.0,
+          "utilization_ratio": 1.2
+        },
+        {
+          "factory_id": "FAC_1",
+          "line_id": "LINE_1",
+          "period": "P3",
+          "base_cap_hours": 10.0,
+          "effective_total_cap_hours": 10.0,
+          "used_hours": 10.0,
+          "extra_shifts": 0.0,
+          "overtime_hours": 0.0,
+          "utilization_ratio": 1.0
+        }
+      ],
+      "purchase": [
+        {
+          "edge_id": "SE_SUP1_FAC1_RM1",
+          "supplier_id": "SUP_1",
+          "factory_id": "FAC_1",
+          "raw_sku_id": "RM_1",
+          "period": "P1",
+          "qty": 200.0,
+          "unit_cost_cny": 25.0,
+          "cost_cny": 5000.0
+        },
+        {
+          "edge_id": "SE_SUP1_FAC1_RM1",
+          "supplier_id": "SUP_1",
+          "factory_id": "FAC_1",
+          "raw_sku_id": "RM_1",
+          "period": "P2",
+          "qty": 240.0,
+          "unit_cost_cny": 25.0,
+          "cost_cny": 6000.0
+        },
+        {
+          "edge_id": "SE_SUP1_FAC1_RM1",
+          "supplier_id": "SUP_1",
+          "factory_id": "FAC_1",
+          "raw_sku_id": "RM_1",
+          "period": "P3",
+          "qty": 200.0,
+          "unit_cost_cny": 25.0,
+          "cost_cny": 5000.0
+        }
+      ],
+      "relaxations": [],
+      "stability": [],
+      "subcontract": [
+        {
+          "factory_id": "FAC_1",
+          "sku_id": "FG_1",
+          "period": "P1",
+          "qty": 0.0,
+          "unit_cost_cny": 85.4,
+          "cost_cny": 0.0
+        },
+        {
+          "factory_id": "FAC_1",
+          "sku_id": "FG_1",
+          "period": "P2",
+          "qty": 0.0,
+          "unit_cost_cny": 85.4,
+          "cost_cny": 0.0
+        },
+        {
+          "factory_id": "FAC_1",
+          "sku_id": "FG_1",
+          "period": "P3",
+          "qty": 0.0,
+          "unit_cost_cny": 85.4,
+          "cost_cny": 0.0
+        }
+      ],
+      "supply": [],
+      "transport_load": [
+        {
+          "pool_id": "POOL_LM",
+          "scope": "LASTMILE_REGION",
+          "origin_site_id": "DC_1",
+          "dest_site_or_region": "*",
+          "period": "P1",
+          "required_pallets": 4.4444444444,
+          "contract_pallets": 4.4444444444,
+          "spot_pallets": 0.0,
+          "contract_cost_cny": 422.2222222222,
+          "spot_cost_cny": 0.0
+        },
+        {
+          "pool_id": "POOL_LM",
+          "scope": "LASTMILE_REGION",
+          "origin_site_id": "DC_1",
+          "dest_site_or_region": "*",
+          "period": "P2",
+          "required_pallets": 7.7777777778,
+          "contract_pallets": 6.0,
+          "spot_pallets": 1.7777777778,
+          "contract_cost_cny": 570.0,
+          "spot_cost_cny": 293.3333333333
+        },
+        {
+          "pool_id": "POOL_LM",
+          "scope": "LASTMILE_REGION",
+          "origin_site_id": "DC_1",
+          "dest_site_or_region": "*",
+          "period": "P3",
+          "required_pallets": 5.5555555556,
+          "contract_pallets": 5.5555555556,
+          "spot_pallets": 0.0,
+          "contract_cost_cny": 527.7777777778,
+          "spot_cost_cny": 0.0
+        },
+        {
+          "pool_id": "POOL_TRUNK",
+          "scope": "INTERPLANT_TRUNK",
+          "origin_site_id": "FAC_1",
+          "dest_site_or_region": "DC_1",
+          "period": "P1",
+          "required_pallets": 4.4444444444,
+          "contract_pallets": 4.0,
+          "spot_pallets": 0.4444444444,
+          "contract_cost_cny": 480.0,
+          "spot_cost_cny": 93.3333333333
+        },
+        {
+          "pool_id": "POOL_TRUNK",
+          "scope": "INTERPLANT_TRUNK",
+          "origin_site_id": "FAC_1",
+          "dest_site_or_region": "DC_1",
+          "period": "P2",
+          "required_pallets": 7.7777777778,
+          "contract_pallets": 4.0,
+          "spot_pallets": 3.7777777778,
+          "contract_cost_cny": 480.0,
+          "spot_cost_cny": 793.3333333333
+        },
+        {
+          "pool_id": "POOL_TRUNK",
+          "scope": "INTERPLANT_TRUNK",
+          "origin_site_id": "FAC_1",
+          "dest_site_or_region": "DC_1",
+          "period": "P3",
+          "required_pallets": 5.5555555556,
+          "contract_pallets": 4.0,
+          "spot_pallets": 1.5555555556,
+          "contract_cost_cny": 480.0,
+          "spot_cost_cny": 326.6666666667
+        }
+      ],
+      "warehouse_load": [
+        {
+          "site_id": "DC_1",
+          "period": "P1",
+          "own_cap_pallets": 100.0,
+          "peak_factor": 1.15,
+          "peak_pallets": 0.0,
+          "overflow_pallets": 0.0,
+          "inbound_pallets": 4.0,
+          "outbound_pallets": 4.0,
+          "inbound_cost_cny": 48.0,
+          "outbound_cost_cny": 60.0
+        },
+        {
+          "site_id": "DC_1",
+          "period": "P2",
+          "own_cap_pallets": 100.0,
+          "peak_factor": 1.15,
+          "peak_pallets": 0.0,
+          "overflow_pallets": 0.0,
+          "inbound_pallets": 7.0,
+          "outbound_pallets": 7.0,
+          "inbound_cost_cny": 84.0,
+          "outbound_cost_cny": 105.0
+        },
+        {
+          "site_id": "DC_1",
+          "period": "P3",
+          "own_cap_pallets": 100.0,
+          "peak_factor": 1.15,
+          "peak_pallets": 0.0,
+          "overflow_pallets": 0.0,
+          "inbound_pallets": 5.0,
+          "outbound_pallets": 5.0,
+          "inbound_cost_cny": 60.0,
+          "outbound_cost_cny": 75.0
+        },
+        {
+          "site_id": "FAC_1",
+          "period": "P1",
+          "own_cap_pallets": 100.0,
+          "peak_factor": 1.15,
+          "peak_pallets": 1.15,
+          "overflow_pallets": 0.0,
+          "inbound_pallets": 4.0,
+          "outbound_pallets": 4.0,
+          "inbound_cost_cny": 40.0,
+          "outbound_cost_cny": 48.0
+        },
+        {
+          "site_id": "FAC_1",
+          "period": "P2",
+          "own_cap_pallets": 100.0,
+          "peak_factor": 1.15,
+          "peak_pallets": 0.0,
+          "overflow_pallets": 0.0,
+          "inbound_pallets": 4.8,
+          "outbound_pallets": 7.0,
+          "inbound_cost_cny": 48.0,
+          "outbound_cost_cny": 84.0
+        },
+        {
+          "site_id": "FAC_1",
+          "period": "P3",
+          "own_cap_pallets": 100.0,
+          "peak_factor": 1.15,
+          "peak_pallets": 0.0,
+          "overflow_pallets": 0.0,
+          "inbound_pallets": 4.0,
+          "outbound_pallets": 5.0,
+          "inbound_cost_cny": 40.0,
+          "outbound_cost_cny": 60.0
+        }
+      ]
+    }
+  },
+  "comparison": {
+    "cost": [
+      {
+        "item": "采购成本",
+        "legacy": 16960.0,
+        "no_360": 16000.0,
+        "no_365": 16000.0,
+        "note": "旧链在供应边单价之上固定叠加 1.5 元/件入厂物流附加；本次采购量 640 件，对应差额 960.00 元。"
+      },
+      {
+        "item": "生产成本",
+        "legacy": 4800.0,
+        "no_360": 4800.0,
+        "no_365": 4800.0,
+        "note": "同为制造资质边 × 加工单价；旧链 BACKUP 边另加 0.01×priority_rank 优先序微调（本例无 BACKUP）。"
+      },
+      {
+        "item": "增开班次 + 加班",
+        "legacy": 120.0,
+        "no_360": 120.0,
+        "no_365": 120.0,
+        "note": "旧链把增班固定费与加班费合并为一个科目；NO 分列。"
+      },
+      {
+        "item": "委外加工",
+        "legacy": 0.0,
+        "no_360": 0.0,
+        "no_365": 0.0,
+        "note": "单件成本口径相同（工厂平均加工 + 平均溢价 + BOM 物料估算），仅物料估算中旧链多计 1.5 元/件的入厂物流附加。"
+      },
+      {
+        "item": "持货 + 装卸",
+        "legacy": 600.0,
+        "no_360": 792.0,
+        "no_365": 791.4520547945206,
+        "note": "旧链不计提工厂出库装卸费（NO 本例计 192.00 元）；旧链持货按「年费率×货值÷12」并带下限（工厂成品 0.2 / 原料 0.08 / 仓成品 0.3 元/件·月），NO 按显式年化口径且不设下限。"
+      },
+      {
+        "item": "外租溢流仓",
+        "legacy": 0.0,
+        "no_360": 0.0,
+        "no_365": 0.0,
+        "note": "同为「托盘 × 月」计价；本例自有库容未触发溢流。"
+      },
+      {
+        "item": "长协运力",
+        "legacy": 2960.0,
+        "no_360": 2960.0,
+        "no_365": 2960.0,
+        "note": "同为「流量 ÷（每托件数 × 装载率）」折算托盘后按池单价计价。"
+      },
+      {
+        "item": "现货外协运力",
+        "legacy": 1506.67,
+        "no_360": 1506.6666666666665,
+        "no_365": 1506.6666666666665,
+        "note": "同口径。"
+      }
+    ],
+    "total": {
+      "legacy_total_cost_cny": 26946.67,
+      "no_360_objective": 26178.666666666664,
+      "no_365_objective": 26178.118721461185,
+      "delta_no360_vs_legacy": -768.003333333334,
+      "explained_legacy_procurement_surcharge": 960.0,
+      "explained_no_factory_outbound_handling": 192.0,
+      "residual_after_explanations": -0.0033333333340124227
+    },
+    "checks": {
+      "production_by_period_max_abs_diff": 0.0,
+      "delivered_by_period_max_abs_diff": 0.0,
+      "trunk_total_abs_diff": 0.0,
+      "line_used_hours_max_abs_diff": 0.0,
+      "pool_contract_total_abs_diff": 0.0,
+      "pool_spot_total_abs_diff": 0.014444444444444926,
+      "holding_plus_handling_excl_factory_outbound_abs_diff": 0.0,
+      "holding_unit_cost_basis360_vs_legacy_monthly_max_abs_diff": 0.0,
+      "holding_basis365_vs_360_factor_abs_diff": 0.0
+    },
+    "production": {
+      "legacy": {
+        "M01": 100.0,
+        "M02": 120.0,
+        "M03": 100.0
+      },
+      "no_360": {
+        "M01": 100.0,
+        "M02": 120.0,
+        "M03": 100.0
+      },
+      "no_365": {
+        "M01": 100.0,
+        "M02": 120.0,
+        "M03": 100.0
+      }
+    },
+    "trunk_shipment": {
+      "legacy": {
+        "M01": 100.0,
+        "M02": 120.0,
+        "M03": 100.0
+      },
+      "no_360": {
+        "M01": 80.0,
+        "M02": 140.0,
+        "M03": 100.0
+      },
+      "no_365": {
+        "M01": 80.0,
+        "M02": 140.0,
+        "M03": 100.0
+      }
+    },
+    "delivered": {
+      "legacy": {
+        "M01": 80.0,
+        "M02": 140.0,
+        "M03": 100.0
+      },
+      "no_360": {
+        "M01": 80.0,
+        "M02": 140.0,
+        "M03": 100.0
+      },
+      "no_365": {
+        "M01": 80.0,
+        "M02": 140.0,
+        "M03": 100.0
+      }
+    },
+    "line_load": {
+      "legacy": {
+        "LINE_1|M01": {
+          "base_cap_hours": 10.0,
+          "used_hours": 10.0,
+          "extra_shifts": 0.0,
+          "overtime_hours": 0.0,
+          "subcontract_qty": 0.0
+        },
+        "LINE_1|M02": {
+          "base_cap_hours": 10.0,
+          "used_hours": 12.0,
+          "extra_shifts": 0.0,
+          "overtime_hours": 2.0,
+          "subcontract_qty": 0.0
+        },
+        "LINE_1|M03": {
+          "base_cap_hours": 10.0,
+          "used_hours": 10.0,
+          "extra_shifts": 0.0,
+          "overtime_hours": 0.0,
+          "subcontract_qty": 0.0
+        }
+      },
+      "no_360": {
+        "LINE_1|M01": {
+          "base_cap_hours": 10.0,
+          "used_hours": 10.0,
+          "extra_shifts": 0.0,
+          "overtime_hours": 0.0,
+          "subcontract_qty": 0.0
+        },
+        "LINE_1|M02": {
+          "base_cap_hours": 10.0,
+          "used_hours": 12.0,
+          "extra_shifts": 0.0,
+          "overtime_hours": 2.0,
+          "subcontract_qty": 0.0
+        },
+        "LINE_1|M03": {
+          "base_cap_hours": 10.0,
+          "used_hours": 10.0,
+          "extra_shifts": 0.0,
+          "overtime_hours": 0.0,
+          "subcontract_qty": 0.0
+        }
+      },
+      "subcontract_no_360": {
+        "M01": 0.0,
+        "M02": 0.0,
+        "M03": 0.0
+      }
+    },
+    "warehouse_peak_pallets": {
+      "legacy": {
+        "FAC_1|M01": 0.0,
+        "FAC_1|M02": 0.0,
+        "FAC_1|M03": 0.0,
+        "DC_1|M01": 1.15,
+        "DC_1|M02": 0.0,
+        "DC_1|M03": 0.0
+      },
+      "no_360": {
+        "DC_1|M01": 0.0,
+        "DC_1|M02": 0.0,
+        "DC_1|M03": 0.0,
+        "FAC_1|M01": 1.15,
+        "FAC_1|M02": 0.0,
+        "FAC_1|M03": 0.0
+      },
+      "no_365": {
+        "DC_1|M01": 0.0,
+        "DC_1|M02": 0.0,
+        "DC_1|M03": 0.0,
+        "FAC_1|M01": 1.15,
+        "FAC_1|M02": 0.0,
+        "FAC_1|M03": 0.0
+      }
+    },
+    "transport_pools": {
+      "legacy": {
+        "POOL_TRUNK|M01": {
+          "contract": 4.0,
+          "spot": 1.56
+        },
+        "POOL_TRUNK|M02": {
+          "contract": 4.0,
+          "spot": 2.67
+        },
+        "POOL_TRUNK|M03": {
+          "contract": 4.0,
+          "spot": 1.56
+        },
+        "POOL_LM|M01": {
+          "contract": 4.44,
+          "spot": 0.0
+        },
+        "POOL_LM|M02": {
+          "contract": 6.0,
+          "spot": 1.78
+        },
+        "POOL_LM|M03": {
+          "contract": 5.56,
+          "spot": 0.0
+        }
+      },
+      "no_360": {
+        "POOL_LM|M01": {
+          "contract": 4.444444444444445,
+          "spot": 0.0
+        },
+        "POOL_LM|M02": {
+          "contract": 6.0,
+          "spot": 1.7777777777777777
+        },
+        "POOL_LM|M03": {
+          "contract": 5.555555555555555,
+          "spot": 0.0
+        },
+        "POOL_TRUNK|M01": {
+          "contract": 4.0,
+          "spot": 0.44444444444444464
+        },
+        "POOL_TRUNK|M02": {
+          "contract": 4.0,
+          "spot": 3.7777777777777777
+        },
+        "POOL_TRUNK|M03": {
+          "contract": 4.0,
+          "spot": 1.5555555555555554
+        }
+      },
+      "no_365": {
+        "POOL_LM|M01": {
+          "contract": 4.444444444444445,
+          "spot": 0.0
+        },
+        "POOL_LM|M02": {
+          "contract": 6.0,
+          "spot": 1.7777777777777777
+        },
+        "POOL_LM|M03": {
+          "contract": 5.555555555555555,
+          "spot": 0.0
+        },
+        "POOL_TRUNK|M01": {
+          "contract": 4.0,
+          "spot": 0.44444444444444464
+        },
+        "POOL_TRUNK|M02": {
+          "contract": 4.0,
+          "spot": 3.7777777777777777
+        },
+        "POOL_TRUNK|M03": {
+          "contract": 4.0,
+          "spot": 1.5555555555555554
+        }
+      }
+    },
+    "holding_unit_cost": {
+      "legacy_monthly_formula": {
+        "FAC_1|RM_1": 0.4166666666666667,
+        "FAC_1|FG_1": 2.0,
+        "DC_1|FG_1": 2.0
+      },
+      "no_360": {
+        "DC_1|FG_1": 2.0,
+        "DC_1|RM_1": 0.0,
+        "FAC_1|FG_1": 2.0,
+        "FAC_1|RM_1": 0.4166666666666667
+      },
+      "no_365": {
+        "DC_1|FG_1": 1.9726027397260273,
+        "DC_1|RM_1": 0.0,
+        "FAC_1|FG_1": 1.9726027397260273,
+        "FAC_1|RM_1": 0.410958904109589
+      },
+      "basis_ratio_365_vs_360": 0.9863013698630136
+    }
+  }
+}

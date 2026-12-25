@@ -1,0 +1,22 @@
+{
+  "case": "enterprise_100x12 (100 供应商 × 12 工厂 × 3 DC × 12 客户 × 18 月, seed=42)",
+  "config": "horizon=18, granularity=monthly_18, strategy=mip_optimal, hooks=无",
+  "build_sop_data_package_seconds": 0.031,
+  "legacy_planner_seconds": 1.219,
+  "legacy_reported_elapsed_seconds": 1.187,
+  "legacy_solver": "GUROBI",
+  "legacy_status": "OPTIMAL",
+  "no_adapter_seconds": 2.062,
+  "no_adapter_reported_elapsed_seconds": 2.046,
+  "no_adapter_solver": "GUROBI",
+  "no_adapter_status": "OPTIMAL",
+  "no_breakdown_seconds": {
+    "translate": 0.0,
+    "compile_no_model_input": 0.047,
+    "attach_no_l1": 0.016,
+    "kernel_run_no_plan": 23.406
+  },
+  "no_kernel_solver": null,
+  "no_kernel_status": "OPTIMAL",
+  "assert_threshold_seconds": 15.0
+}

@@ -1,0 +1,2 @@
+line_id,period_id,base_shifts,max_shifts,hours_per_shift_month,calibrated_effective_cap_ratio,extra_shift_fixed_cost_cny_per_month,max_overtime_hours_per_month,overtime_cost_cny_per_hour,subcontract_allowed,subcontract_max_units_per_month,subcontract_premium_cny_per_unit
+LINE_1,DEFAULT,1,2,10.0,1.0,1200.0,4.0,60.0,True,60.0,20.0

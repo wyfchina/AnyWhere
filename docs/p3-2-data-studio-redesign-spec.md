@@ -1,5 +1,7 @@
 # P3.2 / P3.3 模型输入工作台（数据工坊）重构需求与开发计划（v2）
 
+> **口径提示（2026-12-25）**：本文的「保留全部 11 页」导航清单含已下线的「运营数字孪生」；现行一级导航为 6 页，见 [`no-first-architecture-v2.md`](no-first-architecture-v2.md)。其余内容仍适用，过期段落待统一修订。
+
 > **适用仓库与基线**：`c:\AI\Anylo`（`main` 分支，基线提交 `b895efb`，已合并 P3.1 / P3.1.1 / P3.1.2 与 P3.2 前置加固改动）
 > **文档定位**：产品需求规格 + 界面对应关系 + 开发 Agent 分切片执行蓝图
 > **前置基线文档**：`docs/input-experience-spec.md`、`docs/implementation-plan.md`、`docs/p3-input-experience-handoff.md`、`docs/p3-input-information-architecture.md`、`docs/p3-alx-field-inventory.md`、`docs/p3-inventory-policy-spec.md`、`docs/p3-1-2-cross-store-dualwrite.md`、`docs/p32-damping-materials-granularity.md`、`GLOSSARY.md`

@@ -1,0 +1,4 @@
+demand_version,period_id,customer_or_region_id,dc_id,sku_id,forecast_qty,locked_qty,unit_selling_price_cny
+CONSENSUS,M01,CUST_1,DC_1,FG_1,80.0,0.0,0.0
+CONSENSUS,M02,CUST_1,DC_1,FG_1,140.0,0.0,0.0
+CONSENSUS,M03,CUST_1,DC_1,FG_1,100.0,0.0,0.0

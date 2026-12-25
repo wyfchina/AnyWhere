@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import calendar
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
 import pandas as pd
 from pydantic import BaseModel, Field, model_validator
 
+# 运营级时点快照契约已迁入 engine/no/contracts.py（NO-L1 拍板）；此处保留同名再导出，
+# 旧求解链与 API 的导入路径不变。
 from engine.adapters._calendar import resolve_tz, to_aware_dt
+from engine.no.contracts import InTransitShipmentRecord as InTransitShipmentRecord
+from engine.no.contracts import InventorySnapshotRecord as InventorySnapshotRecord
+from engine.no.contracts import OperationalSnapshot as OperationalSnapshot
+from engine.no.contracts import RollingDemandOrderRecord as RollingDemandOrderRecord
+from engine.no.contracts import WipOrderRecord as WipOrderRecord
 from engine.scenario_loader import CaseBundle
 from engine.sop.solver_backend import SolverPreference
 
@@ -639,66 +646,151 @@ def shift_tier_row_for_period(
     return shift_tier_default_rows(shift_df).get(line_id, {})
 
 
-class InventorySnapshotRecord(BaseModel):
-    """时点站点实时库存明细（自 engine/twin/snapshot.py 迁入，字段兼容）。"""
-
-    site_id: str = Field(min_length=1)
-    sku_id: str = Field(min_length=1)
-    on_hand_qty: float = Field(ge=0.0)
-    reserved_qty: float = Field(default=0.0, ge=0.0)
+# 运营级时点快照契约（InventorySnapshotRecord / InTransitShipmentRecord / WipOrderRecord /
+# RollingDemandOrderRecord / OperationalSnapshot）已迁入 engine/no/contracts.py，
+# 本模块在文件顶部保留同名再导出，旧导入路径不变。
 
 
-class InTransitShipmentRecord(BaseModel):
-    """时点在途调拨/采购运单明细（自 engine/twin/snapshot.py 迁入，字段兼容）。"""
+# ---------------------------------------------------------------------------
+# 策略预设与结果包（2.5c 拍板⑧：自 engine/sop/planner.py 迁入本共享模块）
+# ---------------------------------------------------------------------------
 
-    shipment_id: str = Field(min_length=1)
-    origin_site_id: str = Field(min_length=1)
-    dest_site_id: str = Field(min_length=1)
-    sku_id: str = Field(min_length=1)
-    qty: float = Field(gt=0.0)
-    eta_at: datetime
-
-
-class WipOrderRecord(BaseModel):
-    """时点车间在制工单明细（自 engine/twin/snapshot.py 迁入，字段兼容）。"""
-
-    wo_id: str = Field(min_length=1)
-    factory_id: str = Field(min_length=1)
-    sku_id: str = Field(min_length=1)
-    remaining_qty: float = Field(gt=0.0)
-    completed_qty: float = Field(default=0.0, ge=0.0)
-    expected_finish_at: datetime
-    line_id: str | None = None
-    trace_id: str | None = None
-
-
-class RollingDemandOrderRecord(BaseModel):
-    """滚动窗口内已锁定订单与短期需求预测（自 engine/twin/snapshot.py 迁入，字段兼容）。"""
-
-    trace_id: str = Field(min_length=1)
-    customer_id: str = Field(min_length=1)
-    sku_id: str = Field(min_length=1)
-    order_qty: float = Field(gt=0.0)
-    order_created_at: datetime
-    customer_due_at: datetime
-    is_locked: bool = True
-
-    @model_validator(mode="after")
-    def _check_due_after_create(self) -> RollingDemandOrderRecord:
-        if self.customer_due_at < self.order_created_at:
-            raise ValueError("customer_due_at 不得早于 order_created_at")
-        return self
+STRATEGY_PRESETS: dict[SopStrategyPreset, dict[str, Any]] = {
+    "baseline_rigid": {
+        "label_zh": "策略 A · 现状刚性边界",
+        "allow_extra_shifts": False,
+        "allow_overtime": False,
+        "allow_subcontract": False,
+        "allow_overflow_warehouse": False,
+        "allow_spot_transport": False,
+    },
+    "prebuild_overflow": {
+        "label_zh": "策略 B · 淡季预生产 + 外租溢流仓",
+        "allow_extra_shifts": False,
+        "allow_overtime": False,
+        "allow_subcontract": False,
+        "allow_overflow_warehouse": True,
+        "allow_spot_transport": False,
+    },
+    "flex_capacity": {
+        "label_zh": "策略 C · 旺季增班加班 + 现货外协运力",
+        "allow_extra_shifts": True,
+        "allow_overtime": True,
+        "allow_subcontract": True,
+        "allow_overflow_warehouse": False,
+        "allow_spot_transport": True,
+    },
+    "mip_optimal": {
+        "label_zh": "策略 D · MIP 联合全局最优",
+        "allow_extra_shifts": True,
+        "allow_overtime": True,
+        "allow_subcontract": True,
+        "allow_overflow_warehouse": True,
+        "allow_spot_transport": True,
+    },
+}
 
 
-class OperationalSnapshot(BaseModel):
-    """运营级时点实态快照契约（自 engine/twin/snapshot.py 迁入，字段兼容）。"""
+@dataclass
+class SopPlanResult:
+    """单套 S&OP 18 个月产-仓-运联合优化结果包。"""
 
-    snapshot_id: str = Field(min_length=1)
-    as_of: datetime
-    horizon_weeks: int = Field(default=4, ge=1, le=12)
-    inventory: list[InventorySnapshotRecord] = Field(default_factory=list)
-    in_transit: list[InTransitShipmentRecord] = Field(default_factory=list)
-    wip_orders: list[WipOrderRecord] = Field(default_factory=list)
-    rolling_orders: list[RollingDemandOrderRecord] = Field(default_factory=list)
-    active_events: list[dict[str, Any]] = Field(default_factory=list)
-    notes: str = ""
+    case_id: str
+    scenario_id: str
+    strategy: SopStrategyPreset
+    strategy_label_zh: str
+    granularity: str
+    demand_version: str
+    solver_name: str
+    solver_status: str
+    elapsed_seconds: float
+    summary: dict[str, Any]
+    cost_breakdown_cny: dict[str, float]
+    production_load_df: pd.DataFrame
+    warehouse_load_df: pd.DataFrame
+    transport_load_df: pd.DataFrame
+    monthly_pnl_df: pd.DataFrame
+    warnings: list[str] = field(default_factory=list)
+    plan_production_df: pd.DataFrame = field(default_factory=pd.DataFrame)
+    plan_shipment_df: pd.DataFrame = field(default_factory=pd.DataFrame)
+    stability_metrics: dict[str, Any] = field(default_factory=dict)
+    diagnostics: list[dict[str, Any]] = field(default_factory=list)
+    iis_report: dict[str, Any] | None = None
+
+    def to_previous_baseline(self, plan_id: str = "locked_baseline") -> PreviousPlanBaseline:
+        """抽取当前求解的月度产线与厂际发运量，供下一滚动周期锁定与防抖动比对。"""
+        prod_map: dict[str, float] = {}
+        if not self.plan_production_df.empty:
+            for _, r in self.plan_production_df.iterrows():
+                prod_map[f"{r['line_id']}|{r['sku_id']}|{r['period_id']}"] = round(float(r["planned_qty"]), 4)
+        ship_map: dict[str, float] = {}
+        if not self.plan_shipment_df.empty:
+            for _, r in self.plan_shipment_df.iterrows():
+                ship_map[f"{r['origin_site_id']}|{r['dest_site_id']}|{r['sku_id']}|{r['period_id']}"] = round(
+                    float(r["planned_qty"]), 4
+                )
+        return PreviousPlanBaseline(
+            plan_id=plan_id,
+            production_qty=prod_map,
+            trunk_shipment_qty=ship_map,
+        )
+
+    def to_heatmap_records(self) -> list[dict[str, Any]]:
+        """合并产-仓-运三资源负荷表，生成前端 18 个月热力图标准行。"""
+        records: list[dict[str, Any]] = []
+        for _, r in self.production_load_df.iterrows():
+            records.append(
+                {
+                    "group": "PRODUCTION",
+                    "group_label": "生产产线",
+                    "entity_id": str(r["line_id"]),
+                    "parent_id": str(r["factory_id"]),
+                    "period_id": str(r["period_id"]),
+                    "utilization_ratio": float(r["utilization_ratio"]),
+                    "status_level": str(r["status_level"]),
+                    "metric_detail": {
+                        "base_cap_hours": float(r["base_cap_hours"]),
+                        "used_hours": float(r["used_hours"]),
+                        "extra_shifts": float(r["extra_shifts"]),
+                        "overtime_hours": float(r["overtime_hours"]),
+                        "subcontract_qty": float(r["subcontract_qty"]),
+                    },
+                }
+            )
+        for _, r in self.warehouse_load_df.iterrows():
+            records.append(
+                {
+                    "group": "WAREHOUSE",
+                    "group_label": "仓储库容",
+                    "entity_id": str(r["site_id"]),
+                    "parent_id": str(r["site_type"]),
+                    "period_id": str(r["period_id"]),
+                    "utilization_ratio": float(r["storage_utilization_ratio"]),
+                    "status_level": str(r["status_level"]),
+                    "metric_detail": {
+                        "own_capacity_pallets": float(r["own_capacity_pallets"]),
+                        "peak_stored_pallets": float(r["peak_stored_pallets"]),
+                        "overflow_rented_pallets": float(r["overflow_rented_pallets"]),
+                        "inbound_utilization": float(r["inbound_utilization_ratio"]),
+                        "outbound_utilization": float(r["outbound_utilization_ratio"]),
+                    },
+                }
+            )
+        for _, r in self.transport_load_df.iterrows():
+            records.append(
+                {
+                    "group": "TRANSPORT",
+                    "group_label": "物流运力",
+                    "entity_id": str(r["pool_id"]),
+                    "parent_id": str(r["scope"]),
+                    "period_id": str(r["period_id"]),
+                    "utilization_ratio": float(r["utilization_ratio"]),
+                    "status_level": str(r["status_level"]),
+                    "metric_detail": {
+                        "contract_cap_pallets": float(r["contract_cap_pallets"]),
+                        "contract_used_pallets": float(r["contract_used_pallets"]),
+                        "spot_used_pallets": float(r["spot_used_pallets"]),
+                    },
+                }
+            )
+        return records

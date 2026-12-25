@@ -438,9 +438,21 @@ def test_registry_is_single_source_of_markers() -> None:
         registry.INHERITED_POLICY_SOURCE,
     ):
         assert marker in registry.INVENTORY_VALUE_SOURCES
-    # 配置表刻意不登记为规范字段模型表，避免改变 tables-summary 与对象树契约
+    # NO-First Phase 2 / 2.0-a：库存策略配置表已补登记字段级规则；运行快照表仍不登记
     for name in NEW_TABLES:
-        assert not registry.has_table(name)
+        if name == "run_policy_snapshots":
+            assert not registry.has_table(name)
+        else:
+            assert registry.has_table(name)
+    assert registry.get_field("inventory_policy_extensions", "policy_type").enum == (
+        registry.INVENTORY_POLICY_TYPES
+    )
+    assert registry.get_field("inventory_policy_assignments", "scope").enum == (
+        registry.INVENTORY_ASSIGNMENT_SCOPES
+    )
+    assert registry.get_field("inventory_policy_extensions", "safety_stock_source").enum == (
+        registry.INVENTORY_VALUE_SOURCES
+    )
 
 
 def test_bundle_inputs_are_identical_before_and_after_migration(policy_db) -> None:

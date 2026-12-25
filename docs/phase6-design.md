@@ -1,5 +1,7 @@
 # Anylo 阶段 6 详细设计规格：运营级数字孪生（快照滚动预测、异常预警与对策推演）
 
+> **归档声明（2026-12-25）**：本文是阶段 6（运营级数字孪生）的历史设计记录，保留作参考，**不代表当前实现**。对应后端 `web/api/routers/twin.py`、脚本 `scripts/run_digital_twin.py` 与前端 `DigitalTwinPage.tsx` 已在 NO-First Phase 1 删除。当前架构与路线以 [`no-first-architecture-v2.md`](no-first-architecture-v2.md) 为准；本文不逐行重写。
+
 ## 修订记录
 
 | 版本 | 日期 | 作者 | 变更摘要 |

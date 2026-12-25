@@ -1,0 +1,84 @@
+{
+  "scenario": "infeasible",
+  "title": "不可行诊断",
+  "input": {
+    "periods": [
+      {
+        "index": 0,
+        "label": "P1",
+        "start_date": "2027-01-01",
+        "end_date": "2027-01-30"
+      }
+    ],
+    "nodes": [
+      {
+        "site_id": "CUST_1",
+        "site_type": "CUSTOMER",
+        "role": "sink"
+      }
+    ],
+    "arcs": [],
+    "skus": [
+      "SKU_A"
+    ],
+    "demands": [
+      {
+        "customer_id": "CUST_1",
+        "sku_id": "SKU_A",
+        "period": 0,
+        "qty": 10.0,
+        "penalty_per_unit": null,
+        "trace_ids": [
+          "D1"
+        ]
+      }
+    ],
+    "inventories": [],
+    "assumptions": [
+      "供给：入度为 0 的非需求站点视为供给源（无），期内供给无限且不含采购成本。",
+      "运输：按单件变动成本线性计价；最低收费 min_charge_cny 与整车趟次未建模（运力池属 NO-L1）。",
+      "时效：车道 transit_hours 未建模，期内发货即期内到货。",
+      "容量：车道与站点容量未建模。",
+      "需求：硬约束，不允许缺货。",
+      "持货：按期末库存计价，单件单期持货成本 = 年费率 × 货值 × 30 / 365；期初库存为沉没资产。",
+      "越库：CROSS_DOCK 站点按中转节点处理，允许持货并计持货成本，不强制零库存。"
+    ],
+    "warnings": [
+      "需求站点 CUST_1 无可用入向车道"
+    ]
+  },
+  "result": {
+    "status": "INFEASIBLE",
+    "solver": "GUROBI",
+    "is_mip": false,
+    "elapsed_seconds": 0.0,
+    "objective_total": 0.0,
+    "cost_breakdown": {},
+    "objective_check_delta": 0.0,
+    "modules": [],
+    "diagnostics": [
+      "模型不可行：已提取极小冲突子系统（IIS），以下约束与界限互相冲突。",
+      "- 需求站点 CUST_1 在 P1 的到达量与送达量一致（类别 SINK_BALANCE，期 P1，站点 CUST_1，SKU SKU_A，边界 EQ）",
+      "  建议：核对该站点的入向车道是否可供给该 SKU",
+      "- CUST_1 在 P1 对 SKU_A 的需求 10 件必须由送达量满足（类别 DEMAND，期 P1，站点 CUST_1，SKU SKU_A，边界 EQ）",
+      "  建议：补充可达该需求站点的供给或车道，或显式允许缺货并设置惩罚"
+    ],
+    "assumptions": [
+      "供给：入度为 0 的非需求站点视为供给源（无），期内供给无限且不含采购成本。",
+      "运输：按单件变动成本线性计价；最低收费 min_charge_cny 与整车趟次未建模（运力池属 NO-L1）。",
+      "时效：车道 transit_hours 未建模，期内发货即期内到货。",
+      "容量：车道与站点容量未建模。",
+      "需求：硬约束，不允许缺货。",
+      "持货：按期末库存计价，单件单期持货成本 = 年费率 × 货值 × 30 / 365；期初库存为沉没资产。",
+      "越库：CROSS_DOCK 站点按中转节点处理，允许持货并计持货成本，不强制零库存。"
+    ],
+    "warnings": [
+      "需求站点 CUST_1 无可用入向车道"
+    ],
+    "input_fingerprint": "1abfd3858701702e3d1ff063f10b1abd1fe1107709bb5f19eb203c484a4c875f",
+    "config_fingerprint": "5a81785a06d944c28f5a243efdd100b1eb5bafa8b62276e1823f1bb27fcb7a26",
+    "output_fingerprint": "339ab68d71a9c8111b51bbab8077d7c6ee0236f2d88edef963e807214a4735f6",
+    "kpi_publishable": false,
+    "table_rows": {}
+  }
+}

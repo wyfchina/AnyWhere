@@ -1,0 +1,586 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="9" skipped="0" tests="37" time="110.334" timestamp="2026-12-26T05:07:20.437274+08:00" hostname="WIN-DVIPDMVBVN8"><testcase classname="tests.test_m_s1_sop_18m" name="test_sandbox_backward_compatible_sop_and_compare" time="5.358" /><testcase classname="tests.test_m_s1_sop_18m" name="test_hetero_sop_strategies_conflict_and_hybrid_granularity" time="0.152"><failure message="ValueError: 车道 LN_1 的 rate_type=PER_TRIP 不在 NO-L0 支持范围（PER_KG_WITH_MIN / FIXED_PER_TRIP / DISTANCE_AND_FIXED）">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1474/test_hetero_sop_strategies_con0')
+
+    def test_hetero_sop_strategies_conflict_and_hybrid_granularity(tmp_path: Path) -&gt; None:
+        """高冲突季节性案例：验证策略 A/B/C/D 显著分化及近周远月双粒度一致性。"""
+        cdir = _build_hetero_sop_case(tmp_path)
+        bundle = load_case_scenario(cdir, "baseline")
+        pkg = build_sop_data_package(bundle, horizon_months=18, demand_version="CONSENSUS")
+        assert pkg.derived_tables == []
+    
+&gt;       cmp_df, results = compare_sop_strategies(bundle, horizon_months=18, granularity="monthly_18", sop_package=pkg)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_m_s1_sop_18m.py:174: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+engine\sop\no_adapter.py:2189: in compare_sop_strategies_via_no
+    res = solve_sop_plan_via_no(
+engine\sop\no_adapter.py:1867: in solve_sop_plan_via_no
+    model_input = compile_no_model_input(view, no_config, periods=periods)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+engine\no\compiler.py:81: in compile_no_model_input
+    arcs = _build_arcs(frames["transport_lanes"], site_types, demand_sites, products, skus, warnings)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+engine\no\compiler.py:474: in _build_arcs
+    costs = tuple(
+engine\no\compiler.py:475: in &lt;genexpr&gt;
+    (sku, _lane_unit_cost(row, lane_id, rate_type, products[sku][0])) for sku in skus
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+row = Pandas(lane_id='LN_1', origin_site_id='FAC_EAST', dest_site_id='HUB_CENT', transport_mode='FTL', vehicle_type='TRUCK_1....0, fixed_trip_cost_cny=1200.0, rate_per_km_cny=3.0, rate_per_kg_cny=0.05, transit_hours=8.0, cutoff_time_hhmm='17:00')
+lane_id = 'LN_1', rate_type = 'PER_TRIP', weight = 10.0
+
+    def _lane_unit_cost(row: Any, lane_id: str, rate_type: str, weight: float) -&gt; float:
+        field_prefix = f"transport_lanes[{lane_id}]"
+        rate_per_kg = _float_or_none(getattr(row, "rate_per_kg_cny", None), f"{field_prefix}.rate_per_kg_cny")
+        fixed = _float_or_none(getattr(row, "fixed_trip_cost_cny", None), f"{field_prefix}.fixed_trip_cost_cny")
+        rate_per_km = _float_or_none(getattr(row, "rate_per_km_cny", None), f"{field_prefix}.rate_per_km_cny")
+        distance = _float_or_none(getattr(row, "distance_km", None), f"{field_prefix}.distance_km")
+        capacity = _float_or_none(getattr(row, "capacity_weight_kg", None), f"{field_prefix}.capacity_weight_kg")
+    
+        if rate_type == "PER_KG_WITH_MIN":
+            if rate_per_kg is None:
+                raise ValueError(f"车道 {lane_id} 为 PER_KG_WITH_MIN，但缺少 rate_per_kg_cny")
+            cost = rate_per_kg * weight
+        elif rate_type in ("FIXED_PER_TRIP", "DISTANCE_AND_FIXED"):
+            if capacity is None or capacity &lt;= 0:
+                raise ValueError(
+                    f"车道 {lane_id} 为 {rate_type}，需 capacity_weight_kg &gt; 0 才能折算单件成本"
+                )
+            if rate_type == "FIXED_PER_TRIP":
+                if fixed is None:
+                    raise ValueError(f"车道 {lane_id} 为 FIXED_PER_TRIP，但缺少 fixed_trip_cost_cny")
+                cost = fixed * weight / capacity
+            else:
+                if fixed is None or rate_per_km is None or distance is None:
+                    raise ValueError(
+                        f"车道 {lane_id} 为 DISTANCE_AND_FIXED，需同时提供 fixed_trip_cost_cny、"
+                        "rate_per_km_cny 与 distance_km"
+                    )
+                cost = (fixed + rate_per_km * distance) * weight / capacity
+        else:
+&gt;           raise ValueError(
+                f"车道 {lane_id} 的 rate_type={rate_type} 不在 NO-L0 支持范围"
+                f"（{' / '.join(_SUPPORTED_RATE_TYPES)}）"
+            )
+E           ValueError: 车道 LN_1 的 rate_type=PER_TRIP 不在 NO-L0 支持范围（PER_KG_WITH_MIN / FIXED_PER_TRIP / DISTANCE_AND_FIXED）
+
+engine\no\compiler.py:527: ValueError</failure></testcase><testcase classname="tests.test_m_s1_sop_18m" name="test_alx_no_and_gfa_exporters_ooxml_and_no_template_leak" time="1.825" /><testcase classname="tests.test_m_s2_sop_alx_calibration" name="test_parse_real_alx_no_and_reconcile_mode_a_vs_b" time="2.637" /><testcase classname="tests.test_m_s2_sop_alx_calibration" name="test_representative_week_calibration_propagation" time="0.091"><failure message="ValueError: 车道 LN_1 的 rate_type=PER_TRIP 不在 NO-L0 支持范围（PER_KG_WITH_MIN / FIXED_PER_TRIP / DISTANCE_AND_FIXED）">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1474/test_representative_week_calib0')
+
+    def test_representative_week_calibration_propagation(tmp_path: Path) -&gt; None:
+        """验证代表周车间换型损耗与末端队列标定可定量传导至 18 个月 S&amp;OP 模型。"""
+        cdir = _build_hetero_sop_case(tmp_path)
+        bundle = load_case_scenario(cdir, "baseline")
+        # 注入跨 SKU 换型损耗与极重换型矩阵，验证标定后有效产能系数下降并影响 18 月成本
+        heavy_cm = bundle.changeover_matrix.copy()
+        heavy_cm["changeover_minutes"] = 480.0
+        heavy_bundle = replace(bundle, changeover_matrix=heavy_cm)
+    
+&gt;       cal = run_representative_week_calibration(heavy_bundle, demand_version="CONSENSUS", horizon_months=18)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_m_s2_sop_alx_calibration.py:68: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+engine\sop\calibrator.py:621: in run_representative_week_calibration
+    before_res = solve_sop_plan_via_no(
+engine\sop\no_adapter.py:1867: in solve_sop_plan_via_no
+    model_input = compile_no_model_input(view, no_config, periods=periods)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+engine\no\compiler.py:81: in compile_no_model_input
+    arcs = _build_arcs(frames["transport_lanes"], site_types, demand_sites, products, skus, warnings)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+engine\no\compiler.py:474: in _build_arcs
+    costs = tuple(
+engine\no\compiler.py:475: in &lt;genexpr&gt;
+    (sku, _lane_unit_cost(row, lane_id, rate_type, products[sku][0])) for sku in skus
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+row = Pandas(lane_id='LN_1', origin_site_id='FAC_EAST', dest_site_id='HUB_CENT', transport_mode='FTL', vehicle_type='TRUCK_1....0, fixed_trip_cost_cny=1200.0, rate_per_km_cny=3.0, rate_per_kg_cny=0.05, transit_hours=8.0, cutoff_time_hhmm='17:00')
+lane_id = 'LN_1', rate_type = 'PER_TRIP', weight = 10.0
+
+    def _lane_unit_cost(row: Any, lane_id: str, rate_type: str, weight: float) -&gt; float:
+        field_prefix = f"transport_lanes[{lane_id}]"
+        rate_per_kg = _float_or_none(getattr(row, "rate_per_kg_cny", None), f"{field_prefix}.rate_per_kg_cny")
+        fixed = _float_or_none(getattr(row, "fixed_trip_cost_cny", None), f"{field_prefix}.fixed_trip_cost_cny")
+        rate_per_km = _float_or_none(getattr(row, "rate_per_km_cny", None), f"{field_prefix}.rate_per_km_cny")
+        distance = _float_or_none(getattr(row, "distance_km", None), f"{field_prefix}.distance_km")
+        capacity = _float_or_none(getattr(row, "capacity_weight_kg", None), f"{field_prefix}.capacity_weight_kg")
+    
+        if rate_type == "PER_KG_WITH_MIN":
+            if rate_per_kg is None:
+                raise ValueError(f"车道 {lane_id} 为 PER_KG_WITH_MIN，但缺少 rate_per_kg_cny")
+            cost = rate_per_kg * weight
+        elif rate_type in ("FIXED_PER_TRIP", "DISTANCE_AND_FIXED"):
+            if capacity is None or capacity &lt;= 0:
+                raise ValueError(
+                    f"车道 {lane_id} 为 {rate_type}，需 capacity_weight_kg &gt; 0 才能折算单件成本"
+                )
+            if rate_type == "FIXED_PER_TRIP":
+                if fixed is None:
+                    raise ValueError(f"车道 {lane_id} 为 FIXED_PER_TRIP，但缺少 fixed_trip_cost_cny")
+                cost = fixed * weight / capacity
+            else:
+                if fixed is None or rate_per_km is None or distance is None:
+                    raise ValueError(
+                        f"车道 {lane_id} 为 DISTANCE_AND_FIXED，需同时提供 fixed_trip_cost_cny、"
+                        "rate_per_km_cny 与 distance_km"
+                    )
+                cost = (fixed + rate_per_km * distance) * weight / capacity
+        else:
+&gt;           raise ValueError(
+                f"车道 {lane_id} 的 rate_type={rate_type} 不在 NO-L0 支持范围"
+                f"（{' / '.join(_SUPPORTED_RATE_TYPES)}）"
+            )
+E           ValueError: 车道 LN_1 的 rate_type=PER_TRIP 不在 NO-L0 支持范围（PER_KG_WITH_MIN / FIXED_PER_TRIP / DISTANCE_AND_FIXED）
+
+engine\no\compiler.py:527: ValueError</failure></testcase><testcase classname="tests.test_m_s2_sop_alx_calibration" name="test_monthly_snapshot_rolling_sop" time="0.092"><failure message="ValueError: 车道 LN_1 的 rate_type=PER_TRIP 不在 NO-L0 支持范围（PER_KG_WITH_MIN / FIXED_PER_TRIP / DISTANCE_AND_FIXED）">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1474/test_monthly_snapshot_rolling_0')
+
+    def test_monthly_snapshot_rolling_sop(tmp_path: Path) -&gt; None:
+        """验证月末实态快照（低库存覆写 + 新基准月）正确滚动推动 S&amp;OP 18 月规划。"""
+        cdir = _build_hetero_sop_case(tmp_path)
+        bundle = load_case_scenario(cdir, "baseline")
+        snap = OperationalSnapshot(
+            snapshot_id="SOP_M02_CLOSE",
+            as_of=datetime(2027, 2, 1, 0, 0, 0),
+            horizon_weeks=4,
+            inventory=[InventorySnapshotRecord(site_id="HUB_CENT", sku_id="FG_PRO", on_hand_qty=20.0)],
+        )
+        r_bundle, r_pkg, meta = apply_monthly_snapshot_to_sop(bundle, snap, horizon_months=18)
+        assert meta["overwritten_inventory_rows"] == 1
+        assert r_pkg.periods_monthly[0].start_at.month == 2
+        hub_init = float(
+            r_bundle.inventory_policies.loc[
+                (r_bundle.inventory_policies["facility_id"] == "HUB_CENT")
+                &amp; (r_bundle.inventory_policies["sku_id"] == "FG_PRO"),
+                "initial_on_hand",
+            ].iloc[0]
+        )
+        assert hub_init == 20.0
+&gt;       res = solve_sop_plan(r_bundle, SopRunConfig(strategy="mip_optimal"), sop_package=r_pkg)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_m_s2_sop_alx_calibration.py:108: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+engine\sop\no_adapter.py:1867: in solve_sop_plan_via_no
+    model_input = compile_no_model_input(view, no_config, periods=periods)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+engine\no\compiler.py:81: in compile_no_model_input
+    arcs = _build_arcs(frames["transport_lanes"], site_types, demand_sites, products, skus, warnings)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+engine\no\compiler.py:474: in _build_arcs
+    costs = tuple(
+engine\no\compiler.py:475: in &lt;genexpr&gt;
+    (sku, _lane_unit_cost(row, lane_id, rate_type, products[sku][0])) for sku in skus
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+row = Pandas(lane_id='LN_1', origin_site_id='FAC_EAST', dest_site_id='HUB_CENT', transport_mode='FTL', vehicle_type='TRUCK_1....0, fixed_trip_cost_cny=1200.0, rate_per_km_cny=3.0, rate_per_kg_cny=0.05, transit_hours=8.0, cutoff_time_hhmm='17:00')
+lane_id = 'LN_1', rate_type = 'PER_TRIP', weight = 10.0
+
+    def _lane_unit_cost(row: Any, lane_id: str, rate_type: str, weight: float) -&gt; float:
+        field_prefix = f"transport_lanes[{lane_id}]"
+        rate_per_kg = _float_or_none(getattr(row, "rate_per_kg_cny", None), f"{field_prefix}.rate_per_kg_cny")
+        fixed = _float_or_none(getattr(row, "fixed_trip_cost_cny", None), f"{field_prefix}.fixed_trip_cost_cny")
+        rate_per_km = _float_or_none(getattr(row, "rate_per_km_cny", None), f"{field_prefix}.rate_per_km_cny")
+        distance = _float_or_none(getattr(row, "distance_km", None), f"{field_prefix}.distance_km")
+        capacity = _float_or_none(getattr(row, "capacity_weight_kg", None), f"{field_prefix}.capacity_weight_kg")
+    
+        if rate_type == "PER_KG_WITH_MIN":
+            if rate_per_kg is None:
+                raise ValueError(f"车道 {lane_id} 为 PER_KG_WITH_MIN，但缺少 rate_per_kg_cny")
+            cost = rate_per_kg * weight
+        elif rate_type in ("FIXED_PER_TRIP", "DISTANCE_AND_FIXED"):
+            if capacity is None or capacity &lt;= 0:
+                raise ValueError(
+                    f"车道 {lane_id} 为 {rate_type}，需 capacity_weight_kg &gt; 0 才能折算单件成本"
+                )
+            if rate_type == "FIXED_PER_TRIP":
+                if fixed is None:
+                    raise ValueError(f"车道 {lane_id} 为 FIXED_PER_TRIP，但缺少 fixed_trip_cost_cny")
+                cost = fixed * weight / capacity
+            else:
+                if fixed is None or rate_per_km is None or distance is None:
+                    raise ValueError(
+                        f"车道 {lane_id} 为 DISTANCE_AND_FIXED，需同时提供 fixed_trip_cost_cny、"
+                        "rate_per_km_cny 与 distance_km"
+                    )
+                cost = (fixed + rate_per_km * distance) * weight / capacity
+        else:
+&gt;           raise ValueError(
+                f"车道 {lane_id} 的 rate_type={rate_type} 不在 NO-L0 支持范围"
+                f"（{' / '.join(_SUPPORTED_RATE_TYPES)}）"
+            )
+E           ValueError: 车道 LN_1 的 rate_type=PER_TRIP 不在 NO-L0 支持范围（PER_KG_WITH_MIN / FIXED_PER_TRIP / DISTANCE_AND_FIXED）
+
+engine\no\compiler.py:527: ValueError</failure></testcase><testcase classname="tests.test_m_s2_sop_alx_calibration" name="test_fastapi_sop_endpoints_end_to_end" time="17.323" /><testcase classname="tests.test_m_s4_erp_tactical_loop" name="test_sql_and_file_erp_connectors_plus_circuit_breaker" time="0.176" /><testcase classname="tests.test_m_s4_erp_tactical_loop" name="test_frozen_zone_anti_churn_and_infeasible_chinese_diagnostics" time="4.179"><failure message="ValueError: 车道 LN_1 的 rate_type=PER_TRIP 不在 NO-L0 支持范围（PER_KG_WITH_MIN / FIXED_PER_TRIP / DISTANCE_AND_FIXED）">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1474/test_frozen_zone_anti_churn_an0')
+
+    def test_frozen_zone_anti_churn_and_infeasible_chinese_diagnostics(tmp_path: Path) -&gt; None:
+        """验证冻结期锁死、防抖动显著降低滚动改排率，以及硬冲突不崩溃并输出中文诊断。"""
+        bundle = load_case_scenario(SANDBOX_CASE, "baseline")
+    
+        # 1. 上期批准基线（CONSENSUS）
+        res_prev = solve_sop_plan(
+            bundle,
+            config=SopRunConfig(horizon_months=18, demand_version="CONSENSUS", strategy="mip_optimal"),
+        )
+        prev_base = res_prev.to_previous_baseline("CONSENSUS_M00")
+    
+        # 2. 下期需求切为 UPSIDE_15：无冻结无防抖 vs 冻结前2月 + 强防抖惩罚
+        pkg_up = build_sop_data_package(bundle, horizon_months=18, demand_version="UPSIDE_15")
+        res_free = solve_sop_plan(
+            bundle,
+            config=SopRunConfig(
+                horizon_months=18,
+                demand_version="UPSIDE_15",
+                strategy="mip_optimal",
+                previous_plan_baseline=prev_base,
+                frozen_months=0,
+                churn_penalty_cny_per_unit=0.0,
+            ),
+            sop_package=pkg_up,
+        )
+        res_stable = solve_sop_plan(
+            bundle,
+            config=SopRunConfig(
+                horizon_months=18,
+                demand_version="UPSIDE_15",
+                strategy="mip_optimal",
+                previous_plan_baseline=prev_base,
+                frozen_months=2,
+                slushy_months=3,
+                churn_penalty_cny_per_unit=80.0,
+            ),
+            sop_package=pkg_up,
+        )
+        assert res_stable.stability_metrics["frozen_lock_adherence_pct"] &gt;= 99.5
+        assert res_stable.stability_metrics["prod_churn_qty"] &lt;= res_free.stability_metrics["prod_churn_qty"]
+    
+        # 3. 人为注入超过产线极限工时的锁定工单：不应报 INFEASIBLE 崩溃，而应精准产出中文诊断
+        cdir = _build_hetero_sop_case(tmp_path / "hetero_diag")
+        h_bundle = load_case_scenario(cdir, "baseline")
+&gt;       res_diag = solve_sop_plan(
+            h_bundle,
+            config=SopRunConfig(
+                horizon_months=18,
+                demand_version="CONSENSUS",
+                strategy="mip_optimal",
+                firm_work_orders=[
+                    FirmWorkOrderLock(line_id="L_EAST_1", sku_id="FG_PRO", period_id="M01", firm_qty=80000.0)
+                ],
+            ),
+        )
+
+tests\test_m_s4_erp_tactical_loop.py:187: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+engine\sop\no_adapter.py:1867: in solve_sop_plan_via_no
+    model_input = compile_no_model_input(view, no_config, periods=periods)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+engine\no\compiler.py:81: in compile_no_model_input
+    arcs = _build_arcs(frames["transport_lanes"], site_types, demand_sites, products, skus, warnings)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+engine\no\compiler.py:474: in _build_arcs
+    costs = tuple(
+engine\no\compiler.py:475: in &lt;genexpr&gt;
+    (sku, _lane_unit_cost(row, lane_id, rate_type, products[sku][0])) for sku in skus
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+row = Pandas(lane_id='LN_1', origin_site_id='FAC_EAST', dest_site_id='HUB_CENT', transport_mode='FTL', vehicle_type='TRUCK_1....0, fixed_trip_cost_cny=1200.0, rate_per_km_cny=3.0, rate_per_kg_cny=0.05, transit_hours=8.0, cutoff_time_hhmm='17:00')
+lane_id = 'LN_1', rate_type = 'PER_TRIP', weight = 10.0
+
+    def _lane_unit_cost(row: Any, lane_id: str, rate_type: str, weight: float) -&gt; float:
+        field_prefix = f"transport_lanes[{lane_id}]"
+        rate_per_kg = _float_or_none(getattr(row, "rate_per_kg_cny", None), f"{field_prefix}.rate_per_kg_cny")
+        fixed = _float_or_none(getattr(row, "fixed_trip_cost_cny", None), f"{field_prefix}.fixed_trip_cost_cny")
+        rate_per_km = _float_or_none(getattr(row, "rate_per_km_cny", None), f"{field_prefix}.rate_per_km_cny")
+        distance = _float_or_none(getattr(row, "distance_km", None), f"{field_prefix}.distance_km")
+        capacity = _float_or_none(getattr(row, "capacity_weight_kg", None), f"{field_prefix}.capacity_weight_kg")
+    
+        if rate_type == "PER_KG_WITH_MIN":
+            if rate_per_kg is None:
+                raise ValueError(f"车道 {lane_id} 为 PER_KG_WITH_MIN，但缺少 rate_per_kg_cny")
+            cost = rate_per_kg * weight
+        elif rate_type in ("FIXED_PER_TRIP", "DISTANCE_AND_FIXED"):
+            if capacity is None or capacity &lt;= 0:
+                raise ValueError(
+                    f"车道 {lane_id} 为 {rate_type}，需 capacity_weight_kg &gt; 0 才能折算单件成本"
+                )
+            if rate_type == "FIXED_PER_TRIP":
+                if fixed is None:
+                    raise ValueError(f"车道 {lane_id} 为 FIXED_PER_TRIP，但缺少 fixed_trip_cost_cny")
+                cost = fixed * weight / capacity
+            else:
+                if fixed is None or rate_per_km is None or distance is None:
+                    raise ValueError(
+                        f"车道 {lane_id} 为 DISTANCE_AND_FIXED，需同时提供 fixed_trip_cost_cny、"
+                        "rate_per_km_cny 与 distance_km"
+                    )
+                cost = (fixed + rate_per_km * distance) * weight / capacity
+        else:
+&gt;           raise ValueError(
+                f"车道 {lane_id} 的 rate_type={rate_type} 不在 NO-L0 支持范围"
+                f"（{' / '.join(_SUPPORTED_RATE_TYPES)}）"
+            )
+E           ValueError: 车道 LN_1 的 rate_type=PER_TRIP 不在 NO-L0 支持范围（PER_KG_WITH_MIN / FIXED_PER_TRIP / DISTANCE_AND_FIXED）
+
+engine\no\compiler.py:527: ValueError</failure></testcase><testcase classname="tests.test_m_s4_erp_tactical_loop" name="test_plan_vs_actual_export_and_fastapi_s4_endpoints" time="8.664" /><testcase classname="tests.test_blackbox_invariants" name="test_sop_closed_form_hand_calculated_optimum" time="0.019" /><testcase classname="tests.test_blackbox_invariants" name="test_sop_material_and_capacity_conservation" time="0.026" /><testcase classname="tests.test_blackbox_invariants" name="test_sop_monotonicity_cost_spike_switches_route" time="0.040" /><testcase classname="tests.test_blackbox_invariants" name="test_sop_monotonicity_capacity_halving_and_diagnostics" time="0.020" /><testcase classname="tests.test_blackbox_invariants" name="test_fast_loop_conservation_and_safety_stock_monotonicity" time="0.308" /><testcase classname="tests.test_blackbox_invariants" name="test_online_table_editor_api_validation_persistence_and_sync_protection" time="3.021" /><testcase classname="tests.test_graph_edges_universality" name="test_graph_edge_contracts_deny_by_default_and_legacy_deprecation" time="0.471" /><testcase classname="tests.test_graph_edges_universality" name="test_100x12_enterprise_network_sop_solve_performance_and_constraints" time="23.317"><failure message="AssertionError: assert 22.891 &lt; 15.0&#10; +  where 22.891 = SopPlanResult(case_id='enterprise_100x12', scenario_id='enterprise_100x12_baseline', strategy='mip_optimal', strategy_...U_01, SKU_02）。', 'suggested_actions_zh': ['对独家原料提前建立安全库存缓冲并启动备选供应商技术认证；', '对单厂专属成品制定错峰维保与淡季预生产预案。']}], iis_report=None).elapsed_seconds">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1474/test_100x12_enterprise_network0')
+
+    def test_100x12_enterprise_network_sop_solve_performance_and_constraints(tmp_path: Path) -&gt; None:
+        """100 供应商（3 SOLE + 97 互备）× 12 工厂（专属 + 互备）× 3 DC × 12 客户 18 个月全链路压测。"""
+        cdir = generate_network_100x12_case(tmp_path / "enterprise_100x12", seed=42)
+        bundle = load_case_scenario(cdir, "baseline")
+    
+        assert (bundle.sites["site_type"] == "SUPPLIER").sum() == 100
+        assert (bundle.sites["site_type"] == "FACTORY").sum() == 12
+        assert (bundle.sites["site_type"] == "DC").sum() == 3
+        assert (bundle.sites["site_type"] == "CUSTOMER").sum() == 12
+        assert len({str(x) for x in bundle.supply_edges.loc[bundle.supply_edges["role"] == "SOLE", "supplier_id"]}) == 3
+    
+        pkg = build_sop_data_package(bundle, horizon_months=18, demand_version="CONSENSUS")
+        gate = run_erp_circuit_breaker(bundle, sop_package=pkg)
+        assert gate.passed is True
+        assert any(v.rule_id == "ERP_SINGLE_SOURCE_RISK" for v in gate.violations)
+    
+        res = solve_sop_plan(
+            bundle,
+            config=SopRunConfig(horizon_months=18, granularity="monthly_18", strategy="mip_optimal"),
+            sop_package=pkg,
+        )
+        assert res.solver_status in ("OPTIMAL", "FEASIBLE")
+&gt;       assert res.elapsed_seconds &lt; 15.0
+E       AssertionError: assert 22.891 &lt; 15.0
+E        +  where 22.891 = SopPlanResult(case_id='enterprise_100x12', scenario_id='enterprise_100x12_baseline', strategy='mip_optimal', strategy_...U_01, SKU_02）。', 'suggested_actions_zh': ['对独家原料提前建立安全库存缓冲并启动备选供应商技术认证；', '对单厂专属成品制定错峰维保与淡季预生产预案。']}], iis_report=None).elapsed_seconds
+
+tests\test_graph_edges_universality.py:135: AssertionError</failure></testcase><testcase classname="tests.test_graph_edges_universality" name="test_sop_constraint_hooks_moq_and_single_source" time="0.472" /><testcase classname="tests.test_graph_edges_universality" name="test_100x12_sparse_alx_no_and_sim_export" time="3.937" /><testcase classname="tests.test_project_templates" name="test_project_templates_create_run_and_safe_cleanup" time="3.696" /><testcase classname="tests.test_solver_backends_and_iis" name="test_probe_available_solvers_and_cross_solver_equivalence" time="0.018"><failure message="ValueError: 车道 L_SUP_FC 的 rate_type=PER_KM 不在 NO-L0 支持范围（PER_KG_WITH_MIN / FIXED_PER_TRIP / DISTANCE_AND_FIXED）">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1474/test_probe_available_solvers_a0')
+
+    def test_probe_available_solvers_and_cross_solver_equivalence(tmp_path: Path) -&gt; None:
+        """校验求解器探针及 Gurobi / HiGHS / CBC 在解析手算案例与沙盘案例上的最优解一致性。"""
+        solvers = probe_available_solvers(force_refresh=True)
+        by_id = {s["id"]: s for s in solvers}
+        assert by_id["GUROBI"]["available"] is True
+        assert by_id["HIGHS"]["available"] is True
+        assert by_id["CBC"]["available"] is True
+        assert "CPLEX" not in by_id
+    
+        # 1. 3节点×2周期手算精确解跨求解器核验（解析最优总成本 19,640.0 元）
+        cf_bundle, cf_pkg = _build_micro_3node_2period_bundle(tmp_path / "cf_case")
+        for backend in ("GUROBI", "HIGHS", "CBC"):
+&gt;           res = solve_sop_plan(
+                cf_bundle,
+                config=SopRunConfig(
+                    horizon_months=2,
+                    granularity="monthly_18",
+                    demand_version="CONSENSUS",
+                    strategy="mip_optimal",
+                    solver_preference=backend,
+                ),
+                sop_package=cf_pkg,
+            )
+
+tests\test_solver_backends_and_iis.py:41: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+engine\sop\no_adapter.py:1867: in solve_sop_plan_via_no
+    model_input = compile_no_model_input(view, no_config, periods=periods)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+engine\no\compiler.py:81: in compile_no_model_input
+    arcs = _build_arcs(frames["transport_lanes"], site_types, demand_sites, products, skus, warnings)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+engine\no\compiler.py:474: in _build_arcs
+    costs = tuple(
+engine\no\compiler.py:475: in &lt;genexpr&gt;
+    (sku, _lane_unit_cost(row, lane_id, rate_type, products[sku][0])) for sku in skus
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+row = Pandas(lane_id='L_SUP_FC', origin_site_id='SUP_A', dest_site_id='FAC_CHEAP', transport_mode='FTL', vehicle_type='TRUCK...ny=0.0, fixed_trip_cost_cny=0.0, rate_per_km_cny=0.5, rate_per_kg_cny=0.0, transit_hours=2.0, cutoff_time_hhmm='18:00')
+lane_id = 'L_SUP_FC', rate_type = 'PER_KM', weight = 1.0
+
+    def _lane_unit_cost(row: Any, lane_id: str, rate_type: str, weight: float) -&gt; float:
+        field_prefix = f"transport_lanes[{lane_id}]"
+        rate_per_kg = _float_or_none(getattr(row, "rate_per_kg_cny", None), f"{field_prefix}.rate_per_kg_cny")
+        fixed = _float_or_none(getattr(row, "fixed_trip_cost_cny", None), f"{field_prefix}.fixed_trip_cost_cny")
+        rate_per_km = _float_or_none(getattr(row, "rate_per_km_cny", None), f"{field_prefix}.rate_per_km_cny")
+        distance = _float_or_none(getattr(row, "distance_km", None), f"{field_prefix}.distance_km")
+        capacity = _float_or_none(getattr(row, "capacity_weight_kg", None), f"{field_prefix}.capacity_weight_kg")
+    
+        if rate_type == "PER_KG_WITH_MIN":
+            if rate_per_kg is None:
+                raise ValueError(f"车道 {lane_id} 为 PER_KG_WITH_MIN，但缺少 rate_per_kg_cny")
+            cost = rate_per_kg * weight
+        elif rate_type in ("FIXED_PER_TRIP", "DISTANCE_AND_FIXED"):
+            if capacity is None or capacity &lt;= 0:
+                raise ValueError(
+                    f"车道 {lane_id} 为 {rate_type}，需 capacity_weight_kg &gt; 0 才能折算单件成本"
+                )
+            if rate_type == "FIXED_PER_TRIP":
+                if fixed is None:
+                    raise ValueError(f"车道 {lane_id} 为 FIXED_PER_TRIP，但缺少 fixed_trip_cost_cny")
+                cost = fixed * weight / capacity
+            else:
+                if fixed is None or rate_per_km is None or distance is None:
+                    raise ValueError(
+                        f"车道 {lane_id} 为 DISTANCE_AND_FIXED，需同时提供 fixed_trip_cost_cny、"
+                        "rate_per_km_cny 与 distance_km"
+                    )
+                cost = (fixed + rate_per_km * distance) * weight / capacity
+        else:
+&gt;           raise ValueError(
+                f"车道 {lane_id} 的 rate_type={rate_type} 不在 NO-L0 支持范围"
+                f"（{' / '.join(_SUPPORTED_RATE_TYPES)}）"
+            )
+E           ValueError: 车道 L_SUP_FC 的 rate_type=PER_KM 不在 NO-L0 支持范围（PER_KG_WITH_MIN / FIXED_PER_TRIP / DISTANCE_AND_FIXED）
+
+engine\no\compiler.py:527: ValueError</failure></testcase><testcase classname="tests.test_solver_backends_and_iis" name="test_gurobi_native_iis_chinese_diagnostics" time="0.541"><failure message="assert False&#10; +  where False = any(&lt;generator object test_gurobi_native_iis_chinese_diagnostics.&lt;locals&gt;.&lt;genexpr&gt; at 0x000001DBA78EEB20&gt;)">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1474/test_gurobi_native_iis_chinese0')
+
+    def test_gurobi_native_iis_chinese_diagnostics(tmp_path: Path) -&gt; None:
+        """验证 Gurobi 原生 IIS 对锁单超产能、份额超100%、刚性策略全额履约 3 类硬冲突的中文定位。"""
+        sb_bundle = load_case_scenario(SANDBOX_CASE, "baseline")
+        pkg = build_sop_data_package(sb_bundle, horizon_months=6, demand_version="CONSENSUS")
+    
+        # 1. 硬锁定工单远超产线极限可用工时
+        res_firm = solve_sop_plan(
+            sb_bundle,
+            config=SopRunConfig(
+                horizon_months=6,
+                demand_version="CONSENSUS",
+                strategy="baseline_rigid",
+                solver_preference="GUROBI",
+                strict_hard_constraints=True,
+                firm_work_orders=[
+                    FirmWorkOrderLock(
+                        line_id="LINE_SZ_1",
+                        sku_id="SKU_A1",
+                        period_id="M01",
+                        firm_qty=999_999.0,
+                        hard_lock=True,
+                    )
+                ],
+            ),
+            sop_package=pkg,
+        )
+        assert res_firm.solver_status == "INFEASIBLE"
+        assert res_firm.iis_report is not None
+        assert res_firm.iis_report["has_iis"] is True
+        assert res_firm.iis_report["method"] == "GUROBI_NATIVE_IIS"
+&gt;       assert any(
+            c in res_firm.iis_report["root_cause_categories"]
+            for c in ("FIRM_WORK_ORDER", "LINE_CAPACITY")
+        )
+E       assert False
+E        +  where False = any(&lt;generator object test_gurobi_native_iis_chinese_diagnostics.&lt;locals&gt;.&lt;genexpr&gt; at 0x000001DBA78EEB20&gt;)
+
+tests\test_solver_backends_and_iis.py:132: AssertionError</failure></testcase><testcase classname="tests.test_solver_backends_and_iis" name="test_open_source_farkas_deletion_iis_fallback" time="10.504"><failure message="assert 10.016 &lt; 5.0">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1474/test_open_source_farkas_deleti0')
+
+    def test_open_source_farkas_deletion_iis_fallback(tmp_path: Path) -&gt; None:
+        """验证无商业求解器时 HiGHS / CBC 均可通过弹性 Farkas + 删减过滤精确定位中文 IIS。"""
+        sb_bundle = load_case_scenario(SANDBOX_CASE, "baseline")
+        pkg = build_sop_data_package(sb_bundle, horizon_months=6, demand_version="CONSENSUS")
+        share_bundle, share_pkg = _make_share_conflict_bundle(tmp_path)
+    
+        for backend in ("HIGHS", "CBC"):
+            res_firm = solve_sop_plan(
+                sb_bundle,
+                config=SopRunConfig(
+                    horizon_months=6,
+                    demand_version="CONSENSUS",
+                    strategy="baseline_rigid",
+                    solver_preference=backend,
+                    strict_hard_constraints=True,
+                    firm_work_orders=[
+                        FirmWorkOrderLock(
+                            line_id="LINE_SZ_1",
+                            sku_id="SKU_A1",
+                            period_id="M01",
+                            firm_qty=999_999.0,
+                            hard_lock=True,
+                        )
+                    ],
+                ),
+                sop_package=pkg,
+            )
+            assert res_firm.solver_status == "INFEASIBLE"
+            assert res_firm.iis_report is not None
+            assert res_firm.iis_report["has_iis"] is True
+            assert res_firm.iis_report["method"] == "ELASTIC_DELETION_IIS"
+&gt;           assert res_firm.iis_report["elapsed_seconds"] &lt; 5.0
+E           assert 10.016 &lt; 5.0
+
+tests\test_solver_backends_and_iis.py:203: AssertionError</failure></testcase><testcase classname="tests.test_solver_backends_and_iis" name="test_hook_moq_infeasibility_iis" time="0.017"><failure message="ValueError: 车道 L_SUP_FC 的 rate_type=PER_KM 不在 NO-L0 支持范围（PER_KG_WITH_MIN / FIXED_PER_TRIP / DISTANCE_AND_FIXED）">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1474/test_hook_moq_infeasibility_ii0')
+
+    def test_hook_moq_infeasibility_iis(tmp_path: Path) -&gt; None:
+        """验证外挂 MOQ 整型约束大于供应商月供能上限导致的纯整性冲突在 Gurobi 与 HiGHS 下均可溯源。"""
+        bundle, pkg = _build_micro_3node_2period_bundle(tmp_path / "moq_conflict")
+        bundle.supply_edges["min_order_qty"] = 500.0
+        bundle.supply_edges["max_monthly_capacity_qty"] = 100.0
+    
+        for backend in ("GUROBI", "HIGHS"):
+&gt;           diag = diagnose_sop_infeasibility(
+                bundle,
+                config=SopRunConfig(
+                    horizon_months=2,
+                    demand_version="CONSENSUS",
+                    strategy="mip_optimal",
+                    solver_preference=backend,
+                    require_full_demand_fulfillment=True,
+                ),
+                sop_package=pkg,
+                constraint_hooks=[SupplierMoqHook()],
+            )
+
+tests\test_solver_backends_and_iis.py:232: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+engine\sop\no_adapter.py:2142: in diagnose_sop_infeasibility_via_no
+    res = solve_sop_plan_via_no(
+engine\sop\no_adapter.py:1867: in solve_sop_plan_via_no
+    model_input = compile_no_model_input(view, no_config, periods=periods)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+engine\no\compiler.py:81: in compile_no_model_input
+    arcs = _build_arcs(frames["transport_lanes"], site_types, demand_sites, products, skus, warnings)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+engine\no\compiler.py:474: in _build_arcs
+    costs = tuple(
+engine\no\compiler.py:475: in &lt;genexpr&gt;
+    (sku, _lane_unit_cost(row, lane_id, rate_type, products[sku][0])) for sku in skus
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+row = Pandas(lane_id='L_SUP_FC', origin_site_id='SUP_A', dest_site_id='FAC_CHEAP', transport_mode='FTL', vehicle_type='TRUCK...ny=0.0, fixed_trip_cost_cny=0.0, rate_per_km_cny=0.5, rate_per_kg_cny=0.0, transit_hours=2.0, cutoff_time_hhmm='18:00')
+lane_id = 'L_SUP_FC', rate_type = 'PER_KM', weight = 1.0
+
+    def _lane_unit_cost(row: Any, lane_id: str, rate_type: str, weight: float) -&gt; float:
+        field_prefix = f"transport_lanes[{lane_id}]"
+        rate_per_kg = _float_or_none(getattr(row, "rate_per_kg_cny", None), f"{field_prefix}.rate_per_kg_cny")
+        fixed = _float_or_none(getattr(row, "fixed_trip_cost_cny", None), f"{field_prefix}.fixed_trip_cost_cny")
+        rate_per_km = _float_or_none(getattr(row, "rate_per_km_cny", None), f"{field_prefix}.rate_per_km_cny")
+        distance = _float_or_none(getattr(row, "distance_km", None), f"{field_prefix}.distance_km")
+        capacity = _float_or_none(getattr(row, "capacity_weight_kg", None), f"{field_prefix}.capacity_weight_kg")
+    
+        if rate_type == "PER_KG_WITH_MIN":
+            if rate_per_kg is None:
+                raise ValueError(f"车道 {lane_id} 为 PER_KG_WITH_MIN，但缺少 rate_per_kg_cny")
+            cost = rate_per_kg * weight
+        elif rate_type in ("FIXED_PER_TRIP", "DISTANCE_AND_FIXED"):
+            if capacity is None or capacity &lt;= 0:
+                raise ValueError(
+                    f"车道 {lane_id} 为 {rate_type}，需 capacity_weight_kg &gt; 0 才能折算单件成本"
+                )
+            if rate_type == "FIXED_PER_TRIP":
+                if fixed is None:
+                    raise ValueError(f"车道 {lane_id} 为 FIXED_PER_TRIP，但缺少 fixed_trip_cost_cny")
+                cost = fixed * weight / capacity
+            else:
+                if fixed is None or rate_per_km is None or distance is None:
+                    raise ValueError(
+                        f"车道 {lane_id} 为 DISTANCE_AND_FIXED，需同时提供 fixed_trip_cost_cny、"
+                        "rate_per_km_cny 与 distance_km"
+                    )
+                cost = (fixed + rate_per_km * distance) * weight / capacity
+        else:
+&gt;           raise ValueError(
+                f"车道 {lane_id} 的 rate_type={rate_type} 不在 NO-L0 支持范围"
+                f"（{' / '.join(_SUPPORTED_RATE_TYPES)}）"
+            )
+E           ValueError: 车道 L_SUP_FC 的 rate_type=PER_KM 不在 NO-L0 支持范围（PER_KG_WITH_MIN / FIXED_PER_TRIP / DISTANCE_AND_FIXED）
+
+engine\no\compiler.py:527: ValueError</failure></testcase><testcase classname="tests.test_solver_backends_and_iis" name="test_sop_api_solver_selection_and_diagnose_iis" time="8.208" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_detect_oscillation_flags_ping_pong_only" time="0.004" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_capacity_adjust_penalty_prices_plan_churn" time="0.831" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_fast_loop_baseline_publishes_kpi" time="1.847" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_l1_shopfloor_flags_unstocked_semi_finished" time="0.326" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_calibration_uses_multiple_representative_months" time="0.177" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_calibration_single_month_backward_compatible" time="0.223" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_materials_without_supply_info_detection" time="0.233" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_kpi_gate_blocks_unknown_material_supply" time="1.904" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_calendar_skips_weekend_under_five_day_week" time="0.001" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_l1_nominal_week_follows_workdays_param" time="0.436" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_representative_months_cover_season_strata" time="0.127" /></testsuite></testsuites>

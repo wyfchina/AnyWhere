@@ -764,6 +764,1219 @@ NO_FLOOR_SOURCE: str = "not_configured"
 
 
 # ---------------------------------------------------------------------------
+# 库存策略配置四表（NO-First Phase 2 / 2.0-a 补登记，2026-12-25）
+# 语义来源：docs/p3-inventory-policy-spec.md（Q12–Q17）+ ORM 列定义（engine/storage/models.py）
+# 登记边界：
+# - 只登记**字段级**规则（类型 / 必填 / 枚举 / 范围 / 主键），枚举一律引用本模块常量；
+# - 跨字段（如 (s,S) 的 S >= s）与按策略类型的参数完整性规则，待规格「差异方案」定稿后再登记，
+#   本轮不凭实现推定；
+# - 不声明 ``references``：四表按（站点, 产品）与 inventory_policies 关联，属复合关联，
+#   现有单字段外键机制表达不了，宁可不声明也不降级成弱校验；
+# - 本轮不接入运行门禁（仍只进输入哈希），接线另行拍板。
+# ---------------------------------------------------------------------------
+INVENTORY_POLICY_TEMPLATES = TableRule(
+    name="inventory_policy_templates",
+    display_name="库存策略模板库",
+    entity="库存策略模板",
+    key_fields=("template_code", "version"),
+    source="ORM inventory_policy_templates 表列集合；docs/p3-inventory-policy-spec.md §1 Q12；枚举取自本模块",
+    description=(
+        "工程级命名策略模板；同一模板编码下按版本唯一，修改只能追加新版本，"
+        "历史版本与已确认运行不得因后来修改而改变"
+    ),
+    fields=(
+        FieldRule("template_code", "模板编码", key=True, description="模板唯一编码（工程内）"),
+        FieldRule(
+            "version",
+            "版本号",
+            dtype="int",
+            ge=1,
+            key=True,
+            default=1,
+            has_default=True,
+            description="模板版本，从 1 起递增；与模板编码共同构成唯一键",
+        ),
+        FieldRule(
+            "is_current",
+            "当前版本",
+            dtype="bool",
+            default=True,
+            has_default=True,
+            description="是否为该模板编码的当前生效版本",
+        ),
+        FieldRule(
+            "template_name",
+            "模板名称",
+            required=False,
+            default="",
+            has_default=True,
+            description="模板显示名称（库内默认空串；命名要求由写入接口 C3-3b 约束）",
+        ),
+        FieldRule(
+            "policy_type",
+            "补货策略类型",
+            enum=INVENTORY_POLICY_TYPES,
+            required=False,
+            description="ss=(s,S) 订货至上限 / rq=(R,Q) 定量订货 / dos=按覆盖天数；留空表示未指定",
+        ),
+        FieldRule(
+            "review_mode",
+            "检查方式",
+            enum=INVENTORY_REVIEW_MODES,
+            required=False,
+            description="continuous 连续检查 / periodic 周期检查；留空表示未指定",
+        ),
+        FieldRule(
+            "review_period_days",
+            "检查周期",
+            dtype="int",
+            unit="天",
+            ge=0,
+            required=False,
+            description="周期检查的盘点周期天数；0 或留空表示未设置",
+        ),
+        FieldRule(
+            "reorder_point",
+            "再订货点",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="(s,S) 的 s / (R,Q) 的 R；留空表示未指定",
+        ),
+        FieldRule(
+            "order_up_to_S",
+            "目标库存上限 S",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="(s,S) 的 S；留空表示未指定",
+        ),
+        FieldRule(
+            "order_qty",
+            "独立订货批量 Q",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="(R,Q) 的 Q；留空或非正时引擎回退为推导值",
+        ),
+        FieldRule(
+            "dos_target_days",
+            "DOS 目标覆盖天数",
+            dtype="float",
+            unit="天",
+            ge=0.0,
+            required=False,
+            description="dos 策略的目标覆盖天数",
+        ),
+        FieldRule(
+            "dos_rop_days",
+            "DOS 触发覆盖天数",
+            dtype="float",
+            unit="天",
+            ge=0.0,
+            required=False,
+            description="dos 策略的触发覆盖天数",
+        ),
+        FieldRule(
+            "safety_stock",
+            "安全库存",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="安全库存（与再订货点分开表达）",
+        ),
+        FieldRule(
+            "safety_stock_method",
+            "安全库存确定方法",
+            required=False,
+            default="",
+            has_default=True,
+            description="安全库存的确定方法说明",
+        ),
+        FieldRule("description", "模板说明", required=False, default="", has_default=True),
+    ),
+)
+
+INVENTORY_POLICY_ASSIGNMENTS = TableRule(
+    name="inventory_policy_assignments",
+    display_name="库存策略分配",
+    entity="库存策略分配",
+    key_fields=("scope", "facility_id"),
+    source="ORM inventory_policy_assignments 表列集合；docs/p3-inventory-policy-spec.md §1 Q16；枚举取自本模块",
+    description=(
+        "情景级策略分配：运行级兜底 / 全局默认 / 站点默认；facility_id 用空串表达「无站点」"
+        "（run_fallback 与 global_default）；默认值不得覆盖扩展行的独立配置。"
+        "注意：主键含可空的 facility_id，字段模型的重复键检查会跳过含空键值的行，"
+        "该唯一性由数据库唯一约束兜底"
+    ),
+    fields=(
+        FieldRule(
+            "scope",
+            "分配作用域",
+            enum=INVENTORY_ASSIGNMENT_SCOPES,
+            key=True,
+            description="run_fallback 运行级兜底 / global_default 全局默认 / site_default 站点默认",
+        ),
+        FieldRule(
+            "facility_id",
+            "设施站点",
+            key=True,
+            required=False,
+            default="",
+            has_default=True,
+            description="站点编码；空串表示无站点（仅 run_fallback 与 global_default）",
+        ),
+        FieldRule(
+            "enabled",
+            "是否启用",
+            dtype="bool",
+            default=False,
+            has_default=True,
+            description="该分配行是否生效（库内默认关闭）",
+        ),
+        FieldRule(
+            "policy_type",
+            "补货策略类型",
+            enum=INVENTORY_POLICY_TYPES,
+            required=False,
+            description="ss / rq / dos；留空表示未指定",
+        ),
+        FieldRule(
+            "review_mode",
+            "检查方式",
+            enum=INVENTORY_REVIEW_MODES,
+            required=False,
+            description="continuous / periodic；留空表示未指定",
+        ),
+        FieldRule(
+            "review_period_days",
+            "检查周期",
+            dtype="int",
+            unit="天",
+            ge=0,
+            required=False,
+            description="周期检查的盘点周期天数；0 或留空表示未设置",
+        ),
+        FieldRule(
+            "reorder_point",
+            "再订货点",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="(s,S) 的 s / (R,Q) 的 R；留空表示未指定",
+        ),
+        FieldRule(
+            "order_up_to_S",
+            "目标库存上限 S",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="(s,S) 的 S；留空表示未指定",
+        ),
+        FieldRule(
+            "order_qty",
+            "独立订货批量 Q",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="(R,Q) 的 Q；留空或非正时引擎回退为推导值",
+        ),
+        FieldRule(
+            "dos_target_days",
+            "DOS 目标覆盖天数",
+            dtype="float",
+            unit="天",
+            ge=0.0,
+            required=False,
+            description="dos 策略的目标覆盖天数",
+        ),
+        FieldRule(
+            "dos_rop_days",
+            "DOS 触发覆盖天数",
+            dtype="float",
+            unit="天",
+            ge=0.0,
+            required=False,
+            description="dos 策略的触发覆盖天数",
+        ),
+        FieldRule(
+            "safety_stock",
+            "安全库存",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="安全库存（与再订货点分开表达）",
+        ),
+        FieldRule(
+            "template_code",
+            "引用模板编码",
+            required=False,
+            default="",
+            has_default=True,
+            description="引用的策略模板编码；空串表示不引用模板",
+        ),
+        FieldRule(
+            "template_version",
+            "引用模板版本",
+            dtype="int",
+            ge=1,
+            required=False,
+            description="引用的模板版本号",
+        ),
+        FieldRule(
+            "source",
+            "取值来源",
+            enum=INVENTORY_VALUE_SOURCES,
+            default="user_entered",
+            has_default=True,
+            description="该行取值的来源标记",
+        ),
+        FieldRule("notes", "备注", required=False, default="", has_default=True),
+    ),
+)
+
+INVENTORY_POLICY_EXTENSIONS = TableRule(
+    name="inventory_policy_extensions",
+    display_name="库存策略扩展行",
+    entity="库存策略扩展",
+    key_fields=("facility_id", "sku_id"),
+    source="ORM inventory_policy_extensions 表列集合；docs/p3-inventory-policy-spec.md §1 Q13–Q16；枚举取自本模块",
+    description=(
+        "按（站点, 产品）登记独立策略参数；policy_type 留空表示继承，reorder_point 留空表示沿用旧 "
+        "safety_stock_s；只新增列、不改旧 inventory_policies 表列"
+    ),
+    fields=(
+        FieldRule("facility_id", "设施站点", key=True, description="站点编码"),
+        FieldRule("sku_id", "物料编码", key=True, description="物料编码"),
+        FieldRule(
+            "policy_type",
+            "补货策略类型",
+            enum=INVENTORY_POLICY_TYPES,
+            required=False,
+            description="ss / rq / dos；留空表示继承上级配置",
+        ),
+        FieldRule(
+            "policy_source",
+            "策略类型来源",
+            enum=INVENTORY_VALUE_SOURCES,
+            default="inherited",
+            has_default=True,
+            description="策略类型取值的来源标记",
+        ),
+        FieldRule(
+            "review_mode",
+            "检查方式",
+            enum=INVENTORY_REVIEW_MODES,
+            required=False,
+            description="continuous / periodic；留空表示继承上级配置",
+        ),
+        FieldRule(
+            "review_period_days",
+            "检查周期",
+            dtype="int",
+            unit="天",
+            ge=0,
+            required=False,
+            description="周期检查的盘点周期天数；0 或留空表示未设置",
+        ),
+        FieldRule(
+            "reorder_point",
+            "再订货点",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="再订货点；留空表示沿用旧 safety_stock_s",
+        ),
+        FieldRule(
+            "reorder_point_source",
+            "再订货点来源",
+            enum=INVENTORY_VALUE_SOURCES,
+            default="migrated",
+            has_default=True,
+            description="再订货点取值的来源标记",
+        ),
+        FieldRule(
+            "safety_stock",
+            "安全库存",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="安全库存；迁移缺省 0 且标记未确认",
+        ),
+        FieldRule(
+            "safety_stock_source",
+            "安全库存来源",
+            enum=INVENTORY_VALUE_SOURCES,
+            default="migrated_unconfirmed",
+            has_default=True,
+            description="安全库存取值的来源标记",
+        ),
+        FieldRule(
+            "order_qty",
+            "独立订货批量 Q",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="独立订货批量；留空或非正时引擎回退为推导值",
+        ),
+        FieldRule(
+            "order_qty_source",
+            "独立批量来源",
+            enum=INVENTORY_VALUE_SOURCES,
+            default="derived",
+            has_default=True,
+            description="独立批量取值的来源标记",
+        ),
+        FieldRule(
+            "template_code",
+            "引用模板编码",
+            required=False,
+            default="",
+            has_default=True,
+            description="引用的策略模板编码；空串表示不引用模板",
+        ),
+        FieldRule(
+            "template_version",
+            "引用模板版本",
+            dtype="int",
+            ge=1,
+            required=False,
+            description="引用的模板版本号",
+        ),
+        FieldRule("notes", "备注", required=False, default="", has_default=True),
+    ),
+)
+
+INVENTORY_POLICY_FLOORS = TableRule(
+    name="inventory_policy_floors",
+    display_name="库存保底行",
+    entity="库存策略保底",
+    key_fields=("facility_id", "sku_id"),
+    source="ORM inventory_policy_floors 表列集合；docs/p3-inventory-policy-spec.md §1；枚举取自本模块",
+    description="按（站点, 产品）登记显式最低库存保底；只能用户显式录入，系统绝不隐式生成",
+    fields=(
+        FieldRule("facility_id", "设施站点", key=True, description="站点编码"),
+        FieldRule("sku_id", "物料编码", key=True, description="物料编码"),
+        FieldRule(
+            "min_stock_floor",
+            "最低库存保底",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="显式最低库存保底（件）",
+        ),
+        FieldRule(
+            "source",
+            "取值来源",
+            enum=INVENTORY_VALUE_SOURCES,
+            default="user_entered",
+            has_default=True,
+            description="保底值来源标记；系统不隐式生成保底行",
+        ),
+        FieldRule("notes", "备注", required=False, default="", has_default=True),
+    ),
+)
+
+#: 库存策略配置四表（已建库；写入接口与界面见 C3-3b，暂不纳入数据工坊对象树）
+POLICY_CONFIG_TABLE_NAMES: tuple[str, ...] = (
+    "inventory_policy_templates",
+    "inventory_policy_assignments",
+    "inventory_policy_extensions",
+    "inventory_policy_floors",
+)
+
+TABLES.update(
+    {
+        t.name: t
+        for t in (
+            INVENTORY_POLICY_TEMPLATES,
+            INVENTORY_POLICY_ASSIGNMENTS,
+            INVENTORY_POLICY_EXTENSIONS,
+            INVENTORY_POLICY_FLOORS,
+        )
+    }
+)
+
+
+# ---------------------------------------------------------------------------
+# NO-L2 战略选址与资产约束（Phase 2 / 2.3）
+# 规则来源：docs/no-first-architecture-v2.md §3.2–3.3、§8.3 与 ALX 3.4.3 Pro 实测口径。
+# Q8-A：仅登记规范字段规则，暂不建库表、不改既有 sites 等库表列；
+# 当前由案例数据包（bundle）直接提供同名列的 DataFrame。
+# ---------------------------------------------------------------------------
+
+#: 站点选址纳入类型：INCLUDE=强制开启；CONSIDER=由模型决定开闭；EXCLUDE=强制关闭
+FACILITY_INCLUSION_TYPES: tuple[str, ...] = ("INCLUDE", "CONSIDER", "EXCLUDE")
+
+SITE_FACILITY_OPTIONS = TableRule(
+    name="site_facility_options",
+    display_name="站点选址属性",
+    entity="站点选址",
+    key_fields=("site_id",),
+    source="docs/no-first-architecture-v2.md §3.2–3.3、§8.3；ALX Distribution Centers / Facility Expenses 实测口径",
+    description=(
+        "按站点登记 Include/Consider/Exclude 三态、初始开闭状态与一次性/按日费用；"
+        "未登记的站点视为常开且不参与开闭决策"
+    ),
+    fields=(
+        FieldRule("site_id", "站点编码", key=True, references="sites.site_id", description="站点编码"),
+        FieldRule(
+            "inclusion_type",
+            "选址纳入类型",
+            enum=FACILITY_INCLUSION_TYPES,
+            default="INCLUDE",
+            has_default=True,
+            description="INCLUDE=强制开启；CONSIDER=由模型决定开闭；EXCLUDE=强制关闭",
+        ),
+        FieldRule(
+            "initially_open",
+            "初始是否开启",
+            dtype="bool",
+            default=True,
+            has_default=True,
+            description="首期之前的开闭状态；Initially Open=True 的 Consider 站点可在首期关闭",
+        ),
+        FieldRule(
+            "initial_cost",
+            "一次性开办费",
+            dtype="float",
+            unit="元",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="Closed→Open 状态切换当期计提一次",
+        ),
+        FieldRule(
+            "closing_cost",
+            "一次性关闭费",
+            dtype="float",
+            unit="元",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="Open→Closed 状态切换当期计提一次",
+        ),
+        FieldRule(
+            "other_cost_per_day",
+            "按日固定运营费",
+            dtype="float",
+            unit="元/天",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="当期 Status=Open 时按当期天数计提，关仓当期停止",
+        ),
+    ),
+)
+
+ASSETS_CONSTRAINTS = TableRule(
+    name="assets_constraints",
+    display_name="资产数量约束",
+    entity="资产数量约束",
+    key_fields=("constraint_id",),
+    source="docs/no-first-architecture-v2.md §3.2–3.3；ALX Assets Constraints + Groups Sites 实测口径",
+    description="按站点组与期间范围约束开启设施总数落在 [min_open, max_open]",
+    fields=(
+        FieldRule("constraint_id", "约束编码", key=True, description="约束唯一编码"),
+        FieldRule("group_name", "站点组名称", description="约束所作用的站点组名称"),
+        FieldRule(
+            "site_ids",
+            "站点编码列表",
+            dtype="json",
+            description="JSON 数组，元素为 sites.site_id；也可由编译器接受逗号/分号分隔文本",
+        ),
+        FieldRule(
+            "period_from",
+            "起始期间",
+            required=False,
+            description="期间标签（如 P1）；留空表示从首期起",
+        ),
+        FieldRule(
+            "period_to",
+            "结束期间",
+            required=False,
+            description="期间标签（如 P12）；留空表示到末期止",
+        ),
+        FieldRule(
+            "min_open",
+            "最少开启数",
+            dtype="int",
+            ge=0,
+            default=0,
+            has_default=True,
+            description="期间内该组至少开启的设施数",
+        ),
+        FieldRule(
+            "max_open",
+            "最多开启数",
+            dtype="int",
+            ge=0,
+            required=False,
+            description="期间内该组最多开启的设施数；留空表示不设上限",
+        ),
+    ),
+)
+
+FACILITY_CAPACITY_TIERS = TableRule(
+    name="facility_capacity_tiers",
+    display_name="离散仓容分档",
+    entity="仓容分档",
+    key_fields=("site_id", "tier_name"),
+    source="docs/no-first-architecture-v2.md §8.3.3；ALX Step Functions 实测口径（不照搬 Step Functions）",
+    description=(
+        "站点可选的离散仓容档位；选中某档即生效该档容量上限，"
+        "并计提一次性投资（档位首次生效当期）与按期维护固定费"
+    ),
+    fields=(
+        FieldRule("site_id", "站点编码", key=True, references="sites.site_id", description="站点编码"),
+        FieldRule("tier_name", "档位名称", key=True, description="档位唯一名称"),
+        FieldRule(
+            "capacity_pallets",
+            "容量上限",
+            dtype="float",
+            unit="托",
+            gt=0.0,
+            description="选中该档时生效的库容上限",
+        ),
+        FieldRule(
+            "capex",
+            "一次性投资",
+            dtype="float",
+            unit="元",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="档位首次生效当期计提一次",
+        ),
+        FieldRule(
+            "maintenance_per_period",
+            "按期维护固定费",
+            dtype="float",
+            unit="元/期",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="档位生效的每个期间计提",
+        ),
+    ),
+)
+
+#: NO-L2 新增的三张规范字段表（仅登记规则，尚未建库表）
+NO_L2_TABLE_NAMES: tuple[str, ...] = (
+    "site_facility_options",
+    "assets_constraints",
+    "facility_capacity_tiers",
+)
+
+TABLES.update(
+    {t.name: t for t in (SITE_FACILITY_OPTIONS, ASSETS_CONSTRAINTS, FACILITY_CAPACITY_TIERS)}
+)
+
+
+# ---------------------------------------------------------------------------
+# NO-L3 商业规则、关税财务与分段费率（Phase 2 / 2.4）
+# 规则来源：docs/no-first-architecture-v2.md §3.2–3.3、§8.2–8.3 与 ALX 3.4.3 Pro 实测口径。
+# Q8-A：仅登记规范字段规则，暂不建库表、不改既有库表列（与 NO-L2 一致，留 2.5 统一建表）；
+# 当前由案例数据包（bundle）直接提供同名列的 DataFrame。
+# ---------------------------------------------------------------------------
+
+#: 声明式业务规则类型（表驱动，取代手写 Python 钩子）
+NO_L3_RULE_TYPES: tuple[str, ...] = (
+    "MOQ",  # 最小起订量
+    "SINGLE_SOURCE",  # 单客单品单源
+    "SHARE_BOUNDS",  # 供应商/工厂份额上下限
+    "CARBON_CAP",  # 碳排总量上限
+    "WORKING_CAPITAL_CAP",  # 营运资金上限
+    "SHARED_CAPACITY_CAP",  # 多方式共享运力上限
+)
+#: 关税类型：COMPOUND = ad_valorem × tax_base + fixed_per_unit
+NO_L3_TARIFF_TYPES: tuple[str, ...] = ("COMPOUND",)
+#: 计税基数：AUTO=设施间按单位成本、对客户按售价；COST / PRICE 为显式覆盖
+NO_L3_TAX_BASES: tuple[str, ...] = ("AUTO", "COST", "PRICE")
+#: 分段费率类型：阶梯费率 / 量价折扣
+NO_L3_RATE_KINDS: tuple[str, ...] = ("TIERED_RATE", "VOLUME_DISCOUNT")
+#: 分段费率作用域
+NO_L3_RATE_SCOPES: tuple[str, ...] = ("LANE", "POOL", "SITE", "CUSTOMER")
+#: 停线/停供事件作用对象
+NO_L3_OUTAGE_TARGETS: tuple[str, ...] = ("LINE", "SUPPLIER", "SITE", "LANE")
+#: 计划时间桶类型（支持周/月混合桶）
+NO_L3_BUCKET_TYPES: tuple[str, ...] = ("WEEK", "MONTH")
+#: 总量上限的计量单位
+NO_L3_CAP_UNITS: tuple[str, ...] = ("KG_CO2E", "CNY")
+
+NO_BUSINESS_RULES = TableRule(
+    name="no_business_rules",
+    display_name="声明式业务规则",
+    entity="业务规则",
+    key_fields=("rule_id",),
+    source="docs/no-first-architecture-v2.md §3.3 NO-L3、§8.3.3；ALX Custom Constraints 实测口径",
+    description=(
+        "表驱动的声明式业务规则：MOQ、单客单品单源、供应商/工厂份额上下限、碳排总量上限、"
+        "营运资金上限与多方式共享运力上限；由 custom_constraints 模块按 rule_type 解释，"
+        "无需改 Python 代码即可增减规则"
+    ),
+    fields=(
+        FieldRule("rule_id", "规则编码", key=True, description="规则唯一编码"),
+        FieldRule(
+            "rule_type",
+            "规则类型",
+            enum=NO_L3_RULE_TYPES,
+            description="规则类型；参数列按类型解释，未使用的参数列留空",
+        ),
+        FieldRule(
+            "enabled",
+            "是否启用",
+            dtype="bool",
+            default=True,
+            has_default=True,
+            description="停用的规则不进入模型（仍在结果包 assumptions 中留痕）",
+        ),
+        FieldRule(
+            "period_from",
+            "起始期间",
+            required=False,
+            description="期间标签（如 P1）；留空表示从首期起",
+        ),
+        FieldRule(
+            "period_to",
+            "结束期间",
+            required=False,
+            description="期间标签（如 P12）；留空表示到末期止",
+        ),
+        FieldRule(
+            "site_ids",
+            "作用域站点",
+            dtype="json",
+            required=False,
+            description="JSON 数组；MOQ=供应/生产站点，SHARE_BOUNDS=份额分子站点组，CARBON_CAP/WORKING_CAPITAL_CAP=统计范围",
+        ),
+        FieldRule(
+            "sku_ids",
+            "作用域物料",
+            dtype="json",
+            required=False,
+            description="JSON 数组；留空表示全部物料",
+        ),
+        FieldRule(
+            "customer_ids",
+            "作用域客户",
+            dtype="json",
+            required=False,
+            description="JSON 数组；SINGLE_SOURCE 必填（单客单品单源的作用客户）",
+        ),
+        FieldRule(
+            "pool_id",
+            "运力池编码",
+            required=False,
+            description="SHARED_CAPACITY_CAP 关联的运力池",
+        ),
+        FieldRule(
+            "min_qty",
+            "数量下限",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="MOQ 最小起订量；SHARED_CAPACITY_CAP 共享运力下限",
+        ),
+        FieldRule(
+            "max_qty",
+            "数量上限",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            required=False,
+            description="SHARED_CAPACITY_CAP 共享运力上限",
+        ),
+        FieldRule(
+            "min_share",
+            "份额下限",
+            dtype="float",
+            unit="比率",
+            ge=0.0,
+            le=1.0,
+            required=False,
+            description="SHARE_BOUNDS：分子站点组占同物料当期总量的最小份额",
+        ),
+        FieldRule(
+            "max_share",
+            "份额上限",
+            dtype="float",
+            unit="比率",
+            ge=0.0,
+            le=1.0,
+            required=False,
+            description="SHARE_BOUNDS：分子站点组占同物料当期总量的最大份额",
+        ),
+        FieldRule(
+            "max_value",
+            "总量上限",
+            dtype="float",
+            ge=0.0,
+            required=False,
+            description="CARBON_CAP / WORKING_CAPITAL_CAP 的上限值（单位见 cap_unit）",
+        ),
+        FieldRule(
+            "cap_unit",
+            "上限单位",
+            enum=NO_L3_CAP_UNITS,
+            required=False,
+            description="max_value 的计量单位：KG_CO2E=千克二氧化碳当量；CNY=元",
+        ),
+        FieldRule("description", "规则说明", required=False, description="业务说明与口径备注"),
+    ),
+    conditional_rules=(
+        ConditionalRule(
+            code="E_CONDITIONAL",
+            when_field="rule_type",
+            when_equals="MOQ",
+            then_field="min_qty",
+            then_gt=0.0,
+            severity=ERROR,
+            message="MOQ 规则必须给出大于 0 的最小起订量",
+            hint="补充 min_qty",
+        ),
+        ConditionalRule(
+            code="E_CONDITIONAL",
+            when_field="rule_type",
+            when_equals="CARBON_CAP",
+            then_field="max_value",
+            then_gt=0.0,
+            severity=ERROR,
+            message="碳排总量上限规则必须给出大于 0 的 max_value",
+            hint="补充 max_value 与 cap_unit=KG_CO2E",
+        ),
+        ConditionalRule(
+            code="E_CONDITIONAL",
+            when_field="rule_type",
+            when_equals="WORKING_CAPITAL_CAP",
+            then_field="max_value",
+            then_gt=0.0,
+            severity=ERROR,
+            message="营运资金上限规则必须给出大于 0 的 max_value",
+            hint="补充 max_value 与 cap_unit=CNY",
+        ),
+        ConditionalRule(
+            code="E_CONDITIONAL",
+            when_field="rule_type",
+            when_equals="SHARED_CAPACITY_CAP",
+            then_field="max_qty",
+            then_gt=0.0,
+            severity=ERROR,
+            message="共享运力上限规则必须给出大于 0 的 max_qty",
+            hint="补充 max_qty 与 pool_id",
+        ),
+    ),
+)
+
+NO_TARIFFS = TableRule(
+    name="no_tariffs",
+    display_name="关税",
+    entity="关税",
+    key_fields=("tariff_id",),
+    source="docs/no-first-architecture-v2.md §8.3.2；ALX Tariffs 实测口径（COMPOUND 双科目）",
+    description=(
+        "跨区关税：COMPOUND = ad_valorem × tax_base + fixed_per_unit；"
+        "tax_base=AUTO 时设施间调拨按单位成本计入 Tariffs、面向客户按售价计入 Customer Tariffs，"
+        "输出时两个科目分列"
+    ),
+    fields=(
+        FieldRule("tariff_id", "关税编码", key=True, description="关税条目唯一编码"),
+        FieldRule(
+            "from_scope",
+            "起点范围",
+            description="站点编码、站点组名或位置编码；* 表示全部",
+        ),
+        FieldRule(
+            "to_scope",
+            "终点范围",
+            description="站点编码、站点组名、位置编码或客户组名；* 表示全部",
+        ),
+        FieldRule(
+            "sku_id",
+            "物料编码",
+            required=False,
+            description="留空表示适用全部物料",
+        ),
+        FieldRule(
+            "tariff_type",
+            "关税类型",
+            enum=NO_L3_TARIFF_TYPES,
+            default="COMPOUND",
+            has_default=True,
+            description="COMPOUND = 从价 + 每件固定税额",
+        ),
+        FieldRule(
+            "ad_valorem",
+            "从价税率",
+            dtype="float",
+            unit="比率",
+            ge=0.0,
+            le=1.0,
+            default=0.0,
+            has_default=True,
+            description="从价税率（乘以计税基数）",
+        ),
+        FieldRule(
+            "fixed_per_unit",
+            "每件固定税额",
+            dtype="float",
+            unit="元/件",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="每件固定税额（与从价税额相加）",
+        ),
+        FieldRule(
+            "tax_base",
+            "计税基数",
+            enum=NO_L3_TAX_BASES,
+            default="AUTO",
+            has_default=True,
+            description="AUTO=设施间按单位成本、对客户按售价；COST / PRICE 为显式覆盖",
+        ),
+        FieldRule("period_from", "起始期间", required=False, description="期间标签；留空表示从首期起"),
+        FieldRule("period_to", "结束期间", required=False, description="期间标签；留空表示到末期止"),
+        FieldRule("description", "关税说明", required=False, description="业务说明与口径备注"),
+    ),
+)
+
+NO_PIECEWISE_RATES = TableRule(
+    name="no_piecewise_rates",
+    display_name="分段阶梯费率与量价折扣",
+    entity="分段费率",
+    key_fields=("rate_id",),
+    source="docs/no-first-architecture-v2.md §3.3 NO-L3；ALX Step Functions 实测口径（不照搬阶跃表达式）",
+    description=(
+        "分段阶梯费率（区间内不同单价）与量价折扣（达到区间量给予折扣）；"
+        "区间为左闭右开，tier_to 留空表示无上限"
+    ),
+    fields=(
+        FieldRule("rate_id", "费率编码", key=True, description="分段费率条目唯一编码"),
+        FieldRule(
+            "rate_kind",
+            "费率类型",
+            enum=NO_L3_RATE_KINDS,
+            description="TIERED_RATE=阶梯费率；VOLUME_DISCOUNT=量价折扣",
+        ),
+        FieldRule(
+            "scope_type",
+            "作用域类型",
+            enum=NO_L3_RATE_SCOPES,
+            description="费率作用对象类型",
+        ),
+        FieldRule("scope_id", "作用域编码", description="车道 / 运力池 / 站点 / 客户编码"),
+        FieldRule("sku_id", "物料编码", required=False, description="留空表示适用全部物料"),
+        FieldRule("period_from", "起始期间", required=False, description="期间标签；留空表示从首期起"),
+        FieldRule("period_to", "结束期间", required=False, description="期间标签；留空表示到末期止"),
+        FieldRule(
+            "tier_from",
+            "区间下限",
+            dtype="float",
+            ge=0.0,
+            description="区间下限（含）",
+        ),
+        FieldRule(
+            "tier_to",
+            "区间上限",
+            dtype="float",
+            ge=0.0,
+            required=False,
+            description="区间上限（不含）；留空表示无上限",
+        ),
+        FieldRule(
+            "unit_rate",
+            "区间单价",
+            dtype="float",
+            unit="元/件",
+            ge=0.0,
+            required=False,
+            description="TIERED_RATE：落在该区间内的每件费率",
+        ),
+        FieldRule(
+            "discount_rate",
+            "区间折扣率",
+            dtype="float",
+            unit="比率",
+            ge=0.0,
+            le=1.0,
+            required=False,
+            description="VOLUME_DISCOUNT：总量达到该区间时给予的折扣率",
+        ),
+        FieldRule(
+            "fixed_fee",
+            "区间固定费",
+            dtype="float",
+            unit="元",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="落在该区间时一次性计提的固定费",
+        ),
+        FieldRule("description", "费率说明", required=False, description="业务说明与口径备注"),
+    ),
+    conditional_rules=(
+        ConditionalRule(
+            code="E_CONDITIONAL",
+            when_field="rate_kind",
+            when_equals="TIERED_RATE",
+            then_field="unit_rate",
+            then_gt=0.0,
+            severity=ERROR,
+            message="阶梯费率必须给出大于 0 的区间单价",
+            hint="补充 unit_rate",
+        ),
+        ConditionalRule(
+            code="E_CONDITIONAL",
+            when_field="rate_kind",
+            when_equals="VOLUME_DISCOUNT",
+            then_field="discount_rate",
+            then_gt=0.0,
+            severity=ERROR,
+            message="量价折扣必须给出大于 0 的区间折扣率",
+            hint="补充 discount_rate",
+        ),
+    ),
+)
+
+NO_REVENUE_RATES = TableRule(
+    name="no_revenue_rates",
+    display_name="收入单价",
+    entity="收入核算",
+    key_fields=("rate_id",),
+    source="docs/no-first-architecture-v2.md §3.2 切流要素；ALX Products.Selling Price 实测口径",
+    description=(
+        "收入与毛利核算的销售单价（可按客户与期间细化）；单位成本沿用 products.unit_value，"
+        "不改既有库表列"
+    ),
+    fields=(
+        FieldRule("rate_id", "收入单价编码", key=True, description="条目唯一编码"),
+        FieldRule("sku_id", "物料编码", references="products.sku_id", description="物料编码"),
+        FieldRule(
+            "customer_id",
+            "客户编码",
+            required=False,
+            description="留空表示适用全部客户",
+        ),
+        FieldRule("period_from", "起始期间", required=False, description="期间标签；留空表示从首期起"),
+        FieldRule("period_to", "结束期间", required=False, description="期间标签；留空表示到末期止"),
+        FieldRule(
+            "selling_price",
+            "销售单价",
+            dtype="float",
+            unit="元/件",
+            ge=0.0,
+            description="每件销售单价（收入 = 送达量 × 销售单价）",
+        ),
+        FieldRule("description", "口径说明", required=False, description="业务说明与口径备注"),
+    ),
+)
+
+NO_SAFETY_STOCK_TARGETS = TableRule(
+    name="no_safety_stock_targets",
+    display_name="安全库存软约束",
+    entity="安全库存",
+    key_fields=("target_id",),
+    source="docs/no-first-architecture-v2.md §3.2 切流要素；ALX Product Storages.Safety Stock 实测口径",
+    description=(
+        "安全库存软约束：期末库存低于目标时按缺口计提罚金（不硬性阻断），"
+        "与 inventory_policies 的硬性策略并存时以本表罚金口径为准"
+    ),
+    fields=(
+        FieldRule("target_id", "目标编码", key=True, description="条目唯一编码"),
+        FieldRule("site_id", "站点编码", references="sites.site_id", description="设施站点编码"),
+        FieldRule("sku_id", "物料编码", references="products.sku_id", description="物料编码"),
+        FieldRule(
+            "period",
+            "期间",
+            required=False,
+            description="期间标签；留空表示全部期间",
+        ),
+        FieldRule(
+            "min_qty",
+            "目标库存",
+            dtype="float",
+            unit="件",
+            ge=0.0,
+            description="期末库存目标下限",
+        ),
+        FieldRule(
+            "penalty_per_unit",
+            "缺口罚金",
+            dtype="float",
+            unit="元/件",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="低于目标的每件罚金（软约束）",
+        ),
+        FieldRule("description", "口径说明", required=False, description="业务说明与口径备注"),
+    ),
+)
+
+NO_OUTAGE_WINDOWS = TableRule(
+    name="no_outage_windows",
+    display_name="停线停供事件窗口",
+    entity="事件窗口",
+    key_fields=("event_id",),
+    source="docs/no-first-architecture-v2.md §3.2 切流要素；ALX 事件窗口实测口径",
+    description=(
+        "停线/停供事件窗口：在期间范围内按 capacity_factor 折减目标对象可用能力"
+        "（0 表示完全停线/停供）"
+    ),
+    fields=(
+        FieldRule("event_id", "事件编码", key=True, description="事件唯一编码"),
+        FieldRule(
+            "target_type",
+            "作用对象类型",
+            enum=NO_L3_OUTAGE_TARGETS,
+            description="LINE=产线；SUPPLIER=供应边；SITE=站点；LANE=车道",
+        ),
+        FieldRule("target_id", "作用对象编码", description="产线 / 供应边 / 站点 / 车道编码"),
+        FieldRule("period_from", "起始期间", description="期间标签（含端点）"),
+        FieldRule("period_to", "结束期间", description="期间标签（含端点）"),
+        FieldRule(
+            "capacity_factor",
+            "可用系数",
+            dtype="float",
+            unit="比率",
+            ge=0.0,
+            le=1.0,
+            default=0.0,
+            has_default=True,
+            description="事件窗口内的可用能力系数；0 表示完全停线/停供",
+        ),
+        FieldRule("reason", "事件原因", required=False, description="业务原因说明"),
+    ),
+)
+
+NO_PLANNING_BUCKETS = TableRule(
+    name="no_planning_buckets",
+    display_name="计划时间桶",
+    entity="时间桶",
+    key_fields=("bucket_id",),
+    source="docs/no-first-architecture-v2.md §3.2 切流要素（周/月混合桶）",
+    description=(
+        "计划时间桶：支持周桶与月桶混合排布；周桶通过 parent_bucket_id 归属月桶，"
+        "编译器据此生成 NO 期间（替代统一 period_days 切分）"
+    ),
+    fields=(
+        FieldRule("bucket_id", "时间桶编码", key=True, description="时间桶唯一编码（如 2027-W01 / 2027-01）"),
+        FieldRule(
+            "bucket_type",
+            "时间桶类型",
+            enum=NO_L3_BUCKET_TYPES,
+            description="WEEK=周桶；MONTH=月桶",
+        ),
+        FieldRule("start_date", "起始日期", dtype="datetime", description="ISO-8601 日期（含）"),
+        FieldRule("end_date", "结束日期", dtype="datetime", description="ISO-8601 日期（含）"),
+        FieldRule(
+            "parent_bucket_id",
+            "归属月桶",
+            required=False,
+            description="周桶归属的月桶编码；月桶本身留空",
+        ),
+        FieldRule(
+            "sequence",
+            "排序序号",
+            dtype="int",
+            ge=0.0,
+            description="时间桶先后顺序（升序）",
+        ),
+    ),
+)
+
+NO_CARBON_FACTORS = TableRule(
+    name="no_carbon_factors",
+    display_name="碳排因子",
+    entity="碳排因子",
+    key_fields=("factor_id",),
+    source="docs/no-first-architecture-v2.md §3.3 NO-L3（碳排总量上限）；ALX Paths CO2 实测口径",
+    description=(
+        "车道碳排因子：每件固定排放 + 每件每公里排放；"
+        "碳排 = 流量 × (kg_co2e_per_unit + kg_co2e_per_unit_km × 距离)"
+    ),
+    fields=(
+        FieldRule("factor_id", "因子编码", key=True, description="条目唯一编码"),
+        FieldRule("lane_id", "车道编码", references="transport_lanes.lane_id", description="运输通道编码"),
+        FieldRule("sku_id", "物料编码", required=False, description="留空表示适用全部物料"),
+        FieldRule(
+            "kg_co2e_per_unit",
+            "每件固定排放",
+            dtype="float",
+            unit="kg CO2e/件",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="每件固定排放量",
+        ),
+        FieldRule(
+            "kg_co2e_per_unit_km",
+            "每件每公里排放",
+            dtype="float",
+            unit="kg CO2e/(件·km)",
+            ge=0.0,
+            default=0.0,
+            has_default=True,
+            description="每件每公里排放量",
+        ),
+        FieldRule(
+            "distance_km",
+            "计费距离",
+            dtype="float",
+            unit="km",
+            ge=0.0,
+            required=False,
+            description="该车道的计费距离；登记了每件每公里排放时必填（缺失则约束引擎显式失败，不按 0 计）",
+        ),
+        FieldRule("description", "口径说明", required=False, description="排放因子来源与口径备注"),
+    ),
+)
+
+#: NO-L3 新增的规范字段表（仅登记规则，尚未建库表；留 2.5 与 NO-L2 三表统一建表）
+NO_L3_TABLE_NAMES: tuple[str, ...] = (
+    "no_business_rules",
+    "no_tariffs",
+    "no_piecewise_rates",
+    "no_revenue_rates",
+    "no_safety_stock_targets",
+    "no_outage_windows",
+    "no_planning_buckets",
+    "no_carbon_factors",
+)
+
+TABLES.update(
+    {
+        t.name: t
+        for t in (
+            NO_BUSINESS_RULES,
+            NO_TARIFFS,
+            NO_PIECEWISE_RATES,
+            NO_REVENUE_RATES,
+            NO_SAFETY_STOCK_TARGETS,
+            NO_OUTAGE_WINDOWS,
+            NO_PLANNING_BUCKETS,
+            NO_CARBON_FACTORS,
+        )
+    }
+)
+
+
+# ---------------------------------------------------------------------------
 # 只读访问接口（供校验服务、仓储层、API 与前端元数据使用）
 # ---------------------------------------------------------------------------
 def has_table(name: str) -> bool:
@@ -948,4 +2161,27 @@ __all__ = [
     "DERIVED_ORDER_QTY_SOURCE",
     "INHERITED_POLICY_SOURCE",
     "NO_FLOOR_SOURCE",
+    "POLICY_CONFIG_TABLE_NAMES",
+    "FACILITY_INCLUSION_TYPES",
+    "SITE_FACILITY_OPTIONS",
+    "ASSETS_CONSTRAINTS",
+    "FACILITY_CAPACITY_TIERS",
+    "NO_L2_TABLE_NAMES",
+    "NO_L3_RULE_TYPES",
+    "NO_L3_TARIFF_TYPES",
+    "NO_L3_TAX_BASES",
+    "NO_L3_RATE_KINDS",
+    "NO_L3_RATE_SCOPES",
+    "NO_L3_OUTAGE_TARGETS",
+    "NO_L3_BUCKET_TYPES",
+    "NO_L3_CAP_UNITS",
+    "NO_BUSINESS_RULES",
+    "NO_TARIFFS",
+    "NO_PIECEWISE_RATES",
+    "NO_REVENUE_RATES",
+    "NO_SAFETY_STOCK_TARGETS",
+    "NO_OUTAGE_WINDOWS",
+    "NO_PLANNING_BUCKETS",
+    "NO_CARBON_FACTORS",
+    "NO_L3_TABLE_NAMES",
 ]

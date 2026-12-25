@@ -1,5 +1,7 @@
 # Anylo 咨询师自用「交付工作台」实战手册
 
+> **口径提示（2026-12-25）**：本文部分章节引用的 Simio L2 联调、`data/simio_template/`、`scripts.run_simio_exchange`、`运营数字孪生`、`scripts.run_fast_loop`、`scripts.run_digital_twin` 已在 NO-First Phase 1 下线（相关脚本与页面已删除），这些命令不可照抄；其余章节仍适用。当前导航与架构以 [`no-first-architecture-v2.md`](no-first-architecture-v2.md) 为准，过期段落待统一修订。
+
 > **用途与定位**：面向隔数月再回来承接新客户的供应链咨询师。目标是在 **30 分钟内** 恢复本地工作环境、判断客户课题适用哪套计算内核、按标准模板灌入客户数据跑通基线与 anyLogistix 往返校验，并在客户会议现场用 Web 看板做交互式推演与简报导出。  
 > **形态约定**：全篇采用纯文字 + 可直接复制的 PowerShell 命令 + 速查表格（所有脚本均从仓库根目录 `c:\AI\Anylo` 以 `python -m scripts.<模块名>` 执行，避免模块导入路径报错）。
 

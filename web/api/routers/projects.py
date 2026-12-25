@@ -521,6 +521,8 @@ def get_scenario_tables_summary(
       （``production_shift_tiers``：已建库表、``db_editable=true``、无案例 CSV 映射），
       最后追加已在 ``engine/schema_registry.py`` 登记但尚未建库表的实体（情景参数对象等），
       后者 ``db_editable=false``、``row_count=0``、``csv_file=null``；
+      库存策略配置四表（``registry.POLICY_CONFIG_TABLE_NAMES``）已建库但暂不纳入工坊，
+      因此既不出现在库表清单，也不计入待入库实体；
     - ``csv_sync_pending`` / ``csv_sync_error`` / ``csv_sync_attempts`` / ``csv_sync_last_attempt_at``：
       Slice C2 起按持久化状态如实返回（``scenario_csv_sync_states``，有行即待同步），
       跨进程与多人交接不再丢失；「库内已改、CSV 未回写」的持久化标记仍见 ``locally_edited``；
@@ -584,6 +586,10 @@ def get_scenario_tables_summary(
 
     for name in registry.list_table_names():
         if name in _VALID_TABLES or name in _Q8A_TABLES:
+            continue
+        if name in registry.POLICY_CONFIG_TABLE_NAMES:
+            # 库存策略配置四表已在库中建表，只是尚未纳入工坊（写入接口与界面见 C3-3b）；
+            # 既不计入库表清单，也不能报成「已登记但未建库表」
             continue
         tables.append(
             {

@@ -1,0 +1,208 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="5" skipped="0" tests="37" time="57.222" timestamp="2026-12-26T05:37:44.908280+08:00" hostname="WIN-DVIPDMVBVN8"><testcase classname="tests.test_m_s1_sop_18m" name="test_sandbox_backward_compatible_sop_and_compare" time="3.113" /><testcase classname="tests.test_m_s1_sop_18m" name="test_hetero_sop_strategies_conflict_and_hybrid_granularity" time="0.715"><failure message="assert 26500.0 &lt; 0.01&#10; +  where 26500.0 = abs((350.0 - 26850.0))">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1492/test_hetero_sop_strategies_con0')
+
+    def test_hetero_sop_strategies_conflict_and_hybrid_granularity(tmp_path: Path) -&gt; None:
+        """高冲突季节性案例：验证策略 A/B/C/D 显著分化及近周远月双粒度一致性。"""
+        cdir = _build_hetero_sop_case(tmp_path)
+        bundle = load_case_scenario(cdir, "baseline")
+        pkg = build_sop_data_package(bundle, horizon_months=18, demand_version="CONSENSUS")
+        assert pkg.derived_tables == []
+    
+        cmp_df, results = compare_sop_strategies(bundle, horizon_months=18, granularity="monthly_18", sop_package=pkg)
+        rigid = results["baseline_rigid"]
+        prebuild = results["prebuild_overflow"]
+        flex = results["flex_capacity"]
+        opt = results["mip_optimal"]
+    
+        # 1. 刚性策略因单班 + 自有库容受限，必然在旺季暴露缺货
+        assert rigid.summary["total_shortage_qty"] &gt; 100.0
+        # 2. Pre-build + 外租仓应启用外租溢流仓且显著降低缺货
+        assert prebuild.cost_breakdown_cny["overflow_warehouse_rent_cny"] &gt; 0.0
+        assert prebuild.summary["total_shortage_qty"] &lt; rigid.summary["total_shortage_qty"]
+        # 3. 旺季弹性产能应启用增班/加班/现货外协并提升 Fill Rate
+        assert (
+            flex.cost_breakdown_cny["extra_shift_and_overtime_cny"]
+            + flex.cost_breakdown_cny["subcontract_cost_cny"]
+            + flex.cost_breakdown_cny["spot_transport_cny"]
+        ) &gt; 0.0
+        assert flex.summary["fill_rate"] &gt; rigid.summary["fill_rate"]
+        # 4. 全局 MIP 应达到最高（或并列最高）18 个月总毛利
+        assert opt.summary["gross_margin_cny"] &gt;= max(
+            rigid.summary["gross_margin_cny"],
+            prebuild.summary["gross_margin_cny"],
+            flex.summary["gross_margin_cny"],
+        ) - 1.0
+        assert opt.summary["fill_rate"] &gt;= 0.99
+    
+        # 验证近 3 月按周 + 远 15 月按月双粒度求解仍正确归并至 M01..M18
+        hyb = solve_sop_plan(
+            bundle,
+            config=SopRunConfig(horizon_months=18, granularity="hybrid_12w_15m", strategy="mip_optimal"),
+            sop_package=pkg,
+        )
+        assert len(hyb.monthly_pnl_df) == 18
+&gt;       assert abs(hyb.summary["total_demand_qty"] - opt.summary["total_demand_qty"]) &lt; 1e-2
+E       assert 26500.0 &lt; 0.01
+E        +  where 26500.0 = abs((350.0 - 26850.0))
+
+tests\test_m_s1_sop_18m.py:207: AssertionError</failure></testcase><testcase classname="tests.test_m_s1_sop_18m" name="test_alx_no_and_gfa_exporters_ooxml_and_no_template_leak" time="2.636" /><testcase classname="tests.test_m_s2_sop_alx_calibration" name="test_parse_real_alx_no_and_reconcile_mode_a_vs_b" time="2.399" /><testcase classname="tests.test_m_s2_sop_alx_calibration" name="test_representative_week_calibration_propagation" time="0.549" /><testcase classname="tests.test_m_s2_sop_alx_calibration" name="test_monthly_snapshot_rolling_sop" time="0.205" /><testcase classname="tests.test_m_s2_sop_alx_calibration" name="test_fastapi_sop_endpoints_end_to_end" time="11.050" /><testcase classname="tests.test_m_s4_erp_tactical_loop" name="test_sql_and_file_erp_connectors_plus_circuit_breaker" time="0.205" /><testcase classname="tests.test_m_s4_erp_tactical_loop" name="test_frozen_zone_anti_churn_and_infeasible_chinese_diagnostics" time="1.512" /><testcase classname="tests.test_m_s4_erp_tactical_loop" name="test_plan_vs_actual_export_and_fastapi_s4_endpoints" time="4.149" /><testcase classname="tests.test_blackbox_invariants" name="test_sop_closed_form_hand_calculated_optimum" time="0.019" /><testcase classname="tests.test_blackbox_invariants" name="test_sop_material_and_capacity_conservation" time="0.017" /><testcase classname="tests.test_blackbox_invariants" name="test_sop_monotonicity_cost_spike_switches_route" time="0.033" /><testcase classname="tests.test_blackbox_invariants" name="test_sop_monotonicity_capacity_halving_and_diagnostics" time="0.022" /><testcase classname="tests.test_blackbox_invariants" name="test_fast_loop_conservation_and_safety_stock_monotonicity" time="0.362" /><testcase classname="tests.test_blackbox_invariants" name="test_online_table_editor_api_validation_persistence_and_sync_protection" time="2.577" /><testcase classname="tests.test_graph_edges_universality" name="test_graph_edge_contracts_deny_by_default_and_legacy_deprecation" time="0.720" /><testcase classname="tests.test_graph_edges_universality" name="test_100x12_enterprise_network_sop_solve_performance_and_constraints" time="2.703" /><testcase classname="tests.test_graph_edges_universality" name="test_sop_constraint_hooks_moq_and_single_source" time="0.192" /><testcase classname="tests.test_graph_edges_universality" name="test_100x12_sparse_alx_no_and_sim_export" time="3.935" /><testcase classname="tests.test_project_templates" name="test_project_templates_create_run_and_safe_cleanup" time="2.971" /><testcase classname="tests.test_solver_backends_and_iis" name="test_probe_available_solvers_and_cross_solver_equivalence" time="0.050"><failure message="assert 6797.259999999998 &lt;= 0.1&#10; +  where 6797.259999999998 = abs((26437.26 - 19640.0))">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1492/test_probe_available_solvers_a0')
+
+    def test_probe_available_solvers_and_cross_solver_equivalence(tmp_path: Path) -&gt; None:
+        """校验求解器探针及 Gurobi / HiGHS / CBC 在解析手算案例与沙盘案例上的最优解一致性。"""
+        solvers = probe_available_solvers(force_refresh=True)
+        by_id = {s["id"]: s for s in solvers}
+        assert by_id["GUROBI"]["available"] is True
+        assert by_id["HIGHS"]["available"] is True
+        assert by_id["CBC"]["available"] is True
+        assert "CPLEX" not in by_id
+    
+        # 1. 3节点×2周期手算精确解跨求解器核验（解析最优总成本 19,640.0 元）
+        cf_bundle, cf_pkg = _build_micro_3node_2period_bundle(tmp_path / "cf_case")
+        for backend in ("GUROBI", "HIGHS", "CBC"):
+            res = solve_sop_plan(
+                cf_bundle,
+                config=SopRunConfig(
+                    horizon_months=2,
+                    granularity="monthly_18",
+                    demand_version="CONSENSUS",
+                    strategy="mip_optimal",
+                    solver_preference=backend,
+                ),
+                sop_package=cf_pkg,
+            )
+            assert res.solver_name == backend
+            assert res.solver_status == "OPTIMAL"
+&gt;           assert abs(res.summary["total_cost_cny"] - 19640.0) &lt;= 0.1
+E           assert 6797.259999999998 &lt;= 0.1
+E            +  where 6797.259999999998 = abs((26437.26 - 19640.0))
+
+tests\test_solver_backends_and_iis.py:54: AssertionError</failure></testcase><testcase classname="tests.test_solver_backends_and_iis" name="test_gurobi_native_iis_chinese_diagnostics" time="0.155"><failure message="assert True is False">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1492/test_gurobi_native_iis_chinese0')
+
+    def test_gurobi_native_iis_chinese_diagnostics(tmp_path: Path) -&gt; None:
+        """验证 Gurobi 原生 IIS 对锁单超产能、份额超100%、刚性策略全额履约 3 类硬冲突的中文定位。"""
+        sb_bundle = load_case_scenario(SANDBOX_CASE, "baseline")
+        pkg = build_sop_data_package(sb_bundle, horizon_months=6, demand_version="CONSENSUS")
+    
+        # 1. 硬锁定工单远超产线极限可用工时
+        res_firm = solve_sop_plan(
+            sb_bundle,
+            config=SopRunConfig(
+                horizon_months=6,
+                demand_version="CONSENSUS",
+                strategy="baseline_rigid",
+                solver_preference="GUROBI",
+                strict_hard_constraints=True,
+                firm_work_orders=[
+                    FirmWorkOrderLock(
+                        line_id="LINE_SZ_1",
+                        sku_id="SKU_A1",
+                        period_id="M01",
+                        firm_qty=999_999.0,
+                        hard_lock=True,
+                    )
+                ],
+            ),
+            sop_package=pkg,
+        )
+        assert res_firm.solver_status == "INFEASIBLE"
+        assert res_firm.iis_report is not None
+        assert res_firm.iis_report["has_iis"] is True
+        assert res_firm.iis_report["method"] == "GUROBI_NATIVE_IIS"
+        assert any(
+            c in res_firm.iis_report["root_cause_categories"]
+            for c in ("FIRM_WORK_ORDER", "LINE_CAPACITY")
+        )
+    
+        # 2. 两家供应商最小份额各设 70%（总和 140% &gt; 100%）且强制全额履约
+        share_bundle, share_pkg = _make_share_conflict_bundle(tmp_path)
+        res_share = diagnose_sop_infeasibility(
+            share_bundle,
+            config=SopRunConfig(
+                horizon_months=2,
+                demand_version="CONSENSUS",
+                strategy="mip_optimal",
+                solver_preference="GUROBI",
+                require_full_demand_fulfillment=True,
+            ),
+            sop_package=share_pkg,
+        )
+&gt;       assert res_share["feasible"] is False
+E       assert True is False
+
+tests\test_solver_backends_and_iis.py:150: AssertionError</failure></testcase><testcase classname="tests.test_solver_backends_and_iis" name="test_open_source_farkas_deletion_iis_fallback" time="1.009"><failure message="assert True is False">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1492/test_open_source_farkas_deleti0')
+
+    def test_open_source_farkas_deletion_iis_fallback(tmp_path: Path) -&gt; None:
+        """验证无商业求解器时 HiGHS / CBC 均可通过弹性 Farkas + 删减过滤精确定位中文 IIS。"""
+        sb_bundle = load_case_scenario(SANDBOX_CASE, "baseline")
+        pkg = build_sop_data_package(sb_bundle, horizon_months=6, demand_version="CONSENSUS")
+        share_bundle, share_pkg = _make_share_conflict_bundle(tmp_path)
+    
+        for backend in ("HIGHS", "CBC"):
+            res_firm = solve_sop_plan(
+                sb_bundle,
+                config=SopRunConfig(
+                    horizon_months=6,
+                    demand_version="CONSENSUS",
+                    strategy="baseline_rigid",
+                    solver_preference=backend,
+                    strict_hard_constraints=True,
+                    firm_work_orders=[
+                        FirmWorkOrderLock(
+                            line_id="LINE_SZ_1",
+                            sku_id="SKU_A1",
+                            period_id="M01",
+                            firm_qty=999_999.0,
+                            hard_lock=True,
+                        )
+                    ],
+                ),
+                sop_package=pkg,
+            )
+            assert res_firm.solver_status == "INFEASIBLE"
+            assert res_firm.iis_report is not None
+            assert res_firm.iis_report["has_iis"] is True
+            assert res_firm.iis_report["method"] == "ELASTIC_DELETION_IIS"
+            assert res_firm.iis_report["elapsed_seconds"] &lt; 5.0
+            assert any(
+                c in res_firm.iis_report["root_cause_categories"]
+                for c in ("FIRM_WORK_ORDER", "LINE_CAPACITY")
+            )
+    
+            res_share = diagnose_sop_infeasibility(
+                share_bundle,
+                config=SopRunConfig(
+                    horizon_months=2,
+                    demand_version="CONSENSUS",
+                    strategy="mip_optimal",
+                    solver_preference=backend,
+                    require_full_demand_fulfillment=True,
+                ),
+                sop_package=share_pkg,
+            )
+&gt;           assert res_share["feasible"] is False
+E           assert True is False
+
+tests\test_solver_backends_and_iis.py:220: AssertionError</failure></testcase><testcase classname="tests.test_solver_backends_and_iis" name="test_hook_moq_infeasibility_iis" time="0.044"><failure message="assert True is False">tmp_path = WindowsPath('C:/Users/吴一帆/AppData/Local/Temp/pytest-of-吴一帆/pytest-1492/test_hook_moq_infeasibility_ii0')
+
+    def test_hook_moq_infeasibility_iis(tmp_path: Path) -&gt; None:
+        """验证外挂 MOQ 整型约束大于供应商月供能上限导致的纯整性冲突在 Gurobi 与 HiGHS 下均可溯源。"""
+        bundle, pkg = _build_micro_3node_2period_bundle(tmp_path / "moq_conflict")
+        bundle.supply_edges["min_order_qty"] = 500.0
+        bundle.supply_edges["max_monthly_capacity_qty"] = 100.0
+    
+        for backend in ("GUROBI", "HIGHS"):
+            diag = diagnose_sop_infeasibility(
+                bundle,
+                config=SopRunConfig(
+                    horizon_months=2,
+                    demand_version="CONSENSUS",
+                    strategy="mip_optimal",
+                    solver_preference=backend,
+                    require_full_demand_fulfillment=True,
+                ),
+                sop_package=pkg,
+                constraint_hooks=[SupplierMoqHook()],
+            )
+&gt;           assert diag["feasible"] is False
+E           assert True is False
+
+tests\test_solver_backends_and_iis.py:244: AssertionError</failure></testcase><testcase classname="tests.test_solver_backends_and_iis" name="test_sop_api_solver_selection_and_diagnose_iis" time="4.602" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_detect_oscillation_flags_ping_pong_only" time="0.003" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_capacity_adjust_penalty_prices_plan_churn" time="0.340" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_fast_loop_baseline_publishes_kpi" time="1.216" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_l1_shopfloor_flags_unstocked_semi_finished" time="0.214" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_calibration_uses_multiple_representative_months" time="0.142" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_calibration_single_month_backward_compatible" time="0.143" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_materials_without_supply_info_detection" time="0.171" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_kpi_gate_blocks_unknown_material_supply" time="1.319" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_calendar_skips_weekend_under_five_day_week" time="0.001" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_l1_nominal_week_follows_workdays_param" time="0.267" /><testcase classname="tests.test_p32_damping_materials_granularity" name="test_representative_months_cover_season_strata" time="0.065" /></testsuite></testsuites>

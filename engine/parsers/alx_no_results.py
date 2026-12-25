@@ -12,7 +12,7 @@ import pandas as pd
 from engine.scenario_loader import CaseBundle
 
 if TYPE_CHECKING:
-    from engine.sop.planner import SopPlanResult
+    from engine.sop.contracts import SopPlanResult
 
 
 def _classify_load_level(util_ratio: float, overflow_used: bool = False) -> str:

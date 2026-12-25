@@ -1,0 +1,2 @@
+edge_id,origin_site_id,dest_site_id,sku_id,role,priority_rank,sourcing_policy,lane_id
+DE_FAC1_DC1,FAC_1,DC_1,FG_1,PRIMARY,1,PRIORITY,L_FAC_DC

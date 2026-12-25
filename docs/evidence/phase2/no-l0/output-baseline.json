@@ -1,0 +1,288 @@
+{
+  "scenario": "baseline",
+  "title": "3 节点 × 2 周期手算守恒基线",
+  "config": {
+    "period_days": 30,
+    "num_periods": 2,
+    "start_date": "2027-01-01",
+    "allow_unmet_demand": false,
+    "solver_preference": "AUTO"
+  },
+  "input_fingerprint": "610dec11bbbb887f190928fa8d75de21e196c69ea2a5187165a285247f232c1e",
+  "config_fingerprint": "9336552c13c63926c73d00199b4ee7c7dcf0dcf2257ec8ce8901e246ca1a9481",
+  "output_fingerprint": "84b81c5f62d13556c9a71707d5c5295cedf81ada6dfa0b6f2a16cbe2cbd8bd06",
+  "input": {
+    "periods": [
+      {
+        "index": 0,
+        "label": "P1",
+        "start_date": "2027-01-01",
+        "end_date": "2027-01-30"
+      },
+      {
+        "index": 1,
+        "label": "P2",
+        "start_date": "2027-01-31",
+        "end_date": "2027-03-01"
+      }
+    ],
+    "nodes": [
+      {
+        "site_id": "CUST_1",
+        "site_type": "CUSTOMER",
+        "role": "sink"
+      },
+      {
+        "site_id": "DC_1",
+        "site_type": "DC",
+        "role": "transit"
+      },
+      {
+        "site_id": "SUP_1",
+        "site_type": "SUPPLIER",
+        "role": "source"
+      }
+    ],
+    "arcs": [
+      {
+        "lane_id": "L_DC_CUST",
+        "origin": "DC_1",
+        "dest": "CUST_1",
+        "unit_costs": [
+          [
+            "SKU_A",
+            1.0
+          ]
+        ],
+        "cost_basis": "按整车满载折算单件固定费（固定费 × 单件重量 / 整车载重）"
+      },
+      {
+        "lane_id": "L_SUP_CUST",
+        "origin": "SUP_1",
+        "dest": "CUST_1",
+        "unit_costs": [
+          [
+            "SKU_A",
+            4.0
+          ]
+        ],
+        "cost_basis": "按公斤费率折算单件变动费（最低收费 min_charge_cny 未计入）"
+      },
+      {
+        "lane_id": "L_SUP_DC",
+        "origin": "SUP_1",
+        "dest": "DC_1",
+        "unit_costs": [
+          [
+            "SKU_A",
+            2.0
+          ]
+        ],
+        "cost_basis": "按公斤费率折算单件变动费（最低收费 min_charge_cny 未计入）"
+      }
+    ],
+    "skus": [
+      "SKU_A"
+    ],
+    "demands": [
+      {
+        "customer_id": "CUST_1",
+        "sku_id": "SKU_A",
+        "period": 0,
+        "qty": 50.0,
+        "penalty_per_unit": null,
+        "trace_ids": [
+          "D1"
+        ]
+      },
+      {
+        "customer_id": "CUST_1",
+        "sku_id": "SKU_A",
+        "period": 1,
+        "qty": 40.0,
+        "penalty_per_unit": null,
+        "trace_ids": [
+          "D2"
+        ]
+      }
+    ],
+    "inventories": [
+      {
+        "site_id": "DC_1",
+        "sku_id": "SKU_A",
+        "initial_on_hand": 60.0,
+        "holding_cost_per_unit_period": 1.643835616438356,
+        "stockout_penalty_per_unit": null
+      }
+    ],
+    "assumptions": [
+      "供给：入度为 0 的非需求站点视为供给源（SUP_1），期内供给无限且不含采购成本。",
+      "运输：按单件变动成本线性计价；最低收费 min_charge_cny 与整车趟次未建模（运力池属 NO-L1）。",
+      "时效：车道 transit_hours 未建模，期内发货即期内到货。",
+      "容量：车道与站点容量未建模。",
+      "需求：硬约束，不允许缺货。",
+      "持货：按期末库存计价，单件单期持货成本 = 年费率 × 货值 × 30 / 365；期初库存为沉没资产。",
+      "越库：CROSS_DOCK 站点按中转节点处理，允许持货并计持货成本，不强制零库存。"
+    ],
+    "warnings": []
+  },
+  "result": {
+    "status": "OPTIMAL",
+    "solver": "GUROBI",
+    "is_mip": false,
+    "elapsed_seconds": 0.062,
+    "objective_total": 166.438356164,
+    "cost_breakdown": {
+      "持货成本": 16.438356164,
+      "缺货惩罚": 0.0,
+      "运输成本": 150.0
+    },
+    "objective_check_delta": 0.0,
+    "modules": [
+      "flow_balance",
+      "demand_fulfillment",
+      "inventory_carry"
+    ],
+    "diagnostics": [],
+    "assumptions": [
+      "供给：入度为 0 的非需求站点视为供给源（SUP_1），期内供给无限且不含采购成本。",
+      "运输：按单件变动成本线性计价；最低收费 min_charge_cny 与整车趟次未建模（运力池属 NO-L1）。",
+      "时效：车道 transit_hours 未建模，期内发货即期内到货。",
+      "容量：车道与站点容量未建模。",
+      "需求：硬约束，不允许缺货。",
+      "持货：按期末库存计价，单件单期持货成本 = 年费率 × 货值 × 30 / 365；期初库存为沉没资产。",
+      "越库：CROSS_DOCK 站点按中转节点处理，允许持货并计持货成本，不强制零库存。"
+    ],
+    "warnings": [],
+    "input_fingerprint": "610dec11bbbb887f190928fa8d75de21e196c69ea2a5187165a285247f232c1e",
+    "config_fingerprint": "9336552c13c63926c73d00199b4ee7c7dcf0dcf2257ec8ce8901e246ca1a9481",
+    "output_fingerprint": "84b81c5f62d13556c9a71707d5c5295cedf81ada6dfa0b6f2a16cbe2cbd8bd06",
+    "kpi_publishable": false,
+    "table_rows": {
+      "demand": 2,
+      "flows": 6,
+      "inventory": 2,
+      "supply": 2
+    }
+  },
+  "tables": {
+    "demand": [
+      {
+        "customer_id": "CUST_1",
+        "sku_id": "SKU_A",
+        "period": "P1",
+        "demand_qty": 50.0,
+        "delivered_qty": 50.0,
+        "unmet_qty": 0.0,
+        "penalty_cny_per_unit": 0.0,
+        "penalty_cost_cny": 0.0
+      },
+      {
+        "customer_id": "CUST_1",
+        "sku_id": "SKU_A",
+        "period": "P2",
+        "demand_qty": 40.0,
+        "delivered_qty": 40.0,
+        "unmet_qty": 0.0,
+        "penalty_cny_per_unit": 0.0,
+        "penalty_cost_cny": 0.0
+      }
+    ],
+    "flows": [
+      {
+        "lane_id": "L_DC_CUST",
+        "origin_site_id": "DC_1",
+        "dest_site_id": "CUST_1",
+        "sku_id": "SKU_A",
+        "period": "P1",
+        "qty": 50.0,
+        "unit_cost_cny": 1.0,
+        "cost_cny": 50.0
+      },
+      {
+        "lane_id": "L_DC_CUST",
+        "origin_site_id": "DC_1",
+        "dest_site_id": "CUST_1",
+        "sku_id": "SKU_A",
+        "period": "P2",
+        "qty": 40.0,
+        "unit_cost_cny": 1.0,
+        "cost_cny": 40.0
+      },
+      {
+        "lane_id": "L_SUP_CUST",
+        "origin_site_id": "SUP_1",
+        "dest_site_id": "CUST_1",
+        "sku_id": "SKU_A",
+        "period": "P1",
+        "qty": 0.0,
+        "unit_cost_cny": 4.0,
+        "cost_cny": 0.0
+      },
+      {
+        "lane_id": "L_SUP_CUST",
+        "origin_site_id": "SUP_1",
+        "dest_site_id": "CUST_1",
+        "sku_id": "SKU_A",
+        "period": "P2",
+        "qty": 0.0,
+        "unit_cost_cny": 4.0,
+        "cost_cny": 0.0
+      },
+      {
+        "lane_id": "L_SUP_DC",
+        "origin_site_id": "SUP_1",
+        "dest_site_id": "DC_1",
+        "sku_id": "SKU_A",
+        "period": "P1",
+        "qty": 0.0,
+        "unit_cost_cny": 2.0,
+        "cost_cny": 0.0
+      },
+      {
+        "lane_id": "L_SUP_DC",
+        "origin_site_id": "SUP_1",
+        "dest_site_id": "DC_1",
+        "sku_id": "SKU_A",
+        "period": "P2",
+        "qty": 30.0,
+        "unit_cost_cny": 2.0,
+        "cost_cny": 60.0
+      }
+    ],
+    "inventory": [
+      {
+        "site_id": "DC_1",
+        "sku_id": "SKU_A",
+        "period": "P1",
+        "beginning_qty": 60.0,
+        "ending_qty": 10.0,
+        "holding_cost_cny_per_unit": 1.643835616438356,
+        "holding_cost_cny": 16.43835616438356
+      },
+      {
+        "site_id": "DC_1",
+        "sku_id": "SKU_A",
+        "period": "P2",
+        "beginning_qty": 10.0,
+        "ending_qty": 0.0,
+        "holding_cost_cny_per_unit": 1.643835616438356,
+        "holding_cost_cny": 0.0
+      }
+    ],
+    "supply": [
+      {
+        "site_id": "SUP_1",
+        "sku_id": "SKU_A",
+        "period": "P1",
+        "qty": 0.0
+      },
+      {
+        "site_id": "SUP_1",
+        "sku_id": "SKU_A",
+        "period": "P2",
+        "qty": 30.0
+      }
+    ]
+  }
+}

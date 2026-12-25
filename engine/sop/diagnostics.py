@@ -613,3 +613,150 @@ def translate_iis_to_chinese(
         )
 
     return iis_report, diag_items
+
+
+#: NO 侧约束类别 token → legacy IIS 词表（2.5c-S3 切流契约兼容）
+_NO_TO_LEGACY_IIS_CATEGORY: dict[str, str] = {
+    "FIRM_ORDER": "FIRM_WORK_ORDER",
+    "FROZEN_ZONE": "FROZEN_ZONE",
+    "LINE_CAPACITY": "LINE_CAPACITY",
+    "SUBCONTRACT_CAPACITY": "SUBCONTRACT_CAPACITY",
+    "TRANSPORT_POOL": "TRANSPORT_POOL",
+    "FLOW_BALANCE": "MATERIAL_BALANCE",
+    "SINK_BALANCE": "MATERIAL_BALANCE",
+    "WAREHOUSE_STORAGE": "WAREHOUSE_CAPACITY",
+    "WAREHOUSE_THROUGHPUT": "WAREHOUSE_CAPACITY",
+    "DEMAND": "DEMAND_FULFILLMENT",
+    "SERVICE_FLOOR": "DEMAND_FULFILLMENT",
+    "SUPPLIER_CAPACITY": "SUPPLIER_CAPACITY",
+    "SUPPLIER_SHARE": "SUPPLIER_SHARE",
+    "DIST_SHARE": "DIST_SHARE",
+    "STRATEGY_BOUND": "STRATEGY_BOUND",
+}
+
+#: NO ``CUSTOM_RULE`` 按约束名前缀细分（MOQ_MIN/MOQ_MAX → 采购 MOQ；SRC_FLOW/SRC_ONE → 单源锁定）
+_NO_CUSTOM_RULE_PREFIX_CATEGORY: tuple[tuple[str, str], ...] = (
+    ("MOQ_", "SUPPLIER_MOQ"),
+    ("SRC_", "SINGLE_SOURCE_LOCK"),
+)
+
+
+def _legacy_iis_category(no_category: str, name: Any) -> str:
+    """NO 侧类别 token → legacy 词表（未映射者归 OTHER，原值保留在 ``no_category``）。"""
+    if no_category == "CUSTOM_RULE":
+        for prefix, legacy in _NO_CUSTOM_RULE_PREFIX_CATEGORY:
+            if str(name).startswith(prefix):
+                return legacy
+        return "OTHER"
+    return _NO_TO_LEGACY_IIS_CATEGORY.get(no_category, "OTHER")
+
+
+def build_iis_report_from_no_iis(no_iis: dict[str, Any]) -> dict[str, Any]:
+    """把 NO 结构化 IIS（``engine/no/diagnostics.py::structured_iis_report``）装配为 legacy 兼容报告。
+
+    2.5c-S3 切流：``/api/sop/diagnose-iis`` 与既有消费者读取 legacy 的 ``has_iis`` / ``method`` /
+    ``member_count`` / ``members`` / ``summary_zh`` / ``root_cause_categories`` /
+    ``suggested_actions_zh`` 等键，这里按同一键集合装配；NO 原生结构以 ``no_native`` 增量保留。
+    类别 token 按 ``_NO_TO_LEGACY_IIS_CATEGORY`` 映射到 legacy 词表，NO 原值保留在成员 ``no_category``。
+    """
+    constraints = list(no_iis.get("constraints") or [])
+    var_bounds = list(no_iis.get("var_bounds") or [])
+    notes = [str(x) for x in (no_iis.get("notes") or [])]
+
+    members: list[dict[str, Any]] = []
+    for c in constraints:
+        no_cat = str(c.get("category") or "OTHER")
+        cat = _legacy_iis_category(no_cat, c.get("name"))
+        members.append(
+            {
+                "name": c.get("name"),
+                "kind": "CONSTRAINT",
+                "side": c.get("side"),
+                "category": cat,
+                "category_label_zh": _CATEGORY_LABELS_ZH.get(cat, cat),
+                "no_category": no_cat,
+                "period_id": c.get("period_id") or "ALL",
+                "entity_id": c.get("entity_id") or "",
+                "sku_id": c.get("sku_id") or "",
+                "description_zh": c.get("description_zh") or str(c.get("name")),
+                "suggested_action_zh": c.get("suggested_action_zh") or "",
+            }
+        )
+    for v in var_bounds:
+        side = str(v.get("bound") or "").upper()
+        members.append(
+            {
+                "name": v.get("name"),
+                "kind": "VAR_LB" if side == "LB" else "VAR_UB",
+                "side": side,
+                "category": "OTHER",
+                "category_label_zh": _CATEGORY_LABELS_ZH["OTHER"],
+                "no_category": "VAR_BOUND",
+                "period_id": "ALL",
+                "entity_id": "",
+                "sku_id": "",
+                "description_zh": v.get("description_zh") or str(v.get("name")),
+                "suggested_action_zh": "",
+            }
+        )
+    if var_bounds:
+        notes.append("NO 侧变量边界成员未携带业务类别，已按 OTHER 归类。")
+    notes.append("类别 token 已由 NO 词表映射到 legacy 词表（成员 no_category 保留 NO 原值）；未映射者归 OTHER。")
+
+    priority_order = {
+        "FIRM_WORK_ORDER": 0,
+        "FROZEN_ZONE": 1,
+        "SUPPLIER_SHARE": 2,
+        "DIST_SHARE": 3,
+        "SUPPLIER_MOQ": 4,
+        "SINGLE_SOURCE_LOCK": 5,
+        "DEMAND_FULFILLMENT": 6,
+        "LINE_CAPACITY": 7,
+        "SUPPLIER_CAPACITY": 8,
+        "TRANSPORT_POOL": 9,
+        "WAREHOUSE_CAPACITY": 10,
+        "STRATEGY_BOUND": 11,
+        "MATERIAL_BALANCE": 12,
+        "OTHER": 99,
+    }
+    members.sort(key=lambda m: (priority_order.get(m["category"], 50), m["period_id"], str(m["name"])))
+
+    categories: list[str] = []
+    actions_zh: list[str] = []
+    for m in members:
+        if m["category"] not in categories:
+            categories.append(m["category"])
+        act = str(m.get("suggested_action_zh") or "").strip()
+        if act and act not in actions_zh:
+            actions_zh.append(act)
+    if not actions_zh:
+        actions_zh.append("检查上述极小冲突子系统涉及的产线工时、锁定工单、采购份额及策略扩容开关。")
+
+    method = no_iis.get("method")
+    method_label_zh = _IIS_METHOD_LABELS_ZH.get(str(method), str(method))
+    non_balance = [m for m in members if m["category"] != "MATERIAL_BALANCE"]
+    focus_items = non_balance[:3] if non_balance else members[:3]
+    focus_text = "；".join(str(m["description_zh"]) for m in focus_items) if focus_items else "未提取到具体冲突成员"
+    cat_labels = "、".join(_CATEGORY_LABELS_ZH.get(c, c) for c in categories[:4])
+    summary_zh = (
+        f"经 {method_label_zh} 定位，模型存在不可行硬冲突（极小冲突核含 {len(members)} 条约束/边界，"
+        f"涉及 {cat_labels or '关键约束'}）：{focus_text}"
+    )
+
+    return {
+        "has_iis": True,
+        "method": method,
+        "method_label_zh": method_label_zh,
+        "solver_name": no_iis.get("solver_name"),
+        "elapsed_seconds": no_iis.get("elapsed_seconds"),
+        "member_count": len(members),
+        "summary_zh": summary_zh,
+        "root_cause_categories": categories,
+        "members": members,
+        "suggested_actions_zh": actions_zh[:8],
+        "notes": notes,
+        # NO 侧增量披露（legacy 无对应键）
+        "extracted": no_iis.get("extracted", True),
+        "error": no_iis.get("error"),
+        "no_native": no_iis,
+    }

@@ -1,0 +1,12 @@
+源库: C:\AI\Anylo\output\project.sqlite
+源库 SHA-256（校验前）: dc4534eba4c871425e6c8ce13d8dce9158b02d82db4c20651a7c2ddf3346015d
+情景数: 1
+[PASS] LOK_223/LOK_223_Baseline inventory_policy_templates: 行数=0 ERROR=0 WARNING=0 INFO=0
+[PASS] LOK_223/LOK_223_Baseline inventory_policy_assignments: 行数=0 ERROR=0 WARNING=0 INFO=0
+[PASS] LOK_223/LOK_223_Baseline inventory_policy_extensions: 行数=8 ERROR=0 WARNING=0 INFO=0
+[PASS] LOK_223/LOK_223_Baseline inventory_policy_floors: 行数=0 ERROR=0 WARNING=0 INFO=0
+反例（内存内，不落库）错误码: ['E_ENUM', 'E_RANGE']
+源库 SHA-256（校验后）: dc4534eba4c871425e6c8ce13d8dce9158b02d82db4c20651a7c2ddf3346015d
+已登记表: ('sites', 'products', 'transport_lanes', 'inventory_policies', 'demand_orders', 'production_shift_tiers', 'scenario_overlay', 'scenario_overlay.inventory_scale_rule', 'scenario_overlay.event_spec', 'scenario_overlay.facility_expense_spec', 'inventory_policy_templates', 'inventory_policy_assignments', 'inventory_policy_extensions', 'inventory_policy_floors')
+库存策略配置四表: ('inventory_policy_templates', 'inventory_policy_assignments', 'inventory_policy_extensions', 'inventory_policy_floors')
+PASS 全部检查通过

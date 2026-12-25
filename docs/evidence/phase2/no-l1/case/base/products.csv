@@ -1,0 +1,3 @@
+sku_id,sku_name,product_family,base_unit,unit_weight_kg,unit_volume_m3,units_per_pallet,unit_value
+RM_1,原料,RAW_MAT,pcs,2.0,0.01,50.0,25.0
+FG_1,成品,FAM_FG,pcs,10.0,0.05,20.0,120.0

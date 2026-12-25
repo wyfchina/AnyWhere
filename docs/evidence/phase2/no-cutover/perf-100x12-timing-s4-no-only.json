@@ -1,0 +1,33 @@
+{
+  "case": "enterprise_100x12 (100 供应商 × 12 工厂 × 3 DC × 12 客户 × 18 月, seed=42)",
+  "config": "horizon=18, granularity=monthly_18, strategy=mip_optimal, hooks=无",
+  "engine": "NO-only（2.5c-S4：engine/sop/planner.py 已退场）",
+  "build_sop_data_package_seconds": 0.047,
+  "no_adapter_seconds": 2.688,
+  "no_adapter_reported_elapsed_seconds": 2.688,
+  "no_adapter_solver": "GUROBI",
+  "no_adapter_status": "OPTIMAL",
+  "no_breakdown_seconds": {
+    "translate": 0.015,
+    "compile_no_model_input": 0.078,
+    "attach_no_l1": 0.0,
+    "kernel_run_no_plan": 29.766
+  },
+  "no_kernel_solver": null,
+  "no_kernel_status": "OPTIMAL",
+  "assert_threshold_seconds": 15.0,
+  "archived_dual_engine_timings": {
+    "perf-100x12-timing-presparse.json": {
+      "legacy_planner_seconds": 1.688,
+      "no_adapter_seconds": 25.953
+    },
+    "perf-100x12-timing-sparse-preb1.json": {
+      "legacy_planner_seconds": 1.078,
+      "no_adapter_seconds": 1.719
+    },
+    "perf-100x12-timing.json": {
+      "legacy_planner_seconds": 1.219,
+      "no_adapter_seconds": 2.062
+    }
+  }
+}

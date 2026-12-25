@@ -1,0 +1,2070 @@
+{
+  "case": "NO_US_Distribution_Network",
+  "alx_version": "3.4.3 Pro",
+  "generated_by": "docs/evidence/phase2/no-l2/verify_no_l2_alx_us_dist.py",
+  "period": {
+    "start": "2023-01-01",
+    "period_days": 365,
+    "num_periods": 1
+  },
+  "reference": {
+    "facilities": [
+      "DC Austin",
+      "DC Carson City",
+      "DC Houston",
+      "DC Las Vegas",
+      "DC Lufkin",
+      "DC Lynchburg",
+      "DC Reno",
+      "DC Richmond",
+      "DC Washington",
+      "Port Norfolk",
+      "Port of Charleston",
+      "Port of Houston",
+      "Port of Long Beach",
+      "Port of Los Angeles",
+      "Port of New Orleans",
+      "Port of New York",
+      "Port of Oakland",
+      "Port of Savannah",
+      "Port of Seattle"
+    ],
+    "ports": [
+      "Port Norfolk",
+      "Port of Charleston",
+      "Port of Houston",
+      "Port of Long Beach",
+      "Port of Los Angeles",
+      "Port of New Orleans",
+      "Port of New York",
+      "Port of Oakland",
+      "Port of Savannah",
+      "Port of Seattle"
+    ],
+    "dcs": [
+      "DC Austin",
+      "DC Carson City",
+      "DC Houston",
+      "DC Las Vegas",
+      "DC Lufkin",
+      "DC Lynchburg",
+      "DC Reno",
+      "DC Richmond",
+      "DC Washington"
+    ],
+    "customers": 70,
+    "demand_rows": 84,
+    "total_demand_qty": 72288.0,
+    "path1_max_abs_diff": 2.7284841053187847e-12,
+    "detour_stats": {
+      "PORT_TO_DC": {
+        "count": 19.0,
+        "min": 1.1083220112628451,
+        "median": 1.141121673498345,
+        "max": 1.2330335784475752
+      },
+      "DC_TO_CUSTOMER": {
+        "count": 127.0,
+        "min": 1.0436604399623879,
+        "median": 1.153560495459417,
+        "max": 1.7394475344368188
+      },
+      "PORT_TO_CUSTOMER": {
+        "count": 33.0,
+        "min": 1.0556966794851677,
+        "median": 1.202305242983094,
+        "max": 1.8591404193977776
+      }
+    },
+    "detour_factor": {
+      "PORT_TO_DC": 1.141121673498345,
+      "DC_TO_CUSTOMER": 1.153560495459417,
+      "PORT_TO_CUSTOMER": 1.202305242983094
+    },
+    "observed_arcs": 184,
+    "full_arcs": 1430
+  },
+  "explained_constants": {
+    "supply_cost": 20160000.0,
+    "note": "NO 无制造资质边即无 supply_edges，Supply Cost 作为常数项不参与选址决策。"
+  },
+  "mode_a": [
+    {
+      "iteration": 1,
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 0.0,
+      "arcs": 74,
+      "alx_sites": [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of New Orleans"
+      ],
+      "no_sites": [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of New Orleans"
+      ],
+      "sites_match": true,
+      "no_objective_total": 12173230.984306,
+      "objective_check_delta": 0.0,
+      "cost_rows": [
+        {
+          "科目": "运输成本",
+          "ALX 科目": "Total Transportation Cost",
+          "NO": 8007224.584306,
+          "ALX": 8007224.584306,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "入库装卸成本",
+          "ALX 科目": "Total Inbound Cost",
+          "NO": 364003.2,
+          "ALX": 364003.2,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "出库装卸成本",
+          "ALX 科目": "Total Outbound Cost",
+          "NO": 364003.2,
+          "ALX": 364003.2,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点开办费",
+          "ALX 科目": "Total Initial Cost",
+          "NO": 3000000.0,
+          "ALX": 3000000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点关闭费",
+          "ALX 科目": "Total Closing Cost",
+          "NO": 0.0,
+          "ALX": 0.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点固定运营费",
+          "ALX 科目": "Total Other Cost",
+          "NO": 438000.0,
+          "ALX": 438000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "合计（不含 Supply Cost）",
+          "ALX 科目": "上述科目之和",
+          "NO": 12173230.984306,
+          "ALX": 12173230.984306,
+          "差额": 0.0,
+          "一致": true
+        }
+      ],
+      "flow_diff": {
+        "arc_sku_pairs": 104,
+        "mismatched_pairs": 0,
+        "max_abs_diff": 0.0,
+        "max_abs_diff_key": [
+          "DC Austin",
+          "Albuquerque",
+          "Furniture"
+        ],
+        "no_total_qty": 210816.0,
+        "alx_total_qty": 210816.0
+      },
+      "delivered_qty": 72288.0,
+      "assets": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "Ports",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 2",
+          "group_name": "West",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 3",
+          "group_name": "South",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 4",
+          "group_name": "East",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        }
+      ],
+      "warnings": [
+        "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC Austin, Furniture)、(DC Austin, Gardening equipment)、(DC Austin, Large home appliances)、(DC Austin, Lighting)、(DC Austin, Small appliances)、(DC Lynchburg, Furniture)、(DC Lynchburg, Gardening equipment)、(DC Lynchburg, Large home appliances)、(DC Lynchburg, Lighting)、(DC Lynchburg, Small appliances)、(DC Reno, Furniture)、(DC Reno, Gardening equipment)、(DC Reno, Large home appliances)、(DC Reno, Lighting)、(DC Reno, Small appliances)、(Port of New Orleans, Furniture)、(Port of New Orleans, Gardening equipment)、(Port of New Orleans, Large home appliances)、(Port of New Orleans, Lighting)、(Port of New Orleans, Small appliances)"
+      ]
+    },
+    {
+      "iteration": 2,
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 0.0,
+      "arcs": 74,
+      "alx_sites": [
+        "DC Austin",
+        "DC Las Vegas",
+        "DC Lynchburg",
+        "Port of New Orleans"
+      ],
+      "no_sites": [
+        "DC Austin",
+        "DC Las Vegas",
+        "DC Lynchburg",
+        "Port of New Orleans"
+      ],
+      "sites_match": true,
+      "no_objective_total": 12231969.045649,
+      "objective_check_delta": 0.0,
+      "cost_rows": [
+        {
+          "科目": "运输成本",
+          "ALX 科目": "Total Transportation Cost",
+          "NO": 7827925.045649,
+          "ALX": 7827925.045649,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "入库装卸成本",
+          "ALX 科目": "Total Inbound Cost",
+          "NO": 376272.0,
+          "ALX": 376272.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "出库装卸成本",
+          "ALX 科目": "Total Outbound Cost",
+          "NO": 376272.0,
+          "ALX": 376272.0,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点开办费",
+          "ALX 科目": "Total Initial Cost",
+          "NO": 3250000.0,
+          "ALX": 3250000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点关闭费",
+          "ALX 科目": "Total Closing Cost",
+          "NO": 0.0,
+          "ALX": 0.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点固定运营费",
+          "ALX 科目": "Total Other Cost",
+          "NO": 401500.0,
+          "ALX": 401500.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "合计（不含 Supply Cost）",
+          "ALX 科目": "上述科目之和",
+          "NO": 12231969.045649,
+          "ALX": 12231969.045649,
+          "差额": -0.0,
+          "一致": true
+        }
+      ],
+      "flow_diff": {
+        "arc_sku_pairs": 104,
+        "mismatched_pairs": 0,
+        "max_abs_diff": 0.0,
+        "max_abs_diff_key": [
+          "DC Austin",
+          "Albuquerque",
+          "Furniture"
+        ],
+        "no_total_qty": 210816.0,
+        "alx_total_qty": 210816.0
+      },
+      "delivered_qty": 72288.0,
+      "assets": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "Ports",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 2",
+          "group_name": "West",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 3",
+          "group_name": "South",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 4",
+          "group_name": "East",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        }
+      ],
+      "warnings": [
+        "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC Austin, Furniture)、(DC Austin, Gardening equipment)、(DC Austin, Large home appliances)、(DC Austin, Lighting)、(DC Austin, Small appliances)、(DC Las Vegas, Furniture)、(DC Las Vegas, Gardening equipment)、(DC Las Vegas, Large home appliances)、(DC Las Vegas, Lighting)、(DC Las Vegas, Small appliances)、(DC Lynchburg, Furniture)、(DC Lynchburg, Gardening equipment)、(DC Lynchburg, Large home appliances)、(DC Lynchburg, Lighting)、(DC Lynchburg, Small appliances)、(Port of New Orleans, Furniture)、(Port of New Orleans, Gardening equipment)、(Port of New Orleans, Large home appliances)、(Port of New Orleans, Lighting)、(Port of New Orleans, Small appliances)"
+      ]
+    },
+    {
+      "iteration": 3,
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 0.0,
+      "arcs": 74,
+      "alx_sites": [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of Savannah"
+      ],
+      "no_sites": [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of Savannah"
+      ],
+      "sites_match": true,
+      "no_objective_total": 12246110.634834,
+      "objective_check_delta": 0.0,
+      "cost_rows": [
+        {
+          "科目": "运输成本",
+          "ALX 科目": "Total Transportation Cost",
+          "NO": 7940251.434834,
+          "ALX": 7940251.434834,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "入库装卸成本",
+          "ALX 科目": "Total Inbound Cost",
+          "NO": 433929.6,
+          "ALX": 433929.6,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "出库装卸成本",
+          "ALX 科目": "Total Outbound Cost",
+          "NO": 433929.6,
+          "ALX": 433929.6,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点开办费",
+          "ALX 科目": "Total Initial Cost",
+          "NO": 3000000.0,
+          "ALX": 3000000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点关闭费",
+          "ALX 科目": "Total Closing Cost",
+          "NO": 0.0,
+          "ALX": 0.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点固定运营费",
+          "ALX 科目": "Total Other Cost",
+          "NO": 438000.0,
+          "ALX": 438000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "合计（不含 Supply Cost）",
+          "ALX 科目": "上述科目之和",
+          "NO": 12246110.634834,
+          "ALX": 12246110.634834,
+          "差额": 0.0,
+          "一致": true
+        }
+      ],
+      "flow_diff": {
+        "arc_sku_pairs": 104,
+        "mismatched_pairs": 0,
+        "max_abs_diff": 0.0,
+        "max_abs_diff_key": [
+          "DC Austin",
+          "Albuquerque",
+          "Furniture"
+        ],
+        "no_total_qty": 214272.0,
+        "alx_total_qty": 214272.0
+      },
+      "delivered_qty": 72288.0,
+      "assets": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "Ports",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 2",
+          "group_name": "West",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 3",
+          "group_name": "South",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 4",
+          "group_name": "East",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        }
+      ],
+      "warnings": [
+        "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC Austin, Furniture)、(DC Austin, Gardening equipment)、(DC Austin, Large home appliances)、(DC Austin, Lighting)、(DC Austin, Small appliances)、(DC Lynchburg, Furniture)、(DC Lynchburg, Gardening equipment)、(DC Lynchburg, Large home appliances)、(DC Lynchburg, Lighting)、(DC Lynchburg, Small appliances)、(DC Reno, Furniture)、(DC Reno, Gardening equipment)、(DC Reno, Large home appliances)、(DC Reno, Lighting)、(DC Reno, Small appliances)、(Port of Savannah, Furniture)、(Port of Savannah, Gardening equipment)、(Port of Savannah, Large home appliances)、(Port of Savannah, Lighting)、(Port of Savannah, Small appliances)"
+      ]
+    },
+    {
+      "iteration": 4,
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 0.0,
+      "arcs": 74,
+      "alx_sites": [
+        "DC Austin",
+        "DC Las Vegas",
+        "DC Lynchburg",
+        "Port of Savannah"
+      ],
+      "no_sites": [
+        "DC Austin",
+        "DC Las Vegas",
+        "DC Lynchburg",
+        "Port of Savannah"
+      ],
+      "sites_match": true,
+      "no_objective_total": 12286210.218457,
+      "objective_check_delta": 0.0,
+      "cost_rows": [
+        {
+          "科目": "运输成本",
+          "ALX 科目": "Total Transportation Cost",
+          "NO": 7738166.218457,
+          "ALX": 7738166.218457,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "入库装卸成本",
+          "ALX 科目": "Total Inbound Cost",
+          "NO": 448272.0,
+          "ALX": 448272.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "出库装卸成本",
+          "ALX 科目": "Total Outbound Cost",
+          "NO": 448272.0,
+          "ALX": 448272.0,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点开办费",
+          "ALX 科目": "Total Initial Cost",
+          "NO": 3250000.0,
+          "ALX": 3250000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点关闭费",
+          "ALX 科目": "Total Closing Cost",
+          "NO": 0.0,
+          "ALX": 0.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点固定运营费",
+          "ALX 科目": "Total Other Cost",
+          "NO": 401500.0,
+          "ALX": 401500.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "合计（不含 Supply Cost）",
+          "ALX 科目": "上述科目之和",
+          "NO": 12286210.218457,
+          "ALX": 12286210.218457,
+          "差额": 0.0,
+          "一致": true
+        }
+      ],
+      "flow_diff": {
+        "arc_sku_pairs": 104,
+        "mismatched_pairs": 0,
+        "max_abs_diff": 0.0,
+        "max_abs_diff_key": [
+          "DC Austin",
+          "Albuquerque",
+          "Furniture"
+        ],
+        "no_total_qty": 214272.0,
+        "alx_total_qty": 214272.0
+      },
+      "delivered_qty": 72288.0,
+      "assets": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "Ports",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 2",
+          "group_name": "West",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 3",
+          "group_name": "South",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 4",
+          "group_name": "East",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        }
+      ],
+      "warnings": [
+        "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC Austin, Furniture)、(DC Austin, Gardening equipment)、(DC Austin, Large home appliances)、(DC Austin, Lighting)、(DC Austin, Small appliances)、(DC Las Vegas, Furniture)、(DC Las Vegas, Gardening equipment)、(DC Las Vegas, Large home appliances)、(DC Las Vegas, Lighting)、(DC Las Vegas, Small appliances)、(DC Lynchburg, Furniture)、(DC Lynchburg, Gardening equipment)、(DC Lynchburg, Large home appliances)、(DC Lynchburg, Lighting)、(DC Lynchburg, Small appliances)、(Port of Savannah, Furniture)、(Port of Savannah, Gardening equipment)、(Port of Savannah, Large home appliances)、(Port of Savannah, Lighting)、(Port of Savannah, Small appliances)"
+      ]
+    },
+    {
+      "iteration": 5,
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 0.0,
+      "arcs": 74,
+      "alx_sites": [
+        "DC Lufkin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of New Orleans"
+      ],
+      "no_sites": [
+        "DC Lufkin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of New Orleans"
+      ],
+      "sites_match": true,
+      "no_objective_total": 12312998.965137,
+      "objective_check_delta": 1.862645149230957e-09,
+      "cost_rows": [
+        {
+          "科目": "运输成本",
+          "ALX 科目": "Total Transportation Cost",
+          "NO": 8002770.965137,
+          "ALX": 8002770.965137,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "入库装卸成本",
+          "ALX 科目": "Total Inbound Cost",
+          "NO": 342864.0,
+          "ALX": 342864.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "出库装卸成本",
+          "ALX 科目": "Total Outbound Cost",
+          "NO": 342864.0,
+          "ALX": 342864.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点开办费",
+          "ALX 科目": "Total Initial Cost",
+          "NO": 3150000.0,
+          "ALX": 3150000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点关闭费",
+          "ALX 科目": "Total Closing Cost",
+          "NO": 0.0,
+          "ALX": 0.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点固定运营费",
+          "ALX 科目": "Total Other Cost",
+          "NO": 474500.0,
+          "ALX": 474500.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "合计（不含 Supply Cost）",
+          "ALX 科目": "上述科目之和",
+          "NO": 12312998.965137,
+          "ALX": 12312998.965137,
+          "差额": 0.0,
+          "一致": true
+        }
+      ],
+      "flow_diff": {
+        "arc_sku_pairs": 104,
+        "mismatched_pairs": 0,
+        "max_abs_diff": 0.0,
+        "max_abs_diff_key": [
+          "DC Lufkin",
+          "Albuquerque",
+          "Furniture"
+        ],
+        "no_total_qty": 213120.0,
+        "alx_total_qty": 213120.0
+      },
+      "delivered_qty": 72288.0,
+      "assets": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "Ports",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 2",
+          "group_name": "West",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 3",
+          "group_name": "South",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 4",
+          "group_name": "East",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        }
+      ],
+      "warnings": [
+        "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC Lufkin, Furniture)、(DC Lufkin, Gardening equipment)、(DC Lufkin, Large home appliances)、(DC Lufkin, Lighting)、(DC Lufkin, Small appliances)、(DC Lynchburg, Furniture)、(DC Lynchburg, Gardening equipment)、(DC Lynchburg, Large home appliances)、(DC Lynchburg, Lighting)、(DC Lynchburg, Small appliances)、(DC Reno, Furniture)、(DC Reno, Gardening equipment)、(DC Reno, Large home appliances)、(DC Reno, Lighting)、(DC Reno, Small appliances)、(Port of New Orleans, Furniture)、(Port of New Orleans, Gardening equipment)、(Port of New Orleans, Large home appliances)、(Port of New Orleans, Lighting)、(Port of New Orleans, Small appliances)"
+      ]
+    },
+    {
+      "iteration": 6,
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 0.0,
+      "arcs": 74,
+      "alx_sites": [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of Charleston"
+      ],
+      "no_sites": [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of Charleston"
+      ],
+      "sites_match": true,
+      "no_objective_total": 12317404.949701,
+      "objective_check_delta": 1.862645149230957e-09,
+      "cost_rows": [
+        {
+          "科目": "运输成本",
+          "ALX 科目": "Total Transportation Cost",
+          "NO": 8011545.749701,
+          "ALX": 8011545.749701,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "入库装卸成本",
+          "ALX 科目": "Total Inbound Cost",
+          "NO": 433929.6,
+          "ALX": 433929.6,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "出库装卸成本",
+          "ALX 科目": "Total Outbound Cost",
+          "NO": 433929.6,
+          "ALX": 433929.6,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点开办费",
+          "ALX 科目": "Total Initial Cost",
+          "NO": 3000000.0,
+          "ALX": 3000000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点关闭费",
+          "ALX 科目": "Total Closing Cost",
+          "NO": 0.0,
+          "ALX": 0.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点固定运营费",
+          "ALX 科目": "Total Other Cost",
+          "NO": 438000.0,
+          "ALX": 438000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "合计（不含 Supply Cost）",
+          "ALX 科目": "上述科目之和",
+          "NO": 12317404.949701,
+          "ALX": 12317404.949701,
+          "差额": -0.0,
+          "一致": true
+        }
+      ],
+      "flow_diff": {
+        "arc_sku_pairs": 104,
+        "mismatched_pairs": 0,
+        "max_abs_diff": 0.0,
+        "max_abs_diff_key": [
+          "DC Austin",
+          "Albuquerque",
+          "Furniture"
+        ],
+        "no_total_qty": 214272.0,
+        "alx_total_qty": 214272.0
+      },
+      "delivered_qty": 72288.0,
+      "assets": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "Ports",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 2",
+          "group_name": "West",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 3",
+          "group_name": "South",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 4",
+          "group_name": "East",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        }
+      ],
+      "warnings": [
+        "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC Austin, Furniture)、(DC Austin, Gardening equipment)、(DC Austin, Large home appliances)、(DC Austin, Lighting)、(DC Austin, Small appliances)、(DC Lynchburg, Furniture)、(DC Lynchburg, Gardening equipment)、(DC Lynchburg, Large home appliances)、(DC Lynchburg, Lighting)、(DC Lynchburg, Small appliances)、(DC Reno, Furniture)、(DC Reno, Gardening equipment)、(DC Reno, Large home appliances)、(DC Reno, Lighting)、(DC Reno, Small appliances)、(Port of Charleston, Furniture)、(Port of Charleston, Gardening equipment)、(Port of Charleston, Large home appliances)、(Port of Charleston, Lighting)、(Port of Charleston, Small appliances)"
+      ]
+    },
+    {
+      "iteration": 7,
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 0.0,
+      "arcs": 74,
+      "alx_sites": [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of New York"
+      ],
+      "no_sites": [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of New York"
+      ],
+      "sites_match": true,
+      "no_objective_total": 12317885.505117,
+      "objective_check_delta": 1.862645149230957e-09,
+      "cost_rows": [
+        {
+          "科目": "运输成本",
+          "ALX 科目": "Total Transportation Cost",
+          "NO": 8107411.905117,
+          "ALX": 8107411.905117,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "入库装卸成本",
+          "ALX 科目": "Total Inbound Cost",
+          "NO": 386236.8,
+          "ALX": 386236.8,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "出库装卸成本",
+          "ALX 科目": "Total Outbound Cost",
+          "NO": 386236.8,
+          "ALX": 386236.8,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点开办费",
+          "ALX 科目": "Total Initial Cost",
+          "NO": 3000000.0,
+          "ALX": 3000000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点关闭费",
+          "ALX 科目": "Total Closing Cost",
+          "NO": 0.0,
+          "ALX": 0.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点固定运营费",
+          "ALX 科目": "Total Other Cost",
+          "NO": 438000.0,
+          "ALX": 438000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "合计（不含 Supply Cost）",
+          "ALX 科目": "上述科目之和",
+          "NO": 12317885.505117,
+          "ALX": 12317885.505117,
+          "差额": 0.0,
+          "一致": true
+        }
+      ],
+      "flow_diff": {
+        "arc_sku_pairs": 104,
+        "mismatched_pairs": 0,
+        "max_abs_diff": 0.0,
+        "max_abs_diff_key": [
+          "DC Austin",
+          "Albuquerque",
+          "Furniture"
+        ],
+        "no_total_qty": 194976.0,
+        "alx_total_qty": 194976.0
+      },
+      "delivered_qty": 72288.0,
+      "assets": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "Ports",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 2",
+          "group_name": "West",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 3",
+          "group_name": "South",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 4",
+          "group_name": "East",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        }
+      ],
+      "warnings": [
+        "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC Austin, Furniture)、(DC Austin, Gardening equipment)、(DC Austin, Large home appliances)、(DC Austin, Lighting)、(DC Austin, Small appliances)、(DC Lynchburg, Furniture)、(DC Lynchburg, Gardening equipment)、(DC Lynchburg, Large home appliances)、(DC Lynchburg, Lighting)、(DC Lynchburg, Small appliances)、(DC Reno, Furniture)、(DC Reno, Gardening equipment)、(DC Reno, Large home appliances)、(DC Reno, Lighting)、(DC Reno, Small appliances)、(Port of New York, Furniture)、(Port of New York, Gardening equipment)、(Port of New York, Large home appliances)、(Port of New York, Lighting)、(Port of New York, Small appliances)"
+      ]
+    },
+    {
+      "iteration": 8,
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 0.0,
+      "arcs": 74,
+      "alx_sites": [
+        "DC Lufkin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of Savannah"
+      ],
+      "no_sites": [
+        "DC Lufkin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of Savannah"
+      ],
+      "sites_match": true,
+      "no_objective_total": 12339612.138833,
+      "objective_check_delta": 0.0,
+      "cost_rows": [
+        {
+          "科目": "运输成本",
+          "ALX 科目": "Total Transportation Cost",
+          "NO": 7894024.138833,
+          "ALX": 7894024.138833,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "入库装卸成本",
+          "ALX 科目": "Total Inbound Cost",
+          "NO": 410544.0,
+          "ALX": 410544.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "出库装卸成本",
+          "ALX 科目": "Total Outbound Cost",
+          "NO": 410544.0,
+          "ALX": 410544.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点开办费",
+          "ALX 科目": "Total Initial Cost",
+          "NO": 3150000.0,
+          "ALX": 3150000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点关闭费",
+          "ALX 科目": "Total Closing Cost",
+          "NO": 0.0,
+          "ALX": 0.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点固定运营费",
+          "ALX 科目": "Total Other Cost",
+          "NO": 474500.0,
+          "ALX": 474500.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "合计（不含 Supply Cost）",
+          "ALX 科目": "上述科目之和",
+          "NO": 12339612.138833,
+          "ALX": 12339612.138833,
+          "差额": 0.0,
+          "一致": true
+        }
+      ],
+      "flow_diff": {
+        "arc_sku_pairs": 104,
+        "mismatched_pairs": 0,
+        "max_abs_diff": 0.0,
+        "max_abs_diff_key": [
+          "DC Lufkin",
+          "Albuquerque",
+          "Furniture"
+        ],
+        "no_total_qty": 214272.0,
+        "alx_total_qty": 214272.0
+      },
+      "delivered_qty": 72288.0,
+      "assets": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "Ports",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 2",
+          "group_name": "West",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 3",
+          "group_name": "South",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 4",
+          "group_name": "East",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        }
+      ],
+      "warnings": [
+        "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC Lufkin, Furniture)、(DC Lufkin, Gardening equipment)、(DC Lufkin, Large home appliances)、(DC Lufkin, Lighting)、(DC Lufkin, Small appliances)、(DC Lynchburg, Furniture)、(DC Lynchburg, Gardening equipment)、(DC Lynchburg, Large home appliances)、(DC Lynchburg, Lighting)、(DC Lynchburg, Small appliances)、(DC Reno, Furniture)、(DC Reno, Gardening equipment)、(DC Reno, Large home appliances)、(DC Reno, Lighting)、(DC Reno, Small appliances)、(Port of Savannah, Furniture)、(Port of Savannah, Gardening equipment)、(Port of Savannah, Large home appliances)、(Port of Savannah, Lighting)、(Port of Savannah, Small appliances)"
+      ]
+    },
+    {
+      "iteration": 9,
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 0.0,
+      "arcs": 74,
+      "alx_sites": [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of Houston"
+      ],
+      "no_sites": [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of Houston"
+      ],
+      "sites_match": true,
+      "no_objective_total": 12349239.846808,
+      "objective_check_delta": 1.862645149230957e-09,
+      "cost_rows": [
+        {
+          "科目": "运输成本",
+          "ALX 科目": "Total Transportation Cost",
+          "NO": 8003463.846808,
+          "ALX": 8003463.846808,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "入库装卸成本",
+          "ALX 科目": "Total Inbound Cost",
+          "NO": 453888.0,
+          "ALX": 453888.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "出库装卸成本",
+          "ALX 科目": "Total Outbound Cost",
+          "NO": 453888.0,
+          "ALX": 453888.0,
+          "差额": -0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点开办费",
+          "ALX 科目": "Total Initial Cost",
+          "NO": 3000000.0,
+          "ALX": 3000000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点关闭费",
+          "ALX 科目": "Total Closing Cost",
+          "NO": 0.0,
+          "ALX": 0.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点固定运营费",
+          "ALX 科目": "Total Other Cost",
+          "NO": 438000.0,
+          "ALX": 438000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "合计（不含 Supply Cost）",
+          "ALX 科目": "上述科目之和",
+          "NO": 12349239.846808,
+          "ALX": 12349239.846808,
+          "差额": -0.0,
+          "一致": true
+        }
+      ],
+      "flow_diff": {
+        "arc_sku_pairs": 104,
+        "mismatched_pairs": 0,
+        "max_abs_diff": 0.0,
+        "max_abs_diff_key": [
+          "DC Austin",
+          "Albuquerque",
+          "Furniture"
+        ],
+        "no_total_qty": 213120.0,
+        "alx_total_qty": 213120.0
+      },
+      "delivered_qty": 72288.0,
+      "assets": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "Ports",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 2",
+          "group_name": "West",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 3",
+          "group_name": "South",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 4",
+          "group_name": "East",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        }
+      ],
+      "warnings": [
+        "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC Austin, Furniture)、(DC Austin, Gardening equipment)、(DC Austin, Large home appliances)、(DC Austin, Lighting)、(DC Austin, Small appliances)、(DC Lynchburg, Furniture)、(DC Lynchburg, Gardening equipment)、(DC Lynchburg, Large home appliances)、(DC Lynchburg, Lighting)、(DC Lynchburg, Small appliances)、(DC Reno, Furniture)、(DC Reno, Gardening equipment)、(DC Reno, Large home appliances)、(DC Reno, Lighting)、(DC Reno, Small appliances)、(Port of Houston, Furniture)、(Port of Houston, Gardening equipment)、(Port of Houston, Large home appliances)、(Port of Houston, Lighting)、(Port of Houston, Small appliances)"
+      ]
+    },
+    {
+      "iteration": 10,
+      "status": "OPTIMAL",
+      "solver": "GUROBI",
+      "mip_gap": 0.0,
+      "arcs": 74,
+      "alx_sites": [
+        "DC Las Vegas",
+        "DC Lufkin",
+        "DC Lynchburg",
+        "Port of New Orleans"
+      ],
+      "no_sites": [
+        "DC Las Vegas",
+        "DC Lufkin",
+        "DC Lynchburg",
+        "Port of New Orleans"
+      ],
+      "sites_match": true,
+      "no_objective_total": 12350030.553957,
+      "objective_check_delta": 0.0,
+      "cost_rows": [
+        {
+          "科目": "运输成本",
+          "ALX 科目": "Total Transportation Cost",
+          "NO": 7793470.553957,
+          "ALX": 7793470.553957,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "入库装卸成本",
+          "ALX 科目": "Total Inbound Cost",
+          "NO": 359280.0,
+          "ALX": 359280.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "出库装卸成本",
+          "ALX 科目": "Total Outbound Cost",
+          "NO": 359280.0,
+          "ALX": 359280.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点开办费",
+          "ALX 科目": "Total Initial Cost",
+          "NO": 3400000.0,
+          "ALX": 3400000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点关闭费",
+          "ALX 科目": "Total Closing Cost",
+          "NO": 0.0,
+          "ALX": 0.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "站点固定运营费",
+          "ALX 科目": "Total Other Cost",
+          "NO": 438000.0,
+          "ALX": 438000.0,
+          "差额": 0.0,
+          "一致": true
+        },
+        {
+          "科目": "合计（不含 Supply Cost）",
+          "ALX 科目": "上述科目之和",
+          "NO": 12350030.553957,
+          "ALX": 12350030.553957,
+          "差额": 0.0,
+          "一致": true
+        }
+      ],
+      "flow_diff": {
+        "arc_sku_pairs": 104,
+        "mismatched_pairs": 0,
+        "max_abs_diff": 0.0,
+        "max_abs_diff_key": [
+          "DC Las Vegas",
+          "Fresno",
+          "Furniture"
+        ],
+        "no_total_qty": 213120.0,
+        "alx_total_qty": 213120.0
+      },
+      "delivered_qty": 72288.0,
+      "assets": [
+        {
+          "constraint_id": "Asset Constraint 1",
+          "group_name": "Ports",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 2",
+          "group_name": "West",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 3",
+          "group_name": "South",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        },
+        {
+          "constraint_id": "Asset Constraint 4",
+          "group_name": "East",
+          "period": "P1",
+          "open_count": 1.0,
+          "min_open": 1.0,
+          "max_open": 1.0,
+          "satisfied": true
+        }
+      ],
+      "warnings": [
+        "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC Las Vegas, Furniture)、(DC Las Vegas, Gardening equipment)、(DC Las Vegas, Large home appliances)、(DC Las Vegas, Lighting)、(DC Las Vegas, Small appliances)、(DC Lufkin, Furniture)、(DC Lufkin, Gardening equipment)、(DC Lufkin, Large home appliances)、(DC Lufkin, Lighting)、(DC Lufkin, Small appliances)、(DC Lynchburg, Furniture)、(DC Lynchburg, Gardening equipment)、(DC Lynchburg, Large home appliances)、(DC Lynchburg, Lighting)、(DC Lynchburg, Small appliances)、(Port of New Orleans, Furniture)、(Port of New Orleans, Gardening equipment)、(Port of New Orleans, Large home appliances)、(Port of New Orleans, Lighting)、(Port of New Orleans, Small appliances)"
+      ]
+    }
+  ],
+  "mode_b": {
+    "status": "OPTIMAL",
+    "solver": "GUROBI",
+    "mip_gap": 1.5301156707140951e-16,
+    "no_sites": [
+      "DC Austin",
+      "DC Lynchburg",
+      "DC Reno",
+      "Port of New Orleans"
+    ],
+    "alx_best_sites": [
+      "DC Austin",
+      "DC Lynchburg",
+      "DC Reno",
+      "Port of New Orleans"
+    ],
+    "sites_match": true,
+    "no_objective_total": 12173230.984306,
+    "objective_check_delta": 1.862645149230957e-09,
+    "cost_rows": [
+      {
+        "科目": "运输成本",
+        "ALX 科目": "Total Transportation Cost",
+        "NO": 8007224.584306,
+        "ALX": 8007224.584306,
+        "差额": 0.0,
+        "一致": true
+      },
+      {
+        "科目": "入库装卸成本",
+        "ALX 科目": "Total Inbound Cost",
+        "NO": 364003.2,
+        "ALX": 364003.2,
+        "差额": -0.0,
+        "一致": true
+      },
+      {
+        "科目": "出库装卸成本",
+        "ALX 科目": "Total Outbound Cost",
+        "NO": 364003.2,
+        "ALX": 364003.2,
+        "差额": -0.0,
+        "一致": true
+      },
+      {
+        "科目": "站点开办费",
+        "ALX 科目": "Total Initial Cost",
+        "NO": 3000000.0,
+        "ALX": 3000000.0,
+        "差额": 0.0,
+        "一致": true
+      },
+      {
+        "科目": "站点关闭费",
+        "ALX 科目": "Total Closing Cost",
+        "NO": 0.0,
+        "ALX": 0.0,
+        "差额": 0.0,
+        "一致": true
+      },
+      {
+        "科目": "站点固定运营费",
+        "ALX 科目": "Total Other Cost",
+        "NO": 438000.0,
+        "ALX": 438000.0,
+        "差额": 0.0,
+        "一致": true
+      },
+      {
+        "科目": "合计（不含 Supply Cost）",
+        "ALX 科目": "上述科目之和",
+        "NO": 12173230.984306,
+        "ALX": 12173230.984306,
+        "差额": 0.0,
+        "一致": true
+      }
+    ],
+    "assets": [
+      {
+        "constraint_id": "Asset Constraint 1",
+        "group_name": "Ports",
+        "period": "P1",
+        "open_count": 1.0,
+        "min_open": 1.0,
+        "max_open": 1.0,
+        "satisfied": true
+      },
+      {
+        "constraint_id": "Asset Constraint 2",
+        "group_name": "West",
+        "period": "P1",
+        "open_count": 1.0,
+        "min_open": 1.0,
+        "max_open": 1.0,
+        "satisfied": true
+      },
+      {
+        "constraint_id": "Asset Constraint 3",
+        "group_name": "South",
+        "period": "P1",
+        "open_count": 1.0,
+        "min_open": 1.0,
+        "max_open": 1.0,
+        "satisfied": true
+      },
+      {
+        "constraint_id": "Asset Constraint 4",
+        "group_name": "East",
+        "period": "P1",
+        "open_count": 1.0,
+        "min_open": 1.0,
+        "max_open": 1.0,
+        "satisfied": true
+      }
+    ],
+    "delivered_qty": 72288.0,
+    "distance_source": {
+      "used_lanes": 74,
+      "lane_count_by_source": {
+        "ALX 实测距离": 74
+      },
+      "volume_m3_by_source": {
+        "ALX 实测距离": 83923.2
+      },
+      "volume_share_by_source": {
+        "ALX 实测距离": 1.0
+      }
+    },
+    "warnings": [
+      "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC Austin, Furniture)、(DC Austin, Gardening equipment)、(DC Austin, Large home appliances)、(DC Austin, Lighting)、(DC Austin, Small appliances)、(DC Las Vegas, Furniture)、(DC Las Vegas, Gardening equipment)、(DC Las Vegas, Large home appliances)、(DC Las Vegas, Lighting)、(DC Las Vegas, Small appliances)、(DC Lufkin, Furniture)、(DC Lufkin, Gardening equipment)、(DC Lufkin, Large home appliances)、(DC Lufkin, Lighting)、(DC Lufkin, Small appliances)、(DC Lynchburg, Furniture)、(DC Lynchburg, Gardening equipment)、(DC Lynchburg, Large home appliances)、(DC Lynchburg, Lighting)、(DC Lynchburg, Small appliances)、(DC Reno, Furniture)、(DC Reno, Gardening equipment)、(DC Reno, Large home appliances)、(DC Reno, Lighting)、(DC Reno, Small appliances)、(Port of Charleston, Furniture)、(Port of Charleston, Gardening equipment)、(Port of Charleston, Large home appliances)、(Port of Charleston, Lighting)、(Port of Charleston, Small appliances)、(Port of Houston, Furniture)、(Port of Houston, Gardening equipment)、(Port of Houston, Large home appliances)、(Port of Houston, Lighting)、(Port of Houston, Small appliances)、(Port of New Orleans, Furniture)、(Port of New Orleans, Gardening equipment)、(Port of New Orleans, Large home appliances)、(Port of New Orleans, Lighting)、(Port of New Orleans, Small appliances)、(Port of New York, Furniture)、(Port of New York, Gardening equipment)、(Port of New York, Large home appliances)、(Port of New York, Lighting)、(Port of New York, Small appliances)、(Port of Savannah, Furniture)、(Port of Savannah, Gardening equipment)、(Port of Savannah, Large home appliances)、(Port of Savannah, Lighting)、(Port of Savannah, Small appliances)"
+    ],
+    "arcs": 184
+  },
+  "mode_c": {
+    "status": "OPTIMAL",
+    "solver": "GUROBI",
+    "mip_gap": 2.4328839164354117e-14,
+    "no_sites": [
+      "DC Austin",
+      "DC Lynchburg",
+      "DC Reno",
+      "Port of New Orleans"
+    ],
+    "alx_best_sites": [
+      "DC Austin",
+      "DC Lynchburg",
+      "DC Reno",
+      "Port of New Orleans"
+    ],
+    "sites_match": true,
+    "no_objective_total": 12173230.984306,
+    "objective_check_delta": 0.0,
+    "cost_rows": [
+      {
+        "科目": "运输成本",
+        "ALX 科目": "Total Transportation Cost",
+        "NO": 8007224.584306,
+        "ALX": 8007224.584306,
+        "差额": 0.0,
+        "一致": true
+      },
+      {
+        "科目": "入库装卸成本",
+        "ALX 科目": "Total Inbound Cost",
+        "NO": 364003.2,
+        "ALX": 364003.2,
+        "差额": -0.0,
+        "一致": true
+      },
+      {
+        "科目": "出库装卸成本",
+        "ALX 科目": "Total Outbound Cost",
+        "NO": 364003.2,
+        "ALX": 364003.2,
+        "差额": -0.0,
+        "一致": true
+      },
+      {
+        "科目": "站点开办费",
+        "ALX 科目": "Total Initial Cost",
+        "NO": 3000000.0,
+        "ALX": 3000000.0,
+        "差额": 0.0,
+        "一致": true
+      },
+      {
+        "科目": "站点关闭费",
+        "ALX 科目": "Total Closing Cost",
+        "NO": 0.0,
+        "ALX": 0.0,
+        "差额": 0.0,
+        "一致": true
+      },
+      {
+        "科目": "站点固定运营费",
+        "ALX 科目": "Total Other Cost",
+        "NO": 438000.0,
+        "ALX": 438000.0,
+        "差额": 0.0,
+        "一致": true
+      },
+      {
+        "科目": "合计（不含 Supply Cost）",
+        "ALX 科目": "上述科目之和",
+        "NO": 12173230.984306,
+        "ALX": 12173230.984306,
+        "差额": 0.0,
+        "一致": true
+      }
+    ],
+    "assets": [
+      {
+        "constraint_id": "Asset Constraint 1",
+        "group_name": "Ports",
+        "period": "P1",
+        "open_count": 1.0,
+        "min_open": 1.0,
+        "max_open": 1.0,
+        "satisfied": true
+      },
+      {
+        "constraint_id": "Asset Constraint 2",
+        "group_name": "West",
+        "period": "P1",
+        "open_count": 1.0,
+        "min_open": 1.0,
+        "max_open": 1.0,
+        "satisfied": true
+      },
+      {
+        "constraint_id": "Asset Constraint 3",
+        "group_name": "South",
+        "period": "P1",
+        "open_count": 1.0,
+        "min_open": 1.0,
+        "max_open": 1.0,
+        "satisfied": true
+      },
+      {
+        "constraint_id": "Asset Constraint 4",
+        "group_name": "East",
+        "period": "P1",
+        "open_count": 1.0,
+        "min_open": 1.0,
+        "max_open": 1.0,
+        "satisfied": true
+      }
+    ],
+    "delivered_qty": 72288.0,
+    "distance_source": {
+      "used_lanes": 74,
+      "lane_count_by_source": {
+        "ALX 实测距离": 74
+      },
+      "volume_m3_by_source": {
+        "ALX 实测距离": 83923.2
+      },
+      "volume_share_by_source": {
+        "ALX 实测距离": 1.0
+      }
+    },
+    "warnings": [
+      "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies：(DC Austin, Furniture)、(DC Austin, Gardening equipment)、(DC Austin, Large home appliances)、(DC Austin, Lighting)、(DC Austin, Small appliances)、(DC Carson City, Furniture)、(DC Carson City, Gardening equipment)、(DC Carson City, Large home appliances)、(DC Carson City, Lighting)、(DC Carson City, Small appliances)、(DC Houston, Furniture)、(DC Houston, Gardening equipment)、(DC Houston, Large home appliances)、(DC Houston, Lighting)、(DC Houston, Small appliances)、(DC Las Vegas, Furniture)、(DC Las Vegas, Gardening equipment)、(DC Las Vegas, Large home appliances)、(DC Las Vegas, Lighting)、(DC Las Vegas, Small appliances)、(DC Lufkin, Furniture)、(DC Lufkin, Gardening equipment)、(DC Lufkin, Large home appliances)、(DC Lufkin, Lighting)、(DC Lufkin, Small appliances)、(DC Lynchburg, Furniture)、(DC Lynchburg, Gardening equipment)、(DC Lynchburg, Large home appliances)、(DC Lynchburg, Lighting)、(DC Lynchburg, Small appliances)、(DC Reno, Furniture)、(DC Reno, Gardening equipment)、(DC Reno, Large home appliances)、(DC Reno, Lighting)、(DC Reno, Small appliances)、(DC Richmond, Furniture)、(DC Richmond, Gardening equipment)、(DC Richmond, Large home appliances)、(DC Richmond, Lighting)、(DC Richmond, Small appliances)、(DC Washington, Furniture)、(DC Washington, Gardening equipment)、(DC Washington, Large home appliances)、(DC Washington, Lighting)、(DC Washington, Small appliances)、(Port Norfolk, Furniture)、(Port Norfolk, Gardening equipment)、(Port Norfolk, Large home appliances)、(Port Norfolk, Lighting)、(Port Norfolk, Small appliances)、(Port of Charleston, Furniture)、(Port of Charleston, Gardening equipment)、(Port of Charleston, Large home appliances)、(Port of Charleston, Lighting)、(Port of Charleston, Small appliances)、(Port of Houston, Furniture)、(Port of Houston, Gardening equipment)、(Port of Houston, Large home appliances)、(Port of Houston, Lighting)、(Port of Houston, Small appliances)、(Port of Long Beach, Furniture)、(Port of Long Beach, Gardening equipment)、(Port of Long Beach, Large home appliances)、(Port of Long Beach, Lighting)、(Port of Long Beach, Small appliances)、(Port of Los Angeles, Furniture)、(Port of Los Angeles, Gardening equipment)、(Port of Los Angeles, Large home appliances)、(Port of Los Angeles, Lighting)、(Port of Los Angeles, Small appliances)、(Port of New Orleans, Furniture)、(Port of New Orleans, Gardening equipment)、(Port of New Orleans, Large home appliances)、(Port of New Orleans, Lighting)、(Port of New Orleans, Small appliances)、(Port of New York, Furniture)、(Port of New York, Gardening equipment)、(Port of New York, Large home appliances)、(Port of New York, Lighting)、(Port of New York, Small appliances)、(Port of Oakland, Furniture)、(Port of Oakland, Gardening equipment)、(Port of Oakland, Large home appliances)、(Port of Oakland, Lighting)、(Port of Oakland, Small appliances)、(Port of Savannah, Furniture)、(Port of Savannah, Gardening equipment)、(Port of Savannah, Large home appliances)、(Port of Savannah, Lighting)、(Port of Savannah, Small appliances)、(Port of Seattle, Furniture)、(Port of Seattle, Gardening equipment)、(Port of Seattle, Large home appliances)、(Port of Seattle, Lighting)、(Port of Seattle, Small appliances)",
+      "Top-K 解池：第 1、2、4、5、8、10 套未证明最优（时限内只拿到可行解），可能存在目标值更优的备选网络。"
+    ],
+    "arcs": 1430,
+    "lane_source_counts": {
+      "ALX 实测距离": 184,
+      "球面距离 × 通道绕行系数": 1241,
+      "球面距离（Path1 Straight=True，R=6378.137）": 5
+    },
+    "solution_pool": [
+      {
+        "iteration": 1,
+        "status": "OPTIMAL",
+        "objective_total": 12173230.984306,
+        "mip_gap": 2.4328839164354117e-14,
+        "sites": [
+          "DC Austin",
+          "DC Lynchburg",
+          "DC Reno",
+          "Port of New Orleans"
+        ]
+      },
+      {
+        "iteration": 2,
+        "status": "OPTIMAL",
+        "objective_total": 12231969.045649,
+        "mip_gap": 3.502366485104084e-15,
+        "sites": [
+          "DC Austin",
+          "DC Las Vegas",
+          "DC Lynchburg",
+          "Port of New Orleans"
+        ]
+      },
+      {
+        "iteration": 3,
+        "status": "OPTIMAL",
+        "objective_total": 12246110.634834,
+        "mip_gap": 0.0,
+        "sites": [
+          "DC Austin",
+          "DC Lynchburg",
+          "DC Reno",
+          "Port of Savannah"
+        ]
+      },
+      {
+        "iteration": 4,
+        "status": "OPTIMAL",
+        "objective_total": 12286210.218457,
+        "mip_gap": 1.1370339893945851e-14,
+        "sites": [
+          "DC Austin",
+          "DC Las Vegas",
+          "DC Lynchburg",
+          "Port of Savannah"
+        ]
+      },
+      {
+        "iteration": 5,
+        "status": "OPTIMAL",
+        "objective_total": 12312998.965137,
+        "mip_gap": 4.492858408320639e-14,
+        "sites": [
+          "DC Lufkin",
+          "DC Lynchburg",
+          "DC Reno",
+          "Port of New Orleans"
+        ]
+      },
+      {
+        "iteration": 6,
+        "status": "OPTIMAL",
+        "objective_total": 12317404.949701,
+        "mip_gap": 0.0,
+        "sites": [
+          "DC Austin",
+          "DC Lynchburg",
+          "DC Reno",
+          "Port of Charleston"
+        ]
+      },
+      {
+        "iteration": 7,
+        "status": "OPTIMAL",
+        "objective_total": 12317885.505117,
+        "mip_gap": 0.0,
+        "sites": [
+          "DC Austin",
+          "DC Lynchburg",
+          "DC Reno",
+          "Port of New York"
+        ]
+      },
+      {
+        "iteration": 8,
+        "status": "OPTIMAL",
+        "objective_total": 12325552.24441,
+        "mip_gap": 1.5112062423618428e-16,
+        "sites": [
+          "DC Austin",
+          "DC Lynchburg",
+          "DC Reno",
+          "Port Norfolk"
+        ]
+      },
+      {
+        "iteration": 9,
+        "status": "OPTIMAL",
+        "objective_total": 12339612.138833,
+        "mip_gap": 0.0,
+        "sites": [
+          "DC Lufkin",
+          "DC Lynchburg",
+          "DC Reno",
+          "Port of Savannah"
+        ]
+      },
+      {
+        "iteration": 10,
+        "status": "OPTIMAL",
+        "objective_total": 12348054.69001,
+        "mip_gap": 1.3953183770983532e-13,
+        "sites": [
+          "DC Austin",
+          "DC Lynchburg",
+          "DC Reno",
+          "Port of Houston"
+        ]
+      }
+    ],
+    "pool_monotone": true,
+    "alx_pool_site_sets": [
+      [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of New Orleans"
+      ],
+      [
+        "DC Austin",
+        "DC Las Vegas",
+        "DC Lynchburg",
+        "Port of New Orleans"
+      ],
+      [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of Savannah"
+      ],
+      [
+        "DC Austin",
+        "DC Las Vegas",
+        "DC Lynchburg",
+        "Port of Savannah"
+      ],
+      [
+        "DC Lufkin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of New Orleans"
+      ],
+      [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of Charleston"
+      ],
+      [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of New York"
+      ],
+      [
+        "DC Lufkin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of Savannah"
+      ],
+      [
+        "DC Austin",
+        "DC Lynchburg",
+        "DC Reno",
+        "Port of Houston"
+      ],
+      [
+        "DC Las Vegas",
+        "DC Lufkin",
+        "DC Lynchburg",
+        "Port of New Orleans"
+      ]
+    ],
+    "pool_site_set_overlap": 9,
+    "pool_distinct_site_sets": 10,
+    "pool_verification": {
+      "pool_tail_objective": 12348054.69001,
+      "rows": [
+        {
+          "label": "ALX 第 1 轮",
+          "sites": [
+            "DC Austin",
+            "DC Lynchburg",
+            "DC Reno",
+            "Port of New Orleans"
+          ],
+          "status": "OPTIMAL",
+          "mip_gap": 0.0,
+          "no_objective_total": 12173230.984306,
+          "in_pool_iteration": 1,
+          "objective_matches_pool": true,
+          "better_than_pool_tail": true
+        },
+        {
+          "label": "ALX 第 2 轮",
+          "sites": [
+            "DC Austin",
+            "DC Las Vegas",
+            "DC Lynchburg",
+            "Port of New Orleans"
+          ],
+          "status": "OPTIMAL",
+          "mip_gap": 0.0,
+          "no_objective_total": 12231969.045649,
+          "in_pool_iteration": 2,
+          "objective_matches_pool": true,
+          "better_than_pool_tail": true
+        },
+        {
+          "label": "ALX 第 3 轮",
+          "sites": [
+            "DC Austin",
+            "DC Lynchburg",
+            "DC Reno",
+            "Port of Savannah"
+          ],
+          "status": "OPTIMAL",
+          "mip_gap": 0.0,
+          "no_objective_total": 12246110.634834,
+          "in_pool_iteration": 3,
+          "objective_matches_pool": true,
+          "better_than_pool_tail": true
+        },
+        {
+          "label": "ALX 第 4 轮",
+          "sites": [
+            "DC Austin",
+            "DC Las Vegas",
+            "DC Lynchburg",
+            "Port of Savannah"
+          ],
+          "status": "OPTIMAL",
+          "mip_gap": 0.0,
+          "no_objective_total": 12286210.218457,
+          "in_pool_iteration": 4,
+          "objective_matches_pool": true,
+          "better_than_pool_tail": true
+        },
+        {
+          "label": "ALX 第 5 轮",
+          "sites": [
+            "DC Lufkin",
+            "DC Lynchburg",
+            "DC Reno",
+            "Port of New Orleans"
+          ],
+          "status": "OPTIMAL",
+          "mip_gap": 0.0,
+          "no_objective_total": 12312998.965137,
+          "in_pool_iteration": 5,
+          "objective_matches_pool": true,
+          "better_than_pool_tail": true
+        },
+        {
+          "label": "ALX 第 6 轮",
+          "sites": [
+            "DC Austin",
+            "DC Lynchburg",
+            "DC Reno",
+            "Port of Charleston"
+          ],
+          "status": "OPTIMAL",
+          "mip_gap": 0.0,
+          "no_objective_total": 12317404.949701,
+          "in_pool_iteration": 6,
+          "objective_matches_pool": true,
+          "better_than_pool_tail": true
+        },
+        {
+          "label": "ALX 第 7 轮",
+          "sites": [
+            "DC Austin",
+            "DC Lynchburg",
+            "DC Reno",
+            "Port of New York"
+          ],
+          "status": "OPTIMAL",
+          "mip_gap": 0.0,
+          "no_objective_total": 12317885.505117,
+          "in_pool_iteration": 7,
+          "objective_matches_pool": true,
+          "better_than_pool_tail": true
+        },
+        {
+          "label": "ALX 第 8 轮",
+          "sites": [
+            "DC Lufkin",
+            "DC Lynchburg",
+            "DC Reno",
+            "Port of Savannah"
+          ],
+          "status": "OPTIMAL",
+          "mip_gap": 0.0,
+          "no_objective_total": 12339612.138833,
+          "in_pool_iteration": 9,
+          "objective_matches_pool": true,
+          "better_than_pool_tail": true
+        },
+        {
+          "label": "ALX 第 9 轮",
+          "sites": [
+            "DC Austin",
+            "DC Lynchburg",
+            "DC Reno",
+            "Port of Houston"
+          ],
+          "status": "OPTIMAL",
+          "mip_gap": 0.0,
+          "no_objective_total": 12348054.69001,
+          "in_pool_iteration": 10,
+          "objective_matches_pool": true,
+          "better_than_pool_tail": false
+        },
+        {
+          "label": "ALX 第 10 轮",
+          "sites": [
+            "DC Las Vegas",
+            "DC Lufkin",
+            "DC Lynchburg",
+            "Port of New Orleans"
+          ],
+          "status": "OPTIMAL",
+          "mip_gap": 0.0,
+          "no_objective_total": 12350030.553957,
+          "in_pool_iteration": null,
+          "objective_matches_pool": false,
+          "better_than_pool_tail": false
+        },
+        {
+          "label": "NO 解池第 8 套",
+          "sites": [
+            "DC Austin",
+            "DC Lynchburg",
+            "DC Reno",
+            "Port Norfolk"
+          ],
+          "status": "OPTIMAL",
+          "mip_gap": 0.0,
+          "no_objective_total": 12325552.24441,
+          "in_pool_iteration": 8,
+          "objective_matches_pool": true,
+          "better_than_pool_tail": true
+        }
+      ],
+      "missed_better_networks": 0,
+      "pool_objective_mismatches": 0
+    }
+  },
+  "conclusion": [
+    "模式 A（10 轮逐迭代复算）成本、选址与流量全部一致。",
+    "模式 B（观测弧集优选）选址与成本均等于 ALX 第 1 轮。",
+    "模式 C（全弧集 + Top-K）最优解与 ALX 第 1 轮一致；解池交叉验证漏掉更优网络 0 套、解池内目标值不一致 0 套。",
+    "模式 C 使用回填距离，属敏感性检验：回填弧的距离为「球面 × 绕行系数」，与 ALX 道路里程存在系统性偏差，差异按距离来源与体积占比量化。"
+  ]
+}

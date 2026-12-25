@@ -22,14 +22,16 @@ from engine.sop import (
     TimeGranularity,
     apply_monthly_snapshot_to_sop,
     build_sop_data_package,
-    compare_sop_strategies,
-    diagnose_sop_infeasibility,
     evaluate_plan_vs_actual,
     probe_available_solvers,
     run_representative_week_calibration,
-    solve_sop_plan,
 )
 from engine.sop.contracts import OperationalSnapshot
+from engine.sop.no_adapter import (
+    compare_sop_strategies_via_no,
+    diagnose_sop_infeasibility_via_no,
+    solve_sop_plan_via_no,
+)
 from engine.storage.repository import load_bundle_from_db
 from web.api.config import AppConfig
 from web.api.deps import get_app_config
@@ -224,7 +226,7 @@ def sop_run_plan(
     _apply_line_ratios(pkg, req.calibrated_line_ratios)
 
     if req.compare_all:
-        cmp_df, results = compare_sop_strategies(
+        cmp_df, results = compare_sop_strategies_via_no(
             bundle=bundle,
             horizon_months=req.horizon_months,
             granularity=req.granularity,
@@ -268,7 +270,7 @@ def sop_run_plan(
             "summary": active.summary,
         }
 
-    res = solve_sop_plan(
+    res = solve_sop_plan_via_no(
         bundle=bundle,
         config=SopRunConfig(
             horizon_months=req.horizon_months,
@@ -343,7 +345,7 @@ def sop_diagnose_iis(
         demand_version=req.demand_version,
     )
     _apply_line_ratios(pkg, req.calibrated_line_ratios)
-    report = diagnose_sop_infeasibility(
+    report = diagnose_sop_infeasibility_via_no(
         bundle=bundle,
         config=SopRunConfig(
             horizon_months=req.horizon_months,
@@ -490,7 +492,7 @@ def sop_reconcile_alx_no(
         horizon_months=req.horizon_months,
         demand_version=req.demand_version,
     )
-    mode_b = solve_sop_plan(
+    mode_b = solve_sop_plan_via_no(
         bundle,
         config=SopRunConfig(
             horizon_months=req.horizon_months,
@@ -561,7 +563,7 @@ def sop_export_erp_review(
 
     pkg = build_sop_data_package(bundle, horizon_months=req.horizon_months, demand_version=req.demand_version)
     _apply_line_ratios(pkg, req.calibrated_line_ratios)
-    res = solve_sop_plan(
+    res = solve_sop_plan_via_no(
         bundle,
         config=SopRunConfig(
             horizon_months=req.horizon_months,
@@ -613,7 +615,7 @@ def sop_plan_vs_actual(
 
     pkg = build_sop_data_package(bundle, horizon_months=req.horizon_months, demand_version=req.demand_version)
     _apply_line_ratios(pkg, req.calibrated_line_ratios)
-    res = solve_sop_plan(
+    res = solve_sop_plan_via_no(
         bundle,
         config=SopRunConfig(
             horizon_months=req.horizon_months,

@@ -1,5 +1,7 @@
 # Anylo 阶段 4 详细设计规格：本地 Web 分析工作台（M4.1–M4.4）
 
+> **归档声明（2026-12-25）**：本文是阶段 4 的历史设计记录，保留作参考，**不代表当前实现**。其中引用的 `POST /api/runs/fast-loop` 契约已在 NO-First Phase 1 下线。当前架构与路线以 [`no-first-architecture-v2.md`](no-first-architecture-v2.md) 为准；本文不逐行重写。
+
 ## 修订记录
 
 | 版本 | 日期 | 作者 | 变更摘要 |

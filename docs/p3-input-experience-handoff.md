@@ -1,5 +1,7 @@
 # P3 统一输入体验 —— 首轮交接包
 
+> **口径提示（2026-12-25）**：本文第 13、67、136 行提到的 `/runs/fast-loop` 与 `trigger_fast_loop` 已在 NO-First Phase 1 下线（`runs.py` 仅保留 `/runs/monte-carlo`）；现行门禁入口清单与红线见 [`implementation-plan.md`](implementation-plan.md) 的 Phase 1 小节与 [`phase1-no-first-delivery.md`](phase1-no-first-delivery.md)。其余内容仍适用。
+
 > 状态：**范围已确认**（2026-12-20 决策：Q1-A 六类实体、Q2-A S&OP 不纳入首期、Q6-A 落点 `engine/schema_registry.py`、Q8-A 零破坏迁移）。可进入 P3.1 实现；每个切片动代码前仍须按 §4.4 重新检查基线。
 > 配套文档：`input-experience-spec.md`（规格）、`implementation-plan.md`（路线与验收）、`data-dictionary.md`（字段语义来源）、`engine-design.md`、`solution-design.md`、`roadmap.md`、`sop-18m-design.md`
 > 修订：2026-12-20 依评审意见修订（运行门禁改为硬阻断、确立单一规范字段模型、阶段状态与范围、迁移策略、严重级别与冲突规则、工作树数字移入带日期快照）；同日补充决策 Q1/Q2/Q6/Q8 与两处职责澄清。

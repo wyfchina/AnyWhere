@@ -35,7 +35,11 @@ def test_probe_available_solvers_and_cross_solver_equivalence(tmp_path: Path) ->
     assert by_id["CBC"]["available"] is True
     assert "CPLEX" not in by_id
 
-    # 1. 3节点×2周期手算精确解跨求解器核验（解析最优总成本 19,640.0 元）
+    # 1. 3节点×2周期手算精确解跨求解器核验
+    #    legacy 口径解析最优 19,640.00 元；NO 口径 19,397.26 元，差额 -242.74 元已闭合：
+    #      采购 -240.00（取消 legacy 在 supply_edges.unit_cost_cny 之上叠加的 1.5 元/件入厂物流附加，160 件）
+    #      持货 -2.74（持货天数基数 360 → 365，200.00 × 360/365 = 197.26）
+    #    登记见 docs/evidence/phase2/no-cutover/2.5c-s3-diff-list.md（2026-12-26 拍板 B1/B3）。
     cf_bundle, cf_pkg = _build_micro_3node_2period_bundle(tmp_path / "cf_case")
     for backend in ("GUROBI", "HIGHS", "CBC"):
         res = solve_sop_plan(
@@ -51,7 +55,7 @@ def test_probe_available_solvers_and_cross_solver_equivalence(tmp_path: Path) ->
         )
         assert res.solver_name == backend
         assert res.solver_status == "OPTIMAL"
-        assert abs(res.summary["total_cost_cny"] - 19640.0) <= 0.1
+        assert abs(res.summary["total_cost_cny"] - 19397.26) <= 0.1
         assert abs(res.summary["fill_rate"] - 1.0) <= 1e-6
 
     # 2. sandbox_24w 18个月 MIP 全网案例跨求解器核验

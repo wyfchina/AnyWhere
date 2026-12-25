@@ -22,10 +22,12 @@ from engine.sop import (
     SopRunConfig,
     apply_monthly_snapshot_to_sop,
     build_sop_data_package,
-    compare_sop_strategies,
     evaluate_plan_vs_actual,
     run_representative_week_calibration,
-    solve_sop_plan,
+)
+from engine.sop.no_adapter import (
+    compare_sop_strategies_via_no,
+    solve_sop_plan_via_no,
 )
 
 
@@ -40,7 +42,7 @@ def _cmd_plan(args: argparse.Namespace) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if args.strategy == "compare":
-        cmp_df, results = compare_sop_strategies(
+        cmp_df, results = compare_sop_strategies_via_no(
             bundle=bundle,
             horizon_months=args.months,
             granularity=args.granularity,
@@ -71,7 +73,7 @@ def _cmd_plan(args: argparse.Namespace) -> None:
             )
         )
     else:
-        res = solve_sop_plan(
+        res = solve_sop_plan_via_no(
             bundle=bundle,
             config=SopRunConfig(
                 horizon_months=args.months,
@@ -119,7 +121,7 @@ def _cmd_reconcile_no(args: argparse.Namespace) -> None:
     bundle = load_case_scenario(Path(args.case), args.scenario)
     mode_a = parse_alx_no_results(Path(args.no_path), bundle=bundle, iteration=args.iteration)
     pkg = build_sop_data_package(bundle, horizon_months=args.months, demand_version=args.demand_version)
-    mode_b = solve_sop_plan(
+    mode_b = solve_sop_plan_via_no(
         bundle,
         config=SopRunConfig(
             horizon_months=args.months,
@@ -189,7 +191,7 @@ def _cmd_erp_sync(args: argparse.Namespace) -> None:
             if args.prev_baseline
             else None
         )
-        res = solve_sop_plan(
+        res = solve_sop_plan_via_no(
             roll_bundle,
             config=SopRunConfig(
                 horizon_months=args.months,
@@ -212,7 +214,7 @@ def _cmd_erp_sync(args: argparse.Namespace) -> None:
 
 def _cmd_export_erp(args: argparse.Namespace) -> None:
     bundle = load_case_scenario(Path(args.case), args.scenario)
-    res = solve_sop_plan(
+    res = solve_sop_plan_via_no(
         bundle,
         config=SopRunConfig(
             horizon_months=args.months,
@@ -228,7 +230,7 @@ def _cmd_plan_vs_actual(args: argparse.Namespace) -> None:
     import pandas as pd
 
     bundle = load_case_scenario(Path(args.case), args.scenario)
-    res = solve_sop_plan(
+    res = solve_sop_plan_via_no(
         bundle,
         config=SopRunConfig(
             horizon_months=args.months,

@@ -91,6 +91,11 @@ def test_tables_summary_covers_16_tables_and_registered_pending_entities(studio_
     assert shift_tiers["db_editable"] is True
     assert shift_tiers["csv_file"] is None
     assert pending_names <= set(registry.list_table_names())
+    # NO-First Phase 2 / 2.0-a：库存策略配置四表已登记字段规则但暂不纳入工坊，
+    # 既不出现在库表清单，也不得被报成「已登记但未建库表」
+    for name in registry.POLICY_CONFIG_TABLE_NAMES:
+        assert registry.has_table(name)
+        assert name not in names
     for item in pending:
         assert item["in_registry"] is True
         assert item["db_editable"] is False

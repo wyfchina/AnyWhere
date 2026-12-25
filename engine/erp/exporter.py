@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 
 if TYPE_CHECKING:
-    from engine.sop.planner import SopPlanResult
+    from engine.sop.contracts import SopPlanResult
 
 
 def export_sop_plan_for_erp_review(

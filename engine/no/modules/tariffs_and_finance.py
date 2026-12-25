@@ -169,6 +169,8 @@ class TariffsAndFinanceModule:
                 for sku in (tariff.sku_id,) if tariff.sku_id else ctx.skus:
                     if sku not in ctx.skus:
                         raise ValueError(f"关税 {tariff.tariff_id} 引用了未登记的 SKU {sku}")
+                    if not ctx.arc_carries(arc, sku):
+                        continue
                     for period in periods:
                         base, account = self._tax_base(ctx, tariff, arc.dest, sku, period, to_customer)
                         duty = float(tariff.ad_valorem) * base + float(tariff.fixed_per_unit)

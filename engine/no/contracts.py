@@ -171,6 +171,8 @@ class NoPlanResult:
     binary_assignment: BinaryAssignment = ()
     #: ``solution_pool_size > 1`` 时的候选解池（iteration = 1..K）；默认只含最优解时为空
     solution_pool: tuple[NoSolutionCandidate, ...] = ()
+    #: 不可行时的结构化 IIS 报告（约束 / 变量界限 / 备注 / 提取方法）；已求解或非不可行时为 ``None``
+    iis: dict[str, Any] | None = None
 
     @property
     def flows(self) -> pd.DataFrame:

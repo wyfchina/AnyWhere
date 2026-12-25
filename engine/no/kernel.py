@@ -10,6 +10,7 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import replace
+from typing import Any
 
 import pandas as pd
 
@@ -17,7 +18,9 @@ from engine.no.contracts import BinaryAssignment, NoPlanResult, NoRunConfig
 from engine.no.diagnostics import (
     binary_assignment,
     diagnose_unsolved,
+    extract_iis,
     output_fingerprint,
+    structured_iis_report,
     zero_holding_notes,
 )
 from engine.no.ir import NoModelInput
@@ -113,9 +116,18 @@ def _run_single(
             return _build_solved_result(
                 ctx, model, active_modules, status, backend, is_mip, warnings, started, extra_assumptions
             )
-        diagnostics = diagnose_unsolved(model, config, status)
+        iis_raw, iis_error = extract_iis(model, config, status)
+        diagnostics = diagnose_unsolved(model, config, status, iis=iis_raw, iis_error=iis_error)
         return _build_unsolved_result(
-            ctx, status, backend, is_mip, warnings, diagnostics, started, extra_assumptions
+            ctx,
+            status,
+            backend,
+            is_mip,
+            warnings,
+            diagnostics,
+            started,
+            extra_assumptions,
+            iis=structured_iis_report(model, iis_raw, iis_error),
         )
     finally:
         model.close()
@@ -205,6 +217,7 @@ def _build_unsolved_result(
     diagnostics: tuple[str, ...],
     started: float,
     extra_assumptions: tuple[str, ...] = (),
+    iis: dict[str, Any] | None = None,
 ) -> NoPlanResult:
     return NoPlanResult(
         status=status,
@@ -226,4 +239,5 @@ def _build_unsolved_result(
         output_fingerprint=output_fingerprint(status, 0.0, {}),
         kpi_publishable=False,
         kpi_gate_reason=f"求解未取得可行解（状态：{status}），本轮 KPI 不可发布",
+        iis=iis,
     )

@@ -87,7 +87,7 @@ class TransportPoolsModule:
                 label = ctx.period_label(period)
                 terms: list[tuple[MipVar, float]] = []
                 for arc in arcs:
-                    for sku in ctx.skus:
+                    for sku in ctx.arc_skus(arc):
                         terms.append(
                             (
                                 ctx.flow(arc.lane_id, sku, period),
@@ -127,7 +127,7 @@ class TransportPoolsModule:
                 label = ctx.period_label(period)
                 required = 0.0
                 for arc in arcs:
-                    for sku in ctx.skus:
+                    for sku in ctx.arc_skus(arc):
                         required += ctx.flow(arc.lane_id, sku, period).solution_value() / (
                             self._units_per_pallet(sku) * util
                         )

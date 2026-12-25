@@ -16,7 +16,9 @@ from engine.exporters._alx_common import select_line_for_product
 from engine.scenario_loader import CaseBundle
 from engine.solvers.lastmile_vrp import solve_lastmile_vrp_and_gates
 from engine.sop.contracts import SopDataPackage, SopRunConfig, build_sop_data_package
-from engine.sop.planner import solve_sop_plan
+
+# 2.5c-S3：solve_sop_plan_via_no 改为函数内延迟导入，避免 engine.sop ↔ engine.no 循环导入
+# （engine.no.modules.* 依赖 engine.sop.solver_backend）。
 
 
 @dataclass
@@ -609,12 +611,14 @@ def run_representative_week_calibration(
     max_representative_months: int = 4,
 ) -> dict[str, Any]:
     """一键执行“车间 + 末端”代表周物理标定，并量化标定前后对 18 个月优化的传导影响。"""
+    from engine.sop.no_adapter import solve_sop_plan_via_no  # 延迟导入，打断循环依赖
+
     base_pkg = sop_package or build_sop_data_package(
         bundle,
         horizon_months=horizon_months,
         demand_version=demand_version,
     )
-    before_res = solve_sop_plan(
+    before_res = solve_sop_plan_via_no(
         bundle,
         config=SopRunConfig(
             horizon_months=base_pkg.horizon_months,
@@ -637,7 +641,7 @@ def run_representative_week_calibration(
         sop_package=sf_pkg,
         target_month_id=sf_rep.target_month_id,
     )
-    after_res = solve_sop_plan(
+    after_res = solve_sop_plan_via_no(
         bundle,
         config=SopRunConfig(
             horizon_months=cal_pkg.horizon_months,

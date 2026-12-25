@@ -478,7 +478,11 @@ class FacilityOpenCloseModule:
                     tier_var = ctx.peek("TIER", site, tier.tier_name, label)
                     capex_var = ctx.peek("TIERCAPEX", site, tier.tier_name, label)
                     if tier_var is not None:
-                        ctx.add_objective(tier_var, float(tier.maintenance_cny_per_period))
+                        # 档位维护费为期间型费用，按当期 capacity_scale 折算；等长网格恒为 1.0
+                        ctx.add_objective(
+                            tier_var,
+                            float(tier.maintenance_cny_per_period) * ctx.period_scale(period),
+                        )
                     if capex_var is not None:
                         ctx.add_objective(capex_var, float(tier.capex_cny))
 
@@ -552,7 +556,11 @@ class FacilityOpenCloseModule:
                     capex = float(tier.capex_cny) * self._value(
                         ctx, "TIERCAPEX", site, tier.tier_name, label
                     )
-                    maintenance = float(tier.maintenance_cny_per_period) * selected
+                    maintenance = (
+                        float(tier.maintenance_cny_per_period)
+                        * ctx.period_scale(period)
+                        * selected
+                    )
                     capex_total += capex
                     maintenance_total += maintenance
                     tier_rows.append(

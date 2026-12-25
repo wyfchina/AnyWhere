@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from engine.scenario_loader import CaseBundle, CaseManifest, load_case_scenario
+from engine.sop import solve_sop_plan
 from engine.sop.contracts import (
     ProductionShiftTierRecord,
     SopDataPackage,
@@ -22,7 +23,6 @@ from engine.sop.contracts import (
     build_month_buckets,
 )
 from engine.sop.fast_loop import run_fast_loop
-from engine.sop.planner import solve_sop_plan
 from engine.storage.repository import load_bundle_from_db, sync_case_to_db
 from web.api.config import AppConfig
 from web.api.main import create_app
@@ -189,7 +189,7 @@ def _build_micro_3node_2period_bundle(tmp_path: Path) -> tuple[CaseBundle, SopDa
                 "dest_site_id": "FAC_CHEAP",
                 "transport_mode": "FTL",
                 "vehicle_type": "TRUCK_10T_FTL",
-                "rate_type": "PER_KM",
+                "rate_type": "DISTANCE_AND_FIXED",
                 "distance_km": 20.0,
                 "capacity_weight_kg": 10000.0,
                 "capacity_volume_m3": 100.0,
@@ -207,7 +207,7 @@ def _build_micro_3node_2period_bundle(tmp_path: Path) -> tuple[CaseBundle, SopDa
                 "dest_site_id": "FAC_EXPENSIVE",
                 "transport_mode": "FTL",
                 "vehicle_type": "TRUCK_10T_FTL",
-                "rate_type": "PER_KM",
+                "rate_type": "DISTANCE_AND_FIXED",
                 "distance_km": 30.0,
                 "capacity_weight_kg": 10000.0,
                 "capacity_volume_m3": 100.0,
@@ -225,7 +225,7 @@ def _build_micro_3node_2period_bundle(tmp_path: Path) -> tuple[CaseBundle, SopDa
                 "dest_site_id": "DC_1",
                 "transport_mode": "FTL",
                 "vehicle_type": "TRUCK_10T_FTL",
-                "rate_type": "PER_KM",
+                "rate_type": "DISTANCE_AND_FIXED",
                 "distance_km": 50.0,
                 "capacity_weight_kg": 10000.0,
                 "capacity_volume_m3": 100.0,
@@ -243,7 +243,7 @@ def _build_micro_3node_2period_bundle(tmp_path: Path) -> tuple[CaseBundle, SopDa
                 "dest_site_id": "DC_1",
                 "transport_mode": "FTL",
                 "vehicle_type": "TRUCK_10T_FTL",
-                "rate_type": "PER_KM",
+                "rate_type": "DISTANCE_AND_FIXED",
                 "distance_km": 50.0,
                 "capacity_weight_kg": 10000.0,
                 "capacity_volume_m3": 100.0,
@@ -261,7 +261,7 @@ def _build_micro_3node_2period_bundle(tmp_path: Path) -> tuple[CaseBundle, SopDa
                 "dest_site_id": "CUST_1",
                 "transport_mode": "LM_VAN",
                 "vehicle_type": "VAN_3T_LM",
-                "rate_type": "PER_KM",
+                "rate_type": "DISTANCE_AND_FIXED",
                 "distance_km": 10.0,
                 "capacity_weight_kg": 5000.0,
                 "capacity_volume_m3": 50.0,
@@ -627,18 +627,19 @@ def test_sop_closed_form_hand_calculated_optimum(tmp_path: Path) -> None:
     assert res.summary["fill_rate"] == pytest.approx(1.0, abs=1e-6)
     assert res.summary["revenue_cny"] == pytest.approx(160.0 * 200.0, abs=1e-3)
 
-    # 手算最优解：
+    # 手算最优解（NO 口径，2026-12-26 拍板 B1/B3；差异登记见
+    # docs/evidence/phase2/no-cutover/2.5c-s3-diff-list.md）：
     # FAC_CHEAP M01=80, M02=80 (共160件), FAC_EXPENSIVE=0
-    # 采购 = 160 * (10.0 + 1.5) = 1840
+    # 采购 = 160 * 10.0 = 1600（legacy 另叠加 1.5 元/件入厂物流附加 = 1840，NO 不叠加）
     # 加工 = 160 * 100.0 = 16000
     # 干线+末端运输 = 160 * (5.0 + 5.0) = 1600
-    # 持有费 = M01 末 DC_1 预建结存 20 件 * 10.0 = 200
-    # 合计总成本 = 19640.0
-    assert res.cost_breakdown_cny["procurement_cost_cny"] == pytest.approx(1840.0, abs=1e-3)
+    # 持有费 = M01 末 DC_1 预建结存 20 件 * 10.0 * 360/365 = 197.26（持货天数基数 365）
+    # 合计总成本 = 19397.26（legacy 口径 19640.00，差额 -242.74 已闭合）
+    assert res.cost_breakdown_cny["procurement_cost_cny"] == pytest.approx(1600.0, abs=1e-3)
     assert res.cost_breakdown_cny["manufacturing_cost_cny"] == pytest.approx(16000.0, abs=1e-3)
     assert res.cost_breakdown_cny["contract_transport_cny"] == pytest.approx(1600.0, abs=1e-3)
-    assert res.cost_breakdown_cny["holding_and_handling_cny"] == pytest.approx(200.0, abs=1e-3)
-    assert res.summary["total_cost_cny"] == pytest.approx(19640.0, abs=1e-3)
+    assert res.cost_breakdown_cny["holding_and_handling_cny"] == pytest.approx(197.26, abs=1e-2)
+    assert res.summary["total_cost_cny"] == pytest.approx(19397.26, abs=1e-2)
 
     prod = res.plan_production_df
     cheap_m1 = float(prod.loc[(prod["factory_id"] == "FAC_CHEAP") & (prod["period_id"] == "M01"), "planned_qty"].sum())

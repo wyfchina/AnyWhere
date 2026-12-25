@@ -105,7 +105,9 @@ class RollingStabilityModule:
 
     def _shipment_vars(self, ctx: NoBuildContext, origin: str, dest: str, sku: str, period: int) -> list[MipVar]:
         return [
-            ctx.flow(arc.lane_id, sku, period) for arc in self._ship_groups.get((origin, dest), ())
+            ctx.flow(arc.lane_id, sku, period)
+            for arc in self._ship_groups.get((origin, dest), ())
+            if ctx.arc_carries(arc, sku)
         ]
 
     # ---- 模块协议 ----

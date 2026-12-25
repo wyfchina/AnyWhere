@@ -8,6 +8,11 @@
   本模块不再叠加该站点的自有库容行。
 * **出入库吞吐**：入向流量与采购量按托盘折算后受 ``max_inbound_pallets`` 限制，
   出向流量与送达量受 ``max_outbound_pallets`` 限制；装卸费按托盘折算后计入目标函数。
+* **期长折算（2.5b 混合计划桶）**：出入库吞吐上限是**期间型**能力，按当期 ``capacity_scale``
+  折算（月度口径 × 真实天数 / 基准期天数）；溢流仓租金按「托盘 × 月」计价，同样按期折算。
+  自有库容 ``max_storage_pallets``、溢流仓容量 ``overflow_max_pallets`` 是**水平量**，不随期长缩放；
+  入库/出库装卸费是按托盘的**一次性**处理费，也不缩放；``intra_month_peak_factor`` 为月内峰值系数，
+  对周桶沿用同一系数（不静默改口径）。等长网格下 ``capacity_scale`` 恒为 1.0，既有行为逐位不变。
 * **越库（CROSS_DOCK）**：显式禁止跨期留存，期末库存恒为 0（硬约束）。
 * **诊断松弛**：``strict_hard_constraints=False`` 时库容行允许 ``WSLK`` 松弛（惩罚 120000 元/托），
   松弛用量写入 ``relaxations`` 表，供 KPI 门禁判定是否可发布；``strict_hard_constraints=True`` 时不建松弛。
@@ -83,6 +88,7 @@ class WarehouseCapacityModule:
             for period in ctx.periods:
                 label = ctx.period_label(period)
                 peak_factor = float(wh.intra_month_peak_factor)
+                scale = ctx.period_scale(period)
 
                 storage_terms: list[tuple[MipVar, float]] = [
                     (
@@ -109,7 +115,7 @@ class WarehouseCapacityModule:
 
                 inbound_terms: list[tuple[MipVar, float]] = []
                 for arc in ctx.inbound_arcs(site_id):
-                    for sku in ctx.skus:
+                    for sku in ctx.arc_skus(arc):
                         inbound_terms.append(
                             (ctx.flow(arc.lane_id, sku, period), 1.0 / self._units_per_pallet(sku))
                         )
@@ -118,21 +124,22 @@ class WarehouseCapacityModule:
                         (ctx.purchase(edge.edge_id, period), 1.0 / self._units_per_pallet(edge.raw_sku_id))
                     )
                 if inbound_terms:
+                    inbound_cap = float(wh.max_inbound_pallets) * scale
                     ctx.add_constraint(
                         f"INCAP|{site_id}|{label}",
                         lb=None,
-                        ub=float(wh.max_inbound_pallets),
+                        ub=inbound_cap,
                         terms=inbound_terms,
                         category="WAREHOUSE_THROUGHPUT",
                         period_id=label,
                         entity_id=site_id,
-                        description_zh=f"{label} 期仓库 {site_id} 入库吞吐上限 {wh.max_inbound_pallets:,.0f} 托",
+                        description_zh=f"{label} 期仓库 {site_id} 入库吞吐上限 {inbound_cap:,.0f} 托",
                         suggested_action_zh="分期到货、切换备选供应源或上调入库吞吐",
                     )
 
                 outbound_terms: list[tuple[MipVar, float]] = []
                 for arc in ctx.outbound_arcs(site_id):
-                    for sku in ctx.skus:
+                    for sku in ctx.arc_skus(arc):
                         outbound_terms.append(
                             (ctx.flow(arc.lane_id, sku, period), 1.0 / self._units_per_pallet(sku))
                         )
@@ -142,15 +149,16 @@ class WarehouseCapacityModule:
                             (ctx.delivered(site_id, sku, period), 1.0 / self._units_per_pallet(sku))
                         )
                 if outbound_terms:
+                    outbound_cap = float(wh.max_outbound_pallets) * scale
                     ctx.add_constraint(
                         f"OUTCAP|{site_id}|{label}",
                         lb=None,
-                        ub=float(wh.max_outbound_pallets),
+                        ub=outbound_cap,
                         terms=outbound_terms,
                         category="WAREHOUSE_THROUGHPUT",
                         period_id=label,
                         entity_id=site_id,
-                        description_zh=f"{label} 期仓库 {site_id} 出库吞吐上限 {wh.max_outbound_pallets:,.0f} 托",
+                        description_zh=f"{label} 期仓库 {site_id} 出库吞吐上限 {outbound_cap:,.0f} 托",
                         suggested_action_zh="错峰发运、启用越库或上调出库吞吐",
                     )
 
@@ -175,14 +183,17 @@ class WarehouseCapacityModule:
             outbound_unit = float(wh.outbound_cost_cny_per_pallet)
             purchase_edges = tuple(e for e in ctx.ir.supply_edges if e.factory_id == site_id)
             for period in ctx.periods:
-                ctx.add_objective(ctx.overflow_rent(site_id, period), float(wh.overflow_cost_cny_per_pallet))
+                ctx.add_objective(
+                    ctx.overflow_rent(site_id, period),
+                    float(wh.overflow_cost_cny_per_pallet) * ctx.period_scale(period),
+                )
                 if not ctx.config.strict_hard_constraints:
                     ctx.add_objective(
                         ctx.slack("WSLK", (site_id, ctx.period_label(period))),
                         OVERFLOW_SLACK_PENALTY_CNY,
                     )
                 for arc in ctx.inbound_arcs(site_id):
-                    for sku in ctx.skus:
+                    for sku in ctx.arc_skus(arc):
                         ctx.add_objective(
                             ctx.flow(arc.lane_id, sku, period),
                             inbound_unit / self._units_per_pallet(sku),
@@ -193,7 +204,7 @@ class WarehouseCapacityModule:
                         inbound_unit / self._units_per_pallet(edge.raw_sku_id),
                     )
                 for arc in ctx.outbound_arcs(site_id):
-                    for sku in ctx.skus:
+                    for sku in ctx.arc_skus(arc):
                         ctx.add_objective(
                             ctx.flow(arc.lane_id, sku, period),
                             outbound_unit / self._units_per_pallet(sku),
@@ -225,11 +236,13 @@ class WarehouseCapacityModule:
                     for sku in holding_skus
                 )
                 overflow = ctx.overflow_rent(site_id, period).solution_value()
-                overflow_cost += overflow * float(wh.overflow_cost_cny_per_pallet)
+                overflow_cost += (
+                    overflow * float(wh.overflow_cost_cny_per_pallet) * ctx.period_scale(period)
+                )
 
                 inbound_pallets = 0.0
                 for arc in ctx.inbound_arcs(site_id):
-                    for sku in ctx.skus:
+                    for sku in ctx.arc_skus(arc):
                         inbound_pallets += ctx.flow(arc.lane_id, sku, period).solution_value() / self._units_per_pallet(sku)
                 for edge in purchase_edges:
                     inbound_pallets += (
@@ -238,7 +251,7 @@ class WarehouseCapacityModule:
                     )
                 outbound_pallets = 0.0
                 for arc in ctx.outbound_arcs(site_id):
-                    for sku in ctx.skus:
+                    for sku in ctx.arc_skus(arc):
                         outbound_pallets += ctx.flow(arc.lane_id, sku, period).solution_value() / self._units_per_pallet(sku)
                 for sku in ctx.skus:
                     if ctx.demand(site_id, sku, period) is not None:

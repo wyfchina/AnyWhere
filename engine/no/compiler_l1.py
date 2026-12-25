@@ -74,7 +74,7 @@ def attach_no_l1(
     firm_orders = _read_firm_orders(bundle, labels, period_id_map, line_ids)
     baseline = _read_baseline(bundle, labels, period_id_map, warnings)
 
-    nodes, downgraded = _extend_nodes(
+    nodes, downgraded, supplier_downgraded = _extend_nodes(
         model_input.nodes, site_types, lines, manufacturing_edges, supply_edges, warehouses, pools
     )
     arcs, pool_assumption_detail = _apply_pool_cost_basis(model_input, pools)
@@ -82,6 +82,7 @@ def attach_no_l1(
     assumptions = _supersede_l0_assumptions(
         model_input.assumptions,
         downgraded=downgraded,
+        supplier_downgraded=supplier_downgraded,
         pools=pools,
         cross_dock_sites=tuple(
             sorted(site for site, kind in site_types.items() if kind.upper() == "CROSS_DOCK")
@@ -194,6 +195,33 @@ def _float_or_none(value: Any) -> float | None:
     return float(value)
 
 
+def _float_or_default(value: Any, default: float) -> float:
+    """数值字段回退：只有缺失（``None`` / ``NaN`` / 空串）才回退默认值。
+
+    显式 ``0.0`` 是有效业务取值（例如「装卸费为 0」「产能系数为 0」），
+    旧写法 ``float(getattr(row, "x", d) or d)`` 会把 ``0.0`` 当作假值吞掉并静默回退默认值
+    （2026-12-26 拍板 B3 修复）。
+    """
+    if value is None:
+        return default
+    if isinstance(value, str) and not value.strip():
+        return default
+    try:
+        if pd.isna(value):
+            return default
+    except (TypeError, ValueError):
+        pass
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _int_or_default(value: Any, default: int) -> int:
+    """整数版回退：语义同 :func:`_float_or_default`，显式 ``0`` 必须保留。"""
+    return int(_float_or_default(value, float(default)))
+
+
 def _period_label(raw: Any, labels: set[str], period_id_map: dict[str, str] | None) -> str | None:
     text = str(raw or "").strip()
     if text in labels:
@@ -277,7 +305,7 @@ def _read_lines(
             raise ValueError(
                 f"production_shift_tiers 的期间 {period_id} 无法映射到 NO 期间标签，请传入 period_id_map"
             )
-        ratio = float(getattr(row, "calibrated_effective_cap_ratio", 0.94) or 0.94)
+        ratio = _float_or_default(getattr(row, "calibrated_effective_cap_ratio", None), 0.94)
         period_ratios.setdefault(line_id, []).append((label, ratio))
 
     lines: list[NoLine] = []
@@ -345,6 +373,11 @@ def _read_manufacturing_edges(
         rate = float(row.rate_units_per_hour)
         if rate <= 0:
             raise ValueError(f"manufacturing_edges.rate_units_per_hour 必须为正数（{line_id} × {sku_id}）")
+        min_throughput = _float_or_none(getattr(row, "min_throughput_qty", None)) or 0.0
+        if min_throughput < 0:
+            raise ValueError(
+                f"manufacturing_edges.min_throughput_qty 不能为负数（{line_id} × {sku_id}）"
+            )
         key = (line_id, sku_id)
         if key in seen:
             raise ValueError(f"manufacturing_edges 存在重复的产线×SKU 组合：{line_id} × {sku_id}")
@@ -356,9 +389,10 @@ def _read_manufacturing_edges(
                 sku_id=sku_id,
                 rate_units_per_hour=rate,
                 processing_cost_cny_per_unit=float(row.processing_cost_cny_per_unit),
-                yield_rate=float(getattr(row, "yield_rate", 1.0) or 1.0),
+                yield_rate=_float_or_default(getattr(row, "yield_rate", None), 1.0),
                 role=str(getattr(row, "role", "PRIMARY") or "PRIMARY"),
-                priority_rank=int(getattr(row, "priority_rank", 1) or 1),
+                priority_rank=_int_or_default(getattr(row, "priority_rank", None), 1),
+                min_throughput_qty=min_throughput,
             )
         )
     return edges
@@ -406,7 +440,7 @@ def _read_supply_edges(
                 raw_sku_id=raw_sku,
                 unit_cost_cny=float(row.unit_cost_cny),
                 role=str(getattr(row, "role", "PRIMARY") or "PRIMARY"),
-                priority_rank=int(getattr(row, "priority_rank", 1) or 1),
+                priority_rank=_int_or_default(getattr(row, "priority_rank", None), 1),
                 max_period_capacity_qty=_float_or_none(getattr(row, "max_monthly_capacity_qty", None)),
             )
         )
@@ -434,18 +468,22 @@ def _read_warehouses(frame: pd.DataFrame, site_types: dict[str, str]) -> tuple[l
             NoWarehouse(
                 site_id=site_id,
                 max_storage_pallets=float(row.max_storage_pallets),
-                intra_month_peak_factor=float(getattr(row, "intra_month_peak_factor", 1.15) or 1.15),
+                intra_month_peak_factor=_float_or_default(
+                    getattr(row, "intra_month_peak_factor", None), 1.15
+                ),
                 max_inbound_pallets=float(row.max_monthly_inbound_pallets),
                 max_outbound_pallets=float(row.max_monthly_outbound_pallets),
-                inbound_cost_cny_per_pallet=float(
-                    getattr(row, "inbound_handling_cost_cny_per_pallet", 12.0) or 12.0
+                inbound_cost_cny_per_pallet=_float_or_default(
+                    getattr(row, "inbound_handling_cost_cny_per_pallet", None), 12.0
                 ),
-                outbound_cost_cny_per_pallet=float(
-                    getattr(row, "outbound_handling_cost_cny_per_pallet", 15.0) or 15.0
+                outbound_cost_cny_per_pallet=_float_or_default(
+                    getattr(row, "outbound_handling_cost_cny_per_pallet", None), 15.0
                 ),
-                overflow_max_pallets=float(getattr(row, "overflow_rental_max_pallets", 0.0) or 0.0),
-                overflow_cost_cny_per_pallet=float(
-                    getattr(row, "overflow_rental_cost_cny_per_pallet_month", 45.0) or 45.0
+                overflow_max_pallets=_float_or_default(
+                    getattr(row, "overflow_rental_max_pallets", None), 0.0
+                ),
+                overflow_cost_cny_per_pallet=_float_or_default(
+                    getattr(row, "overflow_rental_cost_cny_per_pallet_month", None), 45.0
                 ),
             )
         )
@@ -485,9 +523,13 @@ def _read_pools(frame: pd.DataFrame, site_types: dict[str, str]) -> tuple[list[N
                 dest_site_or_region=str(row.dest_site_or_region),
                 contract_capacity_pallets=float(row.contract_capacity_pallets_per_month),
                 contract_cost_cny_per_pallet=float(getattr(row, "contract_cost_cny_per_pallet", 0.0)),
-                spot_max_pallets=float(getattr(row, "spot_overflow_max_pallets_per_month", 0.0) or 0.0),
+                spot_max_pallets=_float_or_default(
+                    getattr(row, "spot_overflow_max_pallets_per_month", None), 0.0
+                ),
                 spot_cost_cny_per_pallet=float(getattr(row, "spot_overflow_cost_cny_per_pallet", 0.0)),
-                avg_pallet_utilization=float(getattr(row, "avg_pallet_utilization", 0.85) or 0.85),
+                avg_pallet_utilization=_float_or_default(
+                    getattr(row, "avg_pallet_utilization", None), 0.85
+                ),
             )
         )
     return pools, "运力：运力池按托盘计价，长协与现货分列。"
@@ -561,6 +603,7 @@ def _supersede_l0_assumptions(
     base: tuple[str, ...],
     *,
     downgraded: tuple[str, ...],
+    supplier_downgraded: tuple[str, ...] = (),
     pools: list[NoTransportPool],
     cross_dock_sites: tuple[str, ...],
 ) -> list[str]:
@@ -580,8 +623,16 @@ def _supersede_l0_assumptions(
             + "、".join(downgraded)
             + "）已从 L0 的免费供给源降级为中转节点，其供给完全由生产、采购与期初库存决定。"
         )
-    else:
+    elif not supplier_downgraded:
         kept.extend(line for line in base if line.startswith(_L0_SUPPLY_PREFIX))
+    if supplier_downgraded:
+        kept.append(
+            "供给：L1 显式供应边已启用，供应商站点（"
+            + "、".join(supplier_downgraded)
+            + "）不再是免费无限供给源；原料入厂只走 supply_edges 的采购变量（BUY）计价，"
+            "并受最小起订量与份额硬约束约束，供应商直连工厂的车道不再承载原料流量"
+            "（2026-12-26 拍板 B1）。"
+        )
     if pools:
         kept.append(
             "运输：被运力池覆盖的车道单件成本置 0，只按运力池托盘单价计价；"
@@ -608,9 +659,18 @@ def _extend_nodes(
     supply_edges: list[NoSupplyEdge],
     warehouses: list[NoWarehouse],
     pools: list[NoTransportPool],
-) -> tuple[tuple[NoNode, ...], tuple[str, ...]]:
+) -> tuple[tuple[NoNode, ...], tuple[str, ...], tuple[str, ...]]:
     factories = {edge.factory_id for edge in manufacturing_edges}
     factories |= {edge.factory_id for edge in supply_edges}
+    # B1（2026-12-26 拍板）：一旦登记 L1 显式供应边，供应商站点不再作为 L0 免费无限供给源，
+    # 原料入厂只能走 supply_edges 的采购变量（BUY）。L0（无 supply_edges）行为与指纹不变。
+    suppliers: set[str] = set()
+    if supply_edges:
+        suppliers = {edge.supplier_id for edge in supply_edges}
+        suppliers |= {
+            site for site, kind in site_types.items() if str(kind).upper() == "SUPPLIER"
+        }
+        suppliers -= factories
     known = {node.site_id for node in nodes}
     required = {line.factory_id for line in lines}
     required |= factories
@@ -619,17 +679,21 @@ def _extend_nodes(
 
     adjusted: list[NoNode] = []
     downgraded: list[str] = []
+    supplier_downgraded: list[str] = []
     for node in nodes:
         if node.site_id in factories and node.role == "source":
             adjusted.append(replace(node, role=TRANSIT_ROLE))
             downgraded.append(node.site_id)
+        elif node.site_id in suppliers and node.role == "source":
+            adjusted.append(replace(node, role=TRANSIT_ROLE))
+            supplier_downgraded.append(node.site_id)
         else:
             adjusted.append(node)
     adjusted.extend(
         NoNode(site_id=site_id, site_type=site_types.get(site_id, "UNKNOWN"), role=TRANSIT_ROLE)
         for site_id in sorted(required - known)
     )
-    return tuple(adjusted), tuple(sorted(downgraded))
+    return tuple(adjusted), tuple(sorted(downgraded)), tuple(sorted(supplier_downgraded))
 
 
 def _apply_pool_cost_basis(

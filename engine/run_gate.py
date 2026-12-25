@@ -11,8 +11,12 @@
 ``WARNING`` 只展示与留痕，不作为放行依据。
 
 输入快照哈希覆盖：16 张主数据表、产线班次阶梯（Q8-A）、库存策略配置四张表
-（扩展 / 分配 / 模板库 / 保底）与情景参数（分期需求乘子、路径 CO₂ 系数）。
+（扩展 / 分配 / 模板库 / 保底）、NO-L2/L3 规范表 11 张（2.5a Q8-A）与情景参数
+（分期需求乘子、路径 CO₂ 系数）。
 行序与列序不影响哈希；数值按最短可往返表示规范化。
+
+口径版本：``HASH_VERSION`` 自 ``p33-input-v1`` 升至 ``p33-input-v2``（新增覆盖 11 张 NO 表），
+旧确认记录会因哈希不等被判定为「确认之后已被修改」，必须重新确认输入版本。
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ import pandas as pd
 from engine import schema_registry as registry
 from engine.scenario_loader import CaseBundle
 from engine.storage.repository import (
+    NO_SCENARIO_TABLE_NAMES,
     PRODUCTION_SHIFT_TIERS_TABLE,
     VALID_SCENARIO_TABLES,
     audit_case_bundle_report,
@@ -38,13 +43,15 @@ from engine.storage.repository import (
     get_scenario_confirmation,
     load_bundle_from_db,
     load_inventory_policy_config,
+    load_no_scenario_tables,
     load_production_shift_tiers,
     save_scenario_confirmation,
 )
 from engine.validation_service import InputValidationReport, validate_frame, validate_scenario_overlay
 
 #: 哈希口径版本：口径变化必须递增，避免旧确认记录被误判为“仍然有效”
-HASH_VERSION = "p33-input-v1"
+#: v2（2.5a）：新增覆盖 NO-L2/L3 规范表 11 张
+HASH_VERSION = "p33-input-v2"
 
 REASON_OK = "OK"
 REASON_VALIDATION_ERROR = "VALIDATION_ERROR"
@@ -121,6 +128,7 @@ class _ScenarioInputs:
     bundle: CaseBundle
     shift_tiers: pd.DataFrame
     policy_config: dict[str, Any]
+    no_tables: dict[str, pd.DataFrame]
 
 
 def _load_inputs(db_url_or_path: str | Path, project_id: str, scenario_id: str) -> _ScenarioInputs:
@@ -128,6 +136,7 @@ def _load_inputs(db_url_or_path: str | Path, project_id: str, scenario_id: str) 
         bundle=load_bundle_from_db(db_url_or_path, project_id, scenario_id),
         shift_tiers=load_production_shift_tiers(db_url_or_path, project_id, scenario_id),
         policy_config=load_inventory_policy_config(db_url_or_path, project_id, scenario_id),
+        no_tables=load_no_scenario_tables(db_url_or_path, project_id, scenario_id),
     )
 
 
@@ -141,6 +150,9 @@ def _hash_inputs(inputs: _ScenarioInputs) -> str:
             key: _canonical_rows(list(inputs.policy_config.get(key) or []))
             for key in _POLICY_CONFIG_KEYS
         },
+        "no_tables": {
+            name: _canonical_frame(inputs.no_tables.get(name)) for name in NO_SCENARIO_TABLE_NAMES
+        },
         "scenario_params": {
             "period_demand_multipliers": _canonical_scalar(bundle.period_demand_multipliers or {}),
             "path_co2_per_unit": _canonical_scalar(bundle.path_co2_per_unit or {}),
@@ -151,7 +163,10 @@ def _hash_inputs(inputs: _ScenarioInputs) -> str:
 
 
 def _validate_inputs(inputs: _ScenarioInputs) -> InputValidationReport:
-    """统一校验：已批准实体 + 遗留跨表体检 + Q8-A 班次阶梯 + 情景参数（规则全部来自规范字段模型）。"""
+    """统一校验：已批准实体 + 遗留跨表体检 + Q8-A 班次阶梯 + NO-L2/L3 11 张表 + 情景参数。
+
+    规则全部来自规范字段模型；NO 表的外键上下文取自同一情景的 ``CaseBundle``。
+    """
     bundle = inputs.bundle
     report = audit_case_bundle_report(bundle)
     report.extend(
@@ -161,6 +176,15 @@ def _validate_inputs(inputs: _ScenarioInputs) -> InputValidationReport:
             context={"production_lines": bundle.production_lines},
         )
     )
+    no_context = {
+        "sites": bundle.sites,
+        "products": bundle.products,
+        "transport_lanes": bundle.transport_lanes,
+        "production_lines": bundle.production_lines,
+    }
+    for name in NO_SCENARIO_TABLE_NAMES:
+        frame = inputs.no_tables.get(name)
+        report.extend(validate_frame(name, frame if frame is not None else pd.DataFrame(), context=no_context))
     report.extend(
         validate_scenario_overlay(
             {

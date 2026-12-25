@@ -37,17 +37,40 @@ _COST_BASIS = {
 _SUPPORTED_RATE_TYPES = tuple(_COST_BASIS)
 
 
-def compile_no_model_input(bundle: Any, config: NoRunConfig) -> NoModelInput:
-    """把案例数据包（CaseBundle 或表名字典）编译为 NO-L0 模型输入。"""
+def compile_no_model_input(
+    bundle: Any,
+    config: NoRunConfig,
+    *,
+    periods: tuple[NoPeriod, ...] | None = None,
+) -> NoModelInput:
+    """把案例数据包（CaseBundle 或表名字典）编译为 NO-L0 模型输入。
+
+    ``periods`` 缺省（None）时按 ``config.num_periods × config.period_days`` 生成等长网格，
+    行为与既有 NO-L0 证据逐位一致。
+
+    2.5b 起支持显式传入**不等长计划桶**（如「前 3 月周桶 + 后 15 月月桶」）：
+    传入时期间完全由调用方给出（序号连续、标签唯一、起止升序且不重叠），
+    需求按交期落入的真实桶归档；落在桶间隙的需求显式失败（fail-closed），不静默归期。
+    """
     frames = _read_frames(bundle)
     warnings: list[str] = []
     site_types = _read_sites(frames["sites"])
     products = _read_products(frames["products"])
-    start_date = config.start_date or _earliest_order_date(frames["demand_orders"])
-    periods = _build_periods(start_date, config)
+    if periods is None:
+        start_date = config.start_date or _earliest_order_date(frames["demand_orders"])
+        resolved_periods = _build_periods(start_date, config)
+        period_ranges: tuple[tuple[date, date], ...] | None = None
+    else:
+        resolved_periods = _validate_custom_periods(periods, config)
+        start_date = date.fromisoformat(resolved_periods[0].start_date)
+        period_ranges = tuple(
+            (date.fromisoformat(item.start_date), date.fromisoformat(item.end_date))
+            for item in resolved_periods
+        )
+    periods = resolved_periods
 
     grouped, traces, demand_sites, sku_scope = _read_demands(
-        frames["demand_orders"], site_types, products, start_date, config, warnings
+        frames["demand_orders"], site_types, products, start_date, config, warnings, period_ranges
     )
     inventories, penalty_lookup = _read_inventories(
         frames["inventory_policies"], site_types, demand_sites, products, config
@@ -62,6 +85,14 @@ def compile_no_model_input(bundle: Any, config: NoRunConfig) -> NoModelInput:
             warnings.append(f"需求站点 {node.site_id} 无可用入向车道")
     demands = _finalize_demands(grouped, traces, penalty_lookup, config)
 
+    assumptions = _l0_assumptions(config, nodes)
+    if period_ranges is not None:
+        assumptions = (
+            *assumptions,
+            "计划桶：期间由 no_planning_buckets 给出的不等长桶决定；"
+            f"持货单价按基准期 {config.period_days} 天计价，各期再按 capacity_scale 折算。",
+        )
+
     return NoModelInput(
         periods=periods,
         nodes=nodes,
@@ -69,9 +100,42 @@ def compile_no_model_input(bundle: Any, config: NoRunConfig) -> NoModelInput:
         skus=skus,
         demands=demands,
         inventories=inventories,
-        assumptions=_l0_assumptions(config, nodes),
+        assumptions=assumptions,
         warnings=tuple(warnings),
     )
+
+
+def _validate_custom_periods(
+    periods: tuple[NoPeriod, ...], config: NoRunConfig
+) -> tuple[NoPeriod, ...]:
+    """校验显式传入的计划桶：序号连续、标签唯一、起止升序且不重叠。"""
+    if not periods:
+        raise ValueError("显式传入的计划桶不能为空")
+    seen_labels: set[str] = set()
+    previous_end: date | None = None
+    for expected_index, item in enumerate(periods):
+        if item.index != expected_index:
+            raise ValueError(
+                f"计划桶序号必须从 0 起连续递增（期望 {expected_index}，实际 {item.index}）"
+            )
+        if item.label in seen_labels:
+            raise ValueError(f"计划桶标签重复：{item.label}")
+        seen_labels.add(item.label)
+        start = date.fromisoformat(item.start_date)
+        end = date.fromisoformat(item.end_date)
+        if end < start:
+            raise ValueError(f"计划桶 {item.label} 的结束日期早于开始日期")
+        if previous_end is not None and start <= previous_end:
+            raise ValueError(
+                f"计划桶 {item.label} 的开始日期 {start} 必须晚于上一桶结束日期 {previous_end}"
+            )
+        previous_end = end
+    if config.start_date is not None and config.start_date != date.fromisoformat(periods[0].start_date):
+        raise ValueError(
+            f"config.start_date={config.start_date} 与首个计划桶起点 "
+            f"{periods[0].start_date} 不一致（显式计划桶以桶为准，请保持一致）"
+        )
+    return tuple(periods)
 
 
 # ---------------------------------------------------------------- 输入读取
@@ -216,6 +280,7 @@ def _read_demands(
     start_date: date,
     config: NoRunConfig,
     warnings: list[str],
+    period_ranges: tuple[tuple[date, date], ...] | None = None,
 ) -> tuple[dict[tuple[str, str, int], float], dict[tuple[str, str, int], list[str]], set[str], set[str]]:
     _require_columns(
         frame,
@@ -232,6 +297,7 @@ def _read_demands(
     unknown_sites: set[str] = set()
     unknown_skus: set[str] = set()
     overflow: list[str] = []
+    in_gap: list[str] = []
 
     for row in frame.itertuples(index=False):
         customer = _clean_id(row.customer_id, "demand_orders.customer_id")
@@ -245,15 +311,36 @@ def _read_demands(
         if sku not in products:
             unknown_skus.add(sku)
 
-        offset = (due - start_date).days
-        if offset < 0:
-            warnings.append(f"需求 {customer}/{sku} 的交期 {due} 早于计划起点 {start_date}，已归入首期")
-            period = 0
+        if period_ranges is None:
+            offset = (due - start_date).days
+            if offset < 0:
+                warnings.append(f"需求 {customer}/{sku} 的交期 {due} 早于计划起点 {start_date}，已归入首期")
+                period = 0
+            else:
+                period = offset // config.period_days
+                if period >= config.num_periods:
+                    overflow.append(f"{customer}/{sku}@{due}")
+                    continue
         else:
-            period = offset // config.period_days
-            if period >= config.num_periods:
+            if due < period_ranges[0][0]:
+                warnings.append(f"需求 {customer}/{sku} 的交期 {due} 早于计划起点 {start_date}，已归入首期")
+                period = 0
+            elif due > period_ranges[-1][1]:
                 overflow.append(f"{customer}/{sku}@{due}")
                 continue
+            else:
+                matched = next(
+                    (
+                        index
+                        for index, (bucket_start, bucket_end) in enumerate(period_ranges)
+                        if bucket_start <= due <= bucket_end
+                    ),
+                    None,
+                )
+                if matched is None:
+                    in_gap.append(f"{customer}/{sku}@{due}")
+                    continue
+                period = matched
 
         key = (customer, sku, period)
         grouped[key] = grouped.get(key, 0.0) + qty
@@ -265,10 +352,19 @@ def _read_demands(
         raise ValueError(f"demand_orders.customer_id 引用了未登记站点：{', '.join(sorted(unknown_sites))}")
     if unknown_skus:
         raise ValueError(f"demand_orders.sku_id 引用了未登记 SKU：{', '.join(sorted(unknown_skus))}")
-    if overflow:
+    if in_gap:
         raise ValueError(
-            f"有 {len(overflow)} 条需求超出计划期（共 {config.num_periods} 期 × {config.period_days} 天）："
-            f"{'; '.join(sorted(overflow)[:5])}"
+            f"有 {len(in_gap)} 条需求的交期落在计划桶之间的空隙（计划桶必须连续覆盖计划期）："
+            f"{'; '.join(sorted(in_gap)[:5])}"
+        )
+    if overflow:
+        horizon = (
+            f"共 {config.num_periods} 期 × {config.period_days} 天"
+            if period_ranges is None
+            else f"{period_ranges[0][0]} ~ {period_ranges[-1][1]} 的 {len(period_ranges)} 个计划桶"
+        )
+        raise ValueError(
+            f"有 {len(overflow)} 条需求超出计划期（{horizon}）：{'; '.join(sorted(overflow)[:5])}"
         )
     return grouped, traces, demand_sites, sku_scope
 

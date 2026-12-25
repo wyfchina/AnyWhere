@@ -8,7 +8,9 @@
 * ``LANE``：该车道各 SKU 流量 ≤ 系数 × 车道紧界。
 
 能力上界全部来自 :class:`engine.no.tightener.NoTightener`，不写全局大 M；
-引用了未登记的产线/供应边变量时显式失败（不凭空创建无人约束的变量）。
+``LINE`` 只汇总该产线已登记产量变量的 SKU（产线不可能生产 IR 内的每个 SKU），
+仅当该产线没有任何已登记 SKU 时显式失败；供应边 / 车道引用未登记变量时同样显式失败
+（不凭空创建无人约束的变量）。
 """
 
 from __future__ import annotations
@@ -96,12 +98,12 @@ class OutageWindowsModule:
                     inbound = [
                         (ctx.flow(arc.lane_id, sku, period), 1.0)
                         for arc in ctx.inbound_arcs(window.target_id)
-                        for sku in ctx.skus
+                        for sku in ctx.arc_skus(arc)
                     ]
                     outbound = [
                         (ctx.flow(arc.lane_id, sku, period), 1.0)
                         for arc in ctx.outbound_arcs(window.target_id)
-                        for sku in ctx.skus
+                        for sku in ctx.arc_skus(arc)
                     ]
                     if inbound:
                         bound = self._tightener.site_inbound_bound(window.target_id, period)
@@ -119,7 +121,13 @@ class OutageWindowsModule:
                         raise ValueError(
                             f"事件窗口 {window.event_id} 引用了未登记的车道 {window.target_id}"
                         )
-                    for sku in ctx.skus:
+                    lane_skus = ctx.arc_skus(arc)
+                    if not lane_skus:
+                        raise ValueError(
+                            f"事件窗口 {window.event_id} 的车道 {window.target_id} 未登记任何承运 SKU，"
+                            "无法施加能力折减（请核对车道承运范围）"
+                        )
+                    for sku in lane_skus:
                         bound = self._tightener.arc_bound(arc, sku, period)
                         self._add(
                             ctx,
@@ -139,15 +147,24 @@ class OutageWindowsModule:
     def _production_terms(
         ctx: NoBuildContext, line_id: str, label: str
     ) -> list[tuple[MipVar, float]]:
+        """该产线当期已登记产量变量的 SKU 合计。
+
+        ``bom_production`` 只为制造资质边登记「产线 × SKU」产量变量，产线不可能生产 IR 内的每个 SKU；
+        因此只汇总该产线已登记的 SKU，仅当该产线没有任何已登记 SKU 时才显式失败。
+        """
         terms: list[tuple[MipVar, float]] = []
+        unregistered: list[str] = []
         for sku in ctx.skus:
             var = ctx.peek("P", line_id, sku, label)
             if var is None:
-                raise ValueError(
-                    f"停线事件引用了未登记的产量变量：产线 {line_id} 在 {label} 不生产 {sku}"
-                    "（需 L1 制造模块登记该产线×SKU）"
-                )
+                unregistered.append(sku)
+                continue
             terms.append((var, 1.0))
+        if not terms:
+            raise ValueError(
+                f"停线事件引用了未登记的产量变量：产线 {line_id} 在 {label} 没有任何已登记的产量变量"
+                f"（需 L1 制造模块登记该产线×SKU；未登记 SKU：{', '.join(unregistered)}）"
+            )
         return terms
 
     def _add(

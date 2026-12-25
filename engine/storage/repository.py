@@ -27,6 +27,7 @@ from engine.scenario_loader import (
     load_case_scenario,
 )
 from engine.storage.models import (
+    AssetsConstraintRow,
     AsyncJobRow,
     Base,
     BomRow,
@@ -34,6 +35,7 @@ from engine.storage.models import (
     DemandOrderRow,
     DistributionEdgeRow,
     EventRow,
+    FacilityCapacityTierRow,
     FacilityExpenseRow,
     FleetRow,
     GovernanceReviewRow,
@@ -46,6 +48,14 @@ from engine.storage.models import (
     InventoryPolicyTemplateRow,
     LastmileScheduleRow,
     ManufacturingEdgeRow,
+    NoBusinessRuleRow,
+    NoCarbonFactorRow,
+    NoOutageWindowRow,
+    NoPiecewiseRateRow,
+    NoPlanningBucketRow,
+    NoRevenueRateRow,
+    NoSafetyStockTargetRow,
+    NoTariffRow,
     OrderTraceRow,
     PlantProductionOrderRow,
     ProductionLineRow,
@@ -62,6 +72,7 @@ from engine.storage.models import (
     ShopfloorCapacityFeedbackRow,
     ShopfloorWoFeedbackRow,
     SimulationRunRow,
+    SiteFacilityOptionRow,
     SiteRow,
     SourcingRuleRow,
     SupplierCatalogRow,
@@ -1799,6 +1810,197 @@ def update_production_shift_tiers_in_db(
     }
 
 
+# ---------------------------------------------------------------------------
+# 2.5a Q8-A 新增独立表：NO-L2 / NO-L3 规范表（11 张）
+# ---------------------------------------------------------------------------
+#: 表名 → ORM 行类；与 ``engine/schema_registry.py`` 登记的 11 张表一一对应。
+#: 这些表**不参与** CaseBundle / Excel 模板 / 案例 CSV 双向同步（与班次阶梯一致），
+#: 只在规范工程库内按情景存储，由 P3.3 运行前门禁与 ``compiler_l3`` 读取。
+NO_SCENARIO_TABLES: dict[str, type[Base]] = {
+    "site_facility_options": SiteFacilityOptionRow,
+    "assets_constraints": AssetsConstraintRow,
+    "facility_capacity_tiers": FacilityCapacityTierRow,
+    "no_business_rules": NoBusinessRuleRow,
+    "no_tariffs": NoTariffRow,
+    "no_piecewise_rates": NoPiecewiseRateRow,
+    "no_revenue_rates": NoRevenueRateRow,
+    "no_safety_stock_targets": NoSafetyStockTargetRow,
+    "no_outage_windows": NoOutageWindowRow,
+    "no_planning_buckets": NoPlanningBucketRow,
+    "no_carbon_factors": NoCarbonFactorRow,
+}
+
+#: 11 张表的稳定顺序（门禁校验与哈希按此顺序遍历，保证口径确定）
+NO_SCENARIO_TABLE_NAMES: tuple[str, ...] = tuple(NO_SCENARIO_TABLES)
+
+
+def _no_table_row_class(table_name: str) -> type[Base]:
+    """按表名取 ORM 行类；未登记的表名直接拒绝（fail-closed）。"""
+    row_cls = NO_SCENARIO_TABLES.get(table_name)
+    if row_cls is None:
+        raise KeyError(f"未登记的 NO 规范表: {table_name}（可选: {', '.join(NO_SCENARIO_TABLE_NAMES)}）")
+    return row_cls
+
+
+def _no_table_columns(table_name: str) -> list[str]:
+    """规范字段模型声明的列顺序（唯一规则来源）。"""
+    return [f.name for f in registry.get_table(table_name).fields]
+
+
+def _no_table_has_references(table_name: str) -> bool:
+    """该表是否声明了外键引用（决定是否需要装载 ``CaseBundle`` 作为外键上下文）。"""
+    return any(bool(f.references) for f in registry.get_table(table_name).fields)
+
+
+def load_no_scenario_table(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+) -> pd.DataFrame:
+    """读取工程库中某场景的一张 NO-L2/L3 规范表（列顺序以规范字段模型为准）。"""
+    row_cls = _no_table_row_class(table_name)
+    cols = _no_table_columns(table_name)
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            rows = session.scalars(
+                select(row_cls).where(row_cls.scenario_pk == scen.id).order_by(row_cls.id)  # type: ignore[attr-defined]
+            ).all()
+            data = [{col: getattr(r, col) for col in cols} for r in rows]
+            return pd.DataFrame(data, columns=cols)
+    finally:
+        engine.dispose()
+
+
+def load_no_scenario_tables(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+) -> dict[str, pd.DataFrame]:
+    """一次读取某场景的全部 11 张 NO-L2/L3 规范表（门禁与 ``compiler_l3`` 共用）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            out: dict[str, pd.DataFrame] = {}
+            for name, row_cls in NO_SCENARIO_TABLES.items():
+                cols = _no_table_columns(name)
+                rows = session.scalars(
+                    select(row_cls).where(row_cls.scenario_pk == scen.id).order_by(row_cls.id)  # type: ignore[attr-defined]
+                ).all()
+                out[name] = pd.DataFrame([{col: getattr(r, col) for col in cols} for r in rows], columns=cols)
+            return out
+    finally:
+        engine.dispose()
+
+
+def update_no_scenario_table_in_db(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    table_name: str,
+    rows: list[dict[str, Any]],
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """强校验并原子替换某场景的一张 NO-L2/L3 规范表。
+
+    - 规则一律来自 ``engine/schema_registry.py``，由统一校验服务执行；本函数不定义业务规则；
+    - 业务主键冲突整批拒绝；存在 ``ERROR`` 时不写库；
+    - 声明了外键的表会装载 ``CaseBundle`` 作为外键上下文（sites / products / transport_lanes）；
+    - 这 11 张表没有案例 CSV 映射，因此不写案例目录、不产生「待回写」标记；
+    - ``dtype=json`` 字段须按 JSON 文本提交，``dtype=datetime`` 字段按 ISO-8601 文本提交。
+    """
+    row_cls = _no_table_row_class(table_name)
+    coerced_df, report = coerce_rows(table_name, rows, apply_defaults=True)
+    if not report.blocking and _no_table_has_references(table_name):
+        base_bundle = load_bundle_from_db(db_url_or_path, project_id, scenario_id)
+        fk_report = validate_frame(
+            table_name,
+            coerced_df,
+            context={
+                "sites": base_bundle.sites,
+                "products": base_bundle.products,
+                "transport_lanes": base_bundle.transport_lanes,
+                "production_lines": base_bundle.production_lines,
+            },
+        )
+        report.extend(
+            rebase_table_issues(
+                fk_report,
+                table_name=table_name,
+                row_index_map=report.row_index_map,
+                drop_codes=ROW_LEVEL_CODES,
+            )
+        )
+    report.log_warnings()
+    errors = report.error_messages()
+
+    if report.blocking:
+        return {
+            "valid": False,
+            "saved": False,
+            "dry_run": dry_run,
+            "errors": errors,
+            "warnings": report.warning_messages(),
+            "report": report.to_dict(),
+            "row_count": len(rows),
+            "locally_edited": False,
+            "written_csv_path": None,
+            "csv_sync_pending": False,
+            "csv_sync_error": None,
+        }
+
+    if dry_run:
+        return {
+            "valid": True,
+            "saved": False,
+            "dry_run": True,
+            "errors": [],
+            "warnings": report.warning_messages(),
+            "report": report.to_dict(),
+            "row_count": int(len(coerced_df)),
+            "locally_edited": False,
+            "written_csv_path": None,
+            "csv_sync_pending": False,
+            "csv_sync_error": None,
+        }
+
+    cols = _no_table_columns(table_name)
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scen = _resolve_scenario_row(session, project_id, scenario_id)
+            session.execute(delete(row_cls).where(row_cls.scenario_pk == scen.id))  # type: ignore[attr-defined]
+            objs = [
+                row_cls(  # type: ignore[call-arg]
+                    scenario_pk=scen.id,
+                    **{col: _sanitize_scalar(rec.get(col)) for col in cols},
+                )
+                for rec in coerced_df.to_dict("records")
+            ]
+            if objs:
+                session.add_all(objs)
+            session.commit()
+    finally:
+        engine.dispose()
+
+    return {
+        "valid": True,
+        "saved": True,
+        "dry_run": False,
+        "errors": [],
+        "warnings": report.warning_messages(),
+        "report": report.to_dict(),
+        "row_count": int(len(coerced_df)),
+        "locally_edited": False,
+        "written_csv_path": None,
+        "csv_sync_pending": False,
+        "csv_sync_error": None,
+    }
+
+
 def load_bundle_from_db(
     db_url_or_path: str | Path,
     project_id: str,
@@ -2839,6 +3041,8 @@ def delete_project_from_db(db_url_or_path: str | Path, project_id: str) -> dict[
 
             if scen_pks:
                 for _, row_cls, _ in _SCENARIO_TABLE_BINDINGS:
+                    session.execute(delete(row_cls).where(row_cls.scenario_pk.in_(scen_pks)))  # type: ignore[attr-defined]
+                for row_cls in NO_SCENARIO_TABLES.values():
                     session.execute(delete(row_cls).where(row_cls.scenario_pk.in_(scen_pks)))  # type: ignore[attr-defined]
                 session.execute(delete(ScenarioTableEditRow).where(ScenarioTableEditRow.scenario_pk.in_(scen_pks)))
                 session.execute(

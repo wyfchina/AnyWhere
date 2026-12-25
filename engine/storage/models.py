@@ -822,3 +822,226 @@ class GovernanceSignOffRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
     review: Mapped["GovernanceReviewRow"] = relationship(back_populates="signoffs")
+
+
+# ---------------------------------------------------------------------------
+# 2.5a Q8-A 新增独立表：NO-L2 / NO-L3 规范表（11 张）
+# ---------------------------------------------------------------------------
+# 列集合与 ``engine/schema_registry.py`` 登记的规范字段模型一一对应（唯一规则来源）；
+# 业务主键唯一性由规范字段模型与统一校验服务保证（``E_DUPLICATE_KEY`` 整批拒绝），
+# 与 ``production_shift_tiers`` 一致**不在库层另立唯一约束**，避免出现第二份业务规则。
+# ``dtype=json`` 的字段按 JSON 文本存放，``dtype=datetime`` 的字段按 ISO-8601 文本存放
+# （与 ``events.occurrence_at`` 一致），读写与校验口径由规范字段模型统一。
+
+
+class SiteFacilityOptionRow(Base):
+    """NO-L2 站点选址候选与开闭成本（``site_facility_options``）。"""
+
+    __tablename__ = "site_facility_options"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    site_id: Mapped[str] = mapped_column(String(128))
+    inclusion_type: Mapped[str] = mapped_column(String(32), default="INCLUDE")
+    initially_open: Mapped[bool] = mapped_column(Boolean, default=True)
+    initial_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    closing_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    other_cost_per_day: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class AssetsConstraintRow(Base):
+    """NO-L2 资产约束（按站点组限定每期开仓数上下限，``assets_constraints``）。"""
+
+    __tablename__ = "assets_constraints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    constraint_id: Mapped[str] = mapped_column(String(128))
+    group_name: Mapped[str] = mapped_column(String(128))
+    site_ids: Mapped[str] = mapped_column(Text)
+    period_from: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    period_to: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    min_open: Mapped[int] = mapped_column(Integer, default=0)
+    max_open: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class FacilityCapacityTierRow(Base):
+    """NO-L2 设施产能阶梯与投资/维护费（``facility_capacity_tiers``）。"""
+
+    __tablename__ = "facility_capacity_tiers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    site_id: Mapped[str] = mapped_column(String(128))
+    tier_name: Mapped[str] = mapped_column(String(128))
+    capacity_pallets: Mapped[float] = mapped_column(Float)
+    capex: Mapped[float] = mapped_column(Float, default=0.0)
+    maintenance_per_period: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class NoBusinessRuleRow(Base):
+    """NO-L3 声明式业务规则（MOQ / 单源 / 份额 / 碳排 / 营运资金 / 共享运力，``no_business_rules``）。"""
+
+    __tablename__ = "no_business_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    rule_id: Mapped[str] = mapped_column(String(128))
+    rule_type: Mapped[str] = mapped_column(String(32))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    period_from: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    period_to: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    site_ids: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sku_ids: Mapped[str | None] = mapped_column(Text, nullable=True)
+    customer_ids: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pool_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    min_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    min_share: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_share: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cap_unit: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class NoTariffRow(Base):
+    """NO-L3 关税（COMPOUND = 从价 × 税基 + 每件固定，``no_tariffs``）。"""
+
+    __tablename__ = "no_tariffs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    tariff_id: Mapped[str] = mapped_column(String(128))
+    from_scope: Mapped[str] = mapped_column(String(128))
+    to_scope: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    tariff_type: Mapped[str] = mapped_column(String(32), default="COMPOUND")
+    ad_valorem: Mapped[float] = mapped_column(Float, default=0.0)
+    fixed_per_unit: Mapped[float] = mapped_column(Float, default=0.0)
+    tax_base: Mapped[str] = mapped_column(String(16), default="AUTO")
+    period_from: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    period_to: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class NoPiecewiseRateRow(Base):
+    """NO-L3 分段费率与量价折扣（``no_piecewise_rates``）。"""
+
+    __tablename__ = "no_piecewise_rates"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    rate_id: Mapped[str] = mapped_column(String(128))
+    rate_kind: Mapped[str] = mapped_column(String(32))
+    scope_type: Mapped[str] = mapped_column(String(32))
+    scope_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    period_from: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    period_to: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    tier_from: Mapped[float] = mapped_column(Float)
+    tier_to: Mapped[float | None] = mapped_column(Float, nullable=True)
+    unit_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    discount_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fixed_fee: Mapped[float] = mapped_column(Float, default=0.0)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class NoRevenueRateRow(Base):
+    """NO-L3 收入费率（售价，支撑 MAX_PROFIT 目标，``no_revenue_rates``）。"""
+
+    __tablename__ = "no_revenue_rates"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    rate_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str] = mapped_column(String(128))
+    customer_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    period_from: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    period_to: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    selling_price: Mapped[float] = mapped_column(Float)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class NoSafetyStockTargetRow(Base):
+    """NO-L3 安全库存目标与缺口罚金（``no_safety_stock_targets``）。"""
+
+    __tablename__ = "no_safety_stock_targets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    target_id: Mapped[str] = mapped_column(String(128))
+    site_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str] = mapped_column(String(128))
+    period: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    min_qty: Mapped[float] = mapped_column(Float)
+    penalty_per_unit: Mapped[float] = mapped_column(Float, default=0.0)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class NoOutageWindowRow(Base):
+    """NO-L3 停线 / 停供 / 停站 / 停车道事件窗口（``no_outage_windows``）。"""
+
+    __tablename__ = "no_outage_windows"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    event_id: Mapped[str] = mapped_column(String(128))
+    target_type: Mapped[str] = mapped_column(String(32))
+    target_id: Mapped[str] = mapped_column(String(128))
+    period_from: Mapped[str] = mapped_column(String(32))
+    period_to: Mapped[str] = mapped_column(String(32))
+    capacity_factor: Mapped[float] = mapped_column(Float, default=0.0)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class NoPlanningBucketRow(Base):
+    """NO-L3 计划桶（周 / 月混合桶，``no_planning_buckets``）。"""
+
+    __tablename__ = "no_planning_buckets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    bucket_id: Mapped[str] = mapped_column(String(128))
+    bucket_type: Mapped[str] = mapped_column(String(16))
+    start_date: Mapped[str] = mapped_column(String(64))
+    end_date: Mapped[str] = mapped_column(String(64))
+    parent_bucket_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    sequence: Mapped[int] = mapped_column(Integer)
+
+
+class NoCarbonFactorRow(Base):
+    """NO-L3 碳排因子（每件固定 + 每件每公里，含距离，``no_carbon_factors``）。"""
+
+    __tablename__ = "no_carbon_factors"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scenario_pk: Mapped[int] = mapped_column(
+        Integer, ForeignKey("scenarios.id", ondelete="CASCADE"), index=True
+    )
+    factor_id: Mapped[str] = mapped_column(String(128))
+    lane_id: Mapped[str] = mapped_column(String(128))
+    sku_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    kg_co2e_per_unit: Mapped[float] = mapped_column(Float, default=0.0)
+    kg_co2e_per_unit_km: Mapped[float] = mapped_column(Float, default=0.0)
+    distance_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -15,6 +15,9 @@
   供应边期间采购上限（``supply_edges.max_period_capacity_qty``）、
   离散仓容分档的最大档容量（``facility_capacity_tiers``）。
 * **需求站点入向车道**：需求站点不持货，入向流量恒等于当期送达量，直接用该站当期需求作上界。
+* **采购起订量按边紧界**（2.5c）：``supply_edges_bound`` / ``supply_edge_bound`` 逐边取
+  「该原料 SKU 的需求上界（含 BOM 展开系数）」与「``supply_edges.max_period_capacity_qty``」
+  的较小值后求和，供按供应边施加的采购 MOQ 联动约束取 Big-M。
 
 本模块只做算术推导，不建变量、不建约束；``facility_open_close`` 用它给开闭联动约束取 Big-M，
 并把每条紧界的取值与依据写入 ``tight_bounds`` 明细表，供证据核对。
@@ -22,11 +25,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
 
 from engine.no.contracts import NoRunConfig
-from engine.no.ir import SINK_ROLE, NoArc, NoLine, NoModelInput, NoNode, NoSupplyEdge
+from engine.no.ir import (
+    SINK_ROLE,
+    NoArc,
+    NoLine,
+    NoModelInput,
+    NoNode,
+    NoSupplyEdge,
+    period_capacity_scale,
+    period_days_of,
+)
 from engine.no.modules.capacity_damping import line_week_capacity_hours
 
 DEMAND_BASIS = "需求上界"
@@ -312,31 +324,74 @@ class NoTightener:
                 )
         return best
 
+    def supply_edges_bound(self, edges: Sequence[NoSupplyEdge], period: int) -> TightBound:
+        """若干供应边合计的单期采购量上界。
+
+        逐边取「该原料 SKU 的需求上界（已含 BOM 展开系数）」与「供应边期间采购上限」的较小值，
+        再按边求和；供采购起订量（MOQ）联动约束取 Big-M。
+        """
+        if not edges:
+            raise KeyError("供应边列表为空，无法推导采购紧界")
+        total = 0.0
+        parts: list[str] = []
+        physical_only = True
+        for edge in edges:
+            best = self.units_bound(str(edge.raw_sku_id), period)
+            cap = edge.max_period_capacity_qty
+            if cap is not None and float(cap) < best.value:
+                best = TightBound(
+                    value=float(cap),
+                    basis=f"物理上限：供应边 {edge.edge_id} 期间采购上限 {float(cap):,.0f} 件",
+                    source=PHYSICAL_BASIS,
+                )
+            if best.source != PHYSICAL_BASIS:
+                physical_only = False
+            total += best.value
+            parts.append(f"{edge.edge_id}｜{edge.raw_sku_id}｜{best.value:,.0f} 件（{best.basis}）")
+        return TightBound(
+            value=total,
+            basis="；".join(parts),
+            source=PHYSICAL_BASIS if physical_only else DEMAND_BASIS,
+        )
+
+    def supply_edge_bound(self, edge: NoSupplyEdge, period: int) -> TightBound:
+        """单条供应边单期采购量上界（按边施加采购起订量时取 Big-M）。"""
+        return self.supply_edges_bound((edge,), period)
+
     # ---- 产线可用工时（与 shift_capacity 同口径）----
 
-    def _hours_per_shift(self, line: NoLine) -> float:
+    def _period_scale(self, period: int) -> float:
+        """当期相对基准期天数的折算系数；等长网格恒为 1.0（既有上界不变）。"""
+        for item in self._ir.periods:
+            if item.index == period:
+                return period_capacity_scale(item, float(self._config.period_days))
+        return 1.0
+
+    def _hours_per_shift(self, line: NoLine, period: int | None = None) -> float:
+        scale = self._period_scale(period) if period is not None else 1.0
         if line.hours_per_shift_month is not None:
-            return float(line.hours_per_shift_month)
+            return float(line.hours_per_shift_month) * scale
         weekly = line_week_capacity_hours(
             float(line.daily_shift_hours or 8.0),
             line.workdays_per_week,
             effective_cap_ratio=1.0,
             availability=1.0,
         )
-        return weekly * (self._config.period_days / 7.0)
+        return weekly * (self._config.period_days * scale / 7.0)
 
     def _effective_ratio(self, line: NoLine, period: int) -> float:
         label = self.period_label(period)
         return float(dict(line.period_effective_cap_ratio).get(label, line.effective_cap_ratio))
 
     def _line_max_units(self, line: NoLine, period: int) -> float:
-        hours_per_shift = self._hours_per_shift(line)
+        scale = self._period_scale(period)
+        hours_per_shift = self._hours_per_shift(line, period)
         ratio = self._effective_ratio(line, period)
         hours = int(line.base_shifts) * hours_per_shift * ratio
         if self._config.allow_extra_shifts:
             hours += max(0, int(line.max_shifts) - int(line.base_shifts)) * hours_per_shift * ratio
         if self._config.allow_overtime:
-            hours += float(line.max_overtime_hours)
+            hours += float(line.max_overtime_hours) * scale
         rates = [
             max(1.0, self._edge_rate[(line.line_id, sku)])
             for sku in self._edges_by_line.get(line.line_id, ())
@@ -345,10 +400,8 @@ class NoTightener:
 
 
 def period_days(ir: NoModelInput, period: int) -> int:
-    """按 IR 期间起止日期推导当期天数（含首尾）。"""
+    """当期真实天数（含首尾）：显式 ``days`` 优先，否则按 IR 期间起止日期推导。"""
     for item in ir.periods:
         if item.index == period:
-            start = date.fromisoformat(item.start_date)
-            end = date.fromisoformat(item.end_date)
-            return (end - start).days + 1
+            return period_days_of(item)
     raise KeyError(f"IR 中不存在期间 {period}")

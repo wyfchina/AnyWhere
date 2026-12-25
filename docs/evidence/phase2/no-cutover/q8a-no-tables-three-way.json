@@ -1,0 +1,133 @@
+{
+  "generated_at": "2026-12-25T07:24:09.742478+00:00",
+  "hash_version": "p33-input-v2",
+  "source_db": "output/project.sqlite",
+  "source_fingerprint_before": {
+    "sha256": "57005a9906e52374f50d37458dd9382b3cf1693638fcfb1c2910c604fa633bf4",
+    "size_bytes": 35422208,
+    "mtime": "2026-12-25T01:46:23.913292+00:00"
+  },
+  "project_id": "LOK_223",
+  "scenario_id": "LOK_223_Baseline",
+  "new_tables": [
+    "site_facility_options",
+    "assets_constraints",
+    "facility_capacity_tiers",
+    "no_business_rules",
+    "no_tariffs",
+    "no_piecewise_rates",
+    "no_revenue_rates",
+    "no_safety_stock_targets",
+    "no_outage_windows",
+    "no_planning_buckets",
+    "no_carbon_factors"
+  ],
+  "baseline_table_count": 39,
+  "baseline_new_tables_present": [],
+  "upgrade": {
+    "added_tables": [
+      "assets_constraints",
+      "facility_capacity_tiers",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "existing_table_diff": {},
+    "table_count_after": 50
+  },
+  "round_trip": {
+    "site_facility_options": {
+      "saved": true,
+      "row_count": 1,
+      "read_back_rows": [
+        {
+          "site_id": "SUP_MAT_A",
+          "inclusion_type": "CONSIDER",
+          "initially_open": true,
+          "initial_cost": 0.0,
+          "closing_cost": 0.0,
+          "other_cost_per_day": 0.0
+        }
+      ]
+    },
+    "no_business_rules": {
+      "saved": true,
+      "row_count": 1,
+      "read_back_rows": [
+        {
+          "rule_id": "Q8A_EVIDENCE_MOQ",
+          "rule_type": "MOQ",
+          "enabled": true,
+          "period_from": null,
+          "period_to": null,
+          "site_ids": null,
+          "sku_ids": "[\"SKU_FG_1\"]",
+          "customer_ids": null,
+          "pool_id": null,
+          "min_qty": 1.0,
+          "max_qty": null,
+          "min_share": null,
+          "max_share": null,
+          "max_value": null,
+          "cap_unit": null,
+          "description": null
+        }
+      ]
+    },
+    "hash_before_write": "6704a734fb7f2c75fd13c02ecadbd6bdf1f04eaad266e0689c7166e8fd7fdb4e",
+    "hash_after_write": "6763d49c6d3261be5bdbdca40ceb9dfa555eb6db6a5ac06caa6cef191531c6d0",
+    "hash_changed_by_new_table_write": true,
+    "hash_after_clear": "6704a734fb7f2c75fd13c02ecadbd6bdf1f04eaad266e0689c7166e8fd7fdb4e",
+    "hash_restored_after_clear": true
+  },
+  "gate_with_rows": {
+    "reason_code": "NOT_CONFIRMED",
+    "status_code": 409,
+    "error_count": 0,
+    "warning_count": 0,
+    "issues_from_new_tables": []
+  },
+  "rollback": {
+    "diff_vs_baseline": {},
+    "identical_to_baseline": true,
+    "table_count": 39
+  },
+  "rebuild": {
+    "added_tables": [
+      "assets_constraints",
+      "facility_capacity_tiers",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "existing_table_diff": {},
+    "table_count_after": 50,
+    "new_tables_empty": true
+  },
+  "gate_after_rebuild": {
+    "reason_code": "NOT_CONFIRMED",
+    "status_code": 409,
+    "error_count": 0,
+    "issues_from_new_tables": []
+  },
+  "source_fingerprint_after": {
+    "sha256": "57005a9906e52374f50d37458dd9382b3cf1693638fcfb1c2910c604fa633bf4",
+    "size_bytes": 35422208,
+    "mtime": "2026-12-25T01:46:23.913292+00:00"
+  },
+  "source_untouched": true,
+  "failures": [],
+  "passed": true
+}

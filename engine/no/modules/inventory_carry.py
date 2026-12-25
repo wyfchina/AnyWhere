@@ -42,16 +42,20 @@ class InventoryCarryModule:
             inventory = ctx.inventory(site, sku)
             unit_cost = inventory.holding_cost_per_unit_period if inventory else 0.0
             for period in ctx.periods:
-                ctx.add_objective(ctx.ending_inventory(site, sku, period), unit_cost)
+                # 基准期持货单价按当期 capacity_scale 折算；等长网格恒为 1.0（既有行为不变）
+                ctx.add_objective(
+                    ctx.ending_inventory(site, sku, period), unit_cost * ctx.period_scale(period)
+                )
 
     def extract(self, ctx: NoBuildContext) -> NoModuleResult:
         rows: list[dict[str, object]] = []
         holding_cost_total = 0.0
         for site, sku in ctx.holding_pairs():
             inventory = ctx.inventory(site, sku)
-            unit_cost = inventory.holding_cost_per_unit_period if inventory else 0.0
+            base_unit_cost = inventory.holding_cost_per_unit_period if inventory else 0.0
             beginning = inventory.initial_on_hand if inventory else 0.0
             for period in ctx.periods:
+                unit_cost = base_unit_cost * ctx.period_scale(period)
                 ending = ctx.ending_inventory(site, sku, period).solution_value()
                 holding_cost = ending * unit_cost
                 holding_cost_total += holding_cost

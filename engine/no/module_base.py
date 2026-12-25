@@ -15,6 +15,7 @@ L0 的三个业务模块共享同一批决策变量族（车道流量 / 源点�
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
@@ -29,6 +30,9 @@ from engine.no.ir import (
     NoInventory,
     NoModelInput,
     NoNode,
+    NoPeriod,
+    period_capacity_scale,
+    period_days_of,
 )
 from engine.sop.solver_backend import ConstraintMeta, MipModel, MipVar
 
@@ -95,9 +99,11 @@ class NoBuildContext:
                 inbound[arc.dest].append(arc)
         self._inbound = {site: tuple(items) for site, items in inbound.items()}
         self._outbound = {site: tuple(items) for site, items in outbound.items()}
+        self._arcs: dict[str, NoArc] = {arc.lane_id: arc for arc in ir.arcs}
 
         self._inventory = {(inv.site_id, inv.sku_id): inv for inv in ir.inventories}
         self._demand = {(d.customer_id, d.sku_id, d.period): d for d in ir.demands}
+        self._period_by_index = {period.index: period for period in ir.periods}
         self._vars: dict[tuple[str, ...], MipVar] = {}
         self._objective_terms: dict[int, tuple[MipVar, float]] = {}
         self._balance_terms: dict[tuple[str, str, int], dict[int, tuple[MipVar, float]]] = {}
@@ -115,6 +121,28 @@ class NoBuildContext:
     def outbound_arcs(self, site_id: str) -> tuple[NoArc, ...]:
         return self._outbound.get(site_id, ())
 
+    def arc(self, lane_id: str) -> NoArc | None:
+        """按车道编码取 IR 车道；未登记时返回 ``None``。"""
+        return self._arcs.get(lane_id)
+
+    def arc_skus(self, arc: NoArc) -> tuple[str, ...]:
+        """该车道实际登记的承运 SKU（2.5c 稀疏化：未登记的组合不建变量）。
+
+        IR 未做稀疏化时（``unit_costs`` 覆盖全部 SKU）与 ``ctx.skus`` 完全一致，既有行为不变。
+        """
+        return arc.sku_scope()
+
+    def arc_carries(self, arc: NoArc, sku_id: str) -> bool:
+        """该车道是否登记了 ``sku_id`` 的承运资格。"""
+        return arc.carries(sku_id)
+
+    def arcs_sku_scope(self, arcs: Sequence[NoArc]) -> tuple[str, ...]:
+        """一组车道登记承运 SKU 的并集（升序）；空车道组返回空元组。"""
+        scope: set[str] = set()
+        for arc in arcs:
+            scope.update(arc.sku_scope())
+        return tuple(sorted(scope))
+
     def inventory(self, site_id: str, sku_id: str) -> NoInventory | None:
         return self._inventory.get((site_id, sku_id))
 
@@ -125,13 +153,19 @@ class NoBuildContext:
         return tuple(site for site, node in self._nodes.items() if node.role == SOURCE_ROLE)
 
     def holding_pairs(self) -> tuple[tuple[str, str], ...]:
-        """需要建立期末库存变量的 (站点, SKU) 组合：有入向车道的非需求站点、存在期初库存的站点，或 L1 模块显式登记的组合。"""
+        """需要建立期末库存变量的 (站点, SKU) 组合：有入向车道的非需求站点、存在期初库存的站点，或 L1 模块显式登记的组合。
+
+        2.5c 稀疏化：有入向车道的站点只为其**入向车道实际登记承运的 SKU** 建库存变量
+        （不再对全部 SKU 建），避免「原料在成品分销线上、成品在原料采购线上」这类无效变量；
+        IR 未稀疏化时与既有行为逐位一致。
+        """
         pairs: set[tuple[str, str]] = {
             (site, sku) for (site, sku) in self._inventory if self._nodes[site].role != SINK_ROLE
         }
         for site, node in self._nodes.items():
             if node.role != SINK_ROLE and self._inbound.get(site):
-                pairs.update((site, sku) for sku in self.skus)
+                for arc in self._inbound[site]:
+                    pairs.update((site, sku) for sku in self.arc_skus(arc))
         pairs.update(self._required_holding)
         return tuple(sorted(pairs))
 
@@ -154,9 +188,29 @@ class NoBuildContext:
         """
         return tuple(pair for pair in self.holding_pairs() if self._inventory.get(pair) is None)
 
-    @staticmethod
-    def period_label(period: int) -> str:
-        return f"P{period + 1}"
+    def period_label(self, period: int) -> str:
+        """期间标签：等长网格下与 ``P{序号+1}`` 完全一致；混合计划桶下取 IR 真实桶标签。
+
+        越界期间（如首期的 ``period - 1``）保持历史行为 ``P{序号+1}``，
+        保证「上一期」探测键不会误命中任何期间。
+        """
+        found = self._period_by_index.get(period)
+        return found.label if found is not None else f"P{period + 1}"
+
+    def period_of(self, period: int) -> NoPeriod:
+        """按序号取 IR 期间；未登记时显式失败。"""
+        found = self._period_by_index.get(period)
+        if found is None:
+            raise ValueError(f"期间序号 {period} 未在 IR 中登记")
+        return found
+
+    def period_days(self, period: int) -> int:
+        """该期真实天数（含首尾）；显式 ``days`` 优先，否则按起止日期推导。"""
+        return period_days_of(self.period_of(period))
+
+    def period_scale(self, period: int) -> float:
+        """该期相对基准期（``config.period_days``）的折算系数；等长网格恒为 1.0。"""
+        return period_capacity_scale(self.period_of(period), float(self.config.period_days))
 
     # ---- 决策变量族（惰性创建、命名确定）----
 
@@ -218,6 +272,12 @@ class NoBuildContext:
         )
 
     def flow(self, lane_id: str, sku_id: str, period: int) -> MipVar:
+        arc = self._arcs.get(lane_id)
+        if arc is not None and not arc.carries(sku_id):
+            raise ValueError(
+                f"车道 {lane_id} 未登记 SKU {sku_id} 的承运资格，不能创建该组合的流量变量"
+                f"（该车道登记的 SKU：{', '.join(arc.sku_scope()) or '无'}）"
+            )
         label = self.period_label(period)
         return self._var(
             "F",

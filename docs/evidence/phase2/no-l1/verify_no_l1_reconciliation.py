@@ -1,17 +1,19 @@
-"""NO-L1 与旧 S&OP 求解链（engine/sop/planner.py）的双引擎并行对账。
+"""NO-L1 只跑 NO 侧、对照已锁定 ``reconciliation.json`` 基线的回归核对。
 
-同一套输入（同一个 ``CaseBundle``）分别喂给：
+2.5c-S4 起 ``engine/sop/planner.py`` 已退场，本脚本不再跑双引擎：
 
-* 旧链：``build_sop_data_package`` + ``solve_sop_plan``（策略 D · MIP 联合全局最优）；
-* NO-L1：``compile_no_model_input`` + ``attach_no_l1`` + ``run_no_plan``。
+* 只跑 NO-L1：``compile_no_model_input`` + ``attach_no_l1`` + ``run_no_plan``，
+  分别以 ``holding_day_count_basis=360`` 与 ``365`` 各跑一次；
+* 对照**已锁定**的 ``reconciliation.json``（含 legacy 侧与 comparison 段，只读、不重写）
+  中 ``no_360`` / ``no_365`` 两段，逐项核对数值零漂移；
+* 结构漂移（指纹 / 假设 / warnings）单独披露：B1 封堵 L0 免费无限供给后供应商站点
+  由 SOURCE 降级为中转并追加一条假设行，属**预期**漂移；
+* 核对结果另存为 ``reconciliation-no-only-verify.json``；数值超容差时退出码为 1。
 
-对账口径：
+对账口径（沿用锁定基线）：
 
-* 期间：旧链按自然月（M01..M03），NO 按 30 天桶（P1..P3）；需求统一落在各月 15 日，
-  使两条链的期间一一对应。
-* 持货：NO 默认 ÷365（精确日历年口径）；另跑一次 ``holding_day_count_basis=360``
-  与旧链「年费率 × 货值 ÷ 12」逐项等价，用于验证显式口径配置。
-* 结构性差异（旧链独有或口径不同）在报告中逐项标注，不做静默抹平。
+* 期间：NO 按 30 天桶（P1..P3），与旧链自然月（M01..M03）一一对应；
+* 持货：默认 ÷365（精确日历年口径），另跑一次 ÷360 验证显式口径配置。
 
 运行：``python docs/evidence/phase2/no-l1/verify_no_l1_reconciliation.py``
 """
@@ -31,17 +33,12 @@ from engine.no.compiler_l1 import attach_no_l1
 from engine.no.contracts import NoRunConfig
 from engine.no.kernel import run_no_plan
 from engine.scenario_loader import load_case_scenario
-from engine.sop import SopRunConfig, build_sop_data_package, solve_sop_plan
 
 EVIDENCE_DIR = Path(__file__).resolve().parent
 CASE_DIR = EVIDENCE_DIR / "case"
 HORIZON_MONTHS = 3
 START_DATE = date(2027, 1, 1)
 PERIOD_MAP = {"M01": "P1", "M02": "P2", "M03": "P3"}
-REVERSE_PERIOD_MAP = {v: k for k, v in PERIOD_MAP.items()}
-
-# 旧链采购单价在 supply_edges.unit_cost_cny 之上固定叠加的入厂物流附加（元/件）
-LEGACY_INBOUND_SURCHARGE_CNY = 1.5
 
 
 # ---------------------------------------------------------------- 案例构造
@@ -294,19 +291,22 @@ def _write_case() -> None:
 
 
 # ---------------------------------------------------------------- 运行
+#
+# 2.5c-S4：`engine/sop/planner.py` 已退场，本脚本不再跑双引擎，改为
+# 「只跑 NO 侧 + 对照已锁定的 reconciliation.json 基线」。
+# 锁定基线（含 legacy 侧与 comparison 段）**只读、不重写**；本次核对结果另存为
+# reconciliation-no-only-verify.json。
 
+LOCKED_BASELINE = EVIDENCE_DIR / "reconciliation.json"
+VERIFY_OUT = EVIDENCE_DIR / "reconciliation-no-only-verify.json"
+NUMERIC_TOL = 1e-6
 
-def _run_legacy(bundle: Any) -> Any:
-    pkg = build_sop_data_package(bundle, horizon_months=HORIZON_MONTHS, demand_version="CONSENSUS")
-    config = SopRunConfig(
-        horizon_months=HORIZON_MONTHS,
-        granularity="monthly_18",
-        strategy="mip_optimal",
-        allow_relax_integer_shifts=True,
-        strict_hard_constraints=True,
-        require_full_demand_fulfillment=True,
-    )
-    return solve_sop_plan(bundle, config=config, sop_package=pkg)
+STRUCTURAL_DRIFT_NOTE = (
+    "B1（封堵 L0 免费无限供给）会在供应商站点以 SOURCE 节点出现在 IR 中时改动其角色并追加一条"
+    "假设行，因此指纹 / 假设相对锁定基线可能出现**预期**漂移。本脚本对数值（目标值、成本科目、"
+    "各表数值）做零漂移核对，并把指纹 / 假设 / warnings / modules 的实际差异如实披露；"
+    "本案例供应商 SUP_1 无任何出向车道、未触发降级，故锁定基线被逐字复现。"
+)
 
 
 def _run_no(bundle: Any, *, holding_day_count_basis: float) -> tuple[Any, Any]:
@@ -332,32 +332,6 @@ def _records(frame: pd.DataFrame) -> list[dict[str, Any]]:
     return json.loads(frame.to_json(orient="records"))
 
 
-def _legacy_payload(result: Any) -> dict[str, Any]:
-    return {
-        "solver": result.solver_name,
-        "status": result.solver_status,
-        "elapsed_seconds": result.elapsed_seconds,
-        "summary": {
-            key: result.summary.get(key)
-            for key in (
-                "total_demand_qty",
-                "total_delivered_qty",
-                "total_shortage_qty",
-                "fill_rate",
-                "total_cost_cny",
-                "gross_margin_cny",
-            )
-        },
-        "cost_breakdown_cny": result.cost_breakdown_cny,
-        "production": _records(result.plan_production_df),
-        "shipment": _records(result.plan_shipment_df),
-        "production_load": _records(result.production_load_df),
-        "warehouse_load": _records(result.warehouse_load_df),
-        "transport_load": _records(result.transport_load_df),
-        "monthly_pnl": _records(result.monthly_pnl_df),
-    }
-
-
 def _no_payload(result: Any) -> dict[str, Any]:
     return {
         "solver": result.solver,
@@ -378,383 +352,182 @@ def _no_payload(result: Any) -> dict[str, Any]:
     }
 
 
-def _no_table(result: Any, name: str) -> pd.DataFrame:
-    frame = result.tables.get(name)
-    return frame if frame is not None else pd.DataFrame()
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _legacy_production_by_period(result: Any) -> dict[str, float]:
-    frame = result.plan_production_df
-    if frame.empty:
-        return {}
-    grouped = frame.groupby("period_id")["planned_qty"].sum()
-    return {str(k): float(v) for k, v in grouped.items()}
+def _row_identity(row: dict[str, Any]) -> str:
+    return json.dumps(
+        {k: v for k, v in row.items() if not _is_number(v)},
+        sort_keys=True,
+        ensure_ascii=False,
+    )
 
 
-def _no_production_by_period(result: Any) -> dict[str, float]:
-    frame = _no_table(result, "production")
-    if frame.empty:
-        return {}
-    grouped = frame.groupby("period")["qty"].sum()
-    return {REVERSE_PERIOD_MAP.get(str(k), str(k)): float(v) for k, v in grouped.items()}
-
-
-def _legacy_trunk_by_period(result: Any) -> dict[str, float]:
-    frame = result.plan_shipment_df
-    if frame.empty:
-        return {}
-    grouped = frame.groupby("period_id")["planned_qty"].sum()
-    return {str(k): float(v) for k, v in grouped.items()}
-
-
-def _no_trunk_by_period(result: Any) -> dict[str, float]:
-    frame = _no_table(result, "flows")
-    if frame.empty:
-        return {}
-    trunk = frame[(frame["origin_site_id"] == "FAC_1") & (frame["dest_site_id"] == "DC_1")]
-    grouped = trunk.groupby("period")["qty"].sum()
-    return {REVERSE_PERIOD_MAP.get(str(k), str(k)): float(v) for k, v in grouped.items()}
-
-
-def _legacy_delivered_by_period(result: Any) -> dict[str, float]:
-    frame = result.monthly_pnl_df
-    if frame.empty:
-        return {}
-    return {str(r["period_id"]): float(r["delivered_qty"]) for _, r in frame.iterrows()}
-
-
-def _no_delivered_by_period(result: Any) -> dict[str, float]:
-    frame = _no_table(result, "demand")
-    if frame.empty:
-        return {}
-    grouped = frame.groupby("period")["delivered_qty"].sum()
-    return {REVERSE_PERIOD_MAP.get(str(k), str(k)): float(v) for k, v in grouped.items()}
-
-
-def _legacy_pool_by_period(result: Any) -> dict[str, dict[str, float]]:
-    frame = result.transport_load_df
-    if frame.empty:
-        return {}
-    out: dict[str, dict[str, float]] = {}
-    for _, row in frame.iterrows():
-        key = f"{row['pool_id']}|{row['period_id']}"
-        out[key] = {
-            "contract": float(row["contract_used_pallets"]),
-            "spot": float(row["spot_used_pallets"]),
+def _rows_diff(locked_rows: list[dict[str, Any]], current_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    left = sorted(locked_rows or [], key=_row_identity)
+    right = sorted(current_rows or [], key=_row_identity)
+    if len(left) != len(right):
+        return {
+            "ok": False,
+            "reason": "row_count",
+            "locked_rows": len(left),
+            "current_rows": len(right),
         }
-    return out
+    max_abs_diff = 0.0
+    text_mismatch: list[dict[str, Any]] = []
+    for lrow, crow in zip(left, right):
+        for key in sorted(set(lrow) | set(crow)):
+            lvalue, cvalue = lrow.get(key), crow.get(key)
+            if _is_number(lvalue) and _is_number(cvalue):
+                max_abs_diff = max(max_abs_diff, abs(float(lvalue) - float(cvalue)))
+            elif lvalue != cvalue:
+                text_mismatch.append({"key": key, "locked": lvalue, "current": cvalue})
+    return {
+        "ok": max_abs_diff <= NUMERIC_TOL and not text_mismatch,
+        "max_abs_diff": max_abs_diff,
+        "text_mismatch": text_mismatch[:20],
+    }
 
 
-def _no_pool_by_period(result: Any) -> dict[str, dict[str, float]]:
-    frame = _no_table(result, "transport_load")
-    if frame.empty:
-        return {}
-    out: dict[str, dict[str, float]] = {}
-    for _, row in frame.iterrows():
-        key = f"{row['pool_id']}|{REVERSE_PERIOD_MAP.get(str(row['period']), str(row['period']))}"
-        out[key] = {
-            "contract": float(row["contract_pallets"]),
-            "spot": float(row["spot_pallets"]),
+def _scalar_diff(locked_value: Any, current_value: Any) -> dict[str, Any]:
+    if _is_number(locked_value) and _is_number(current_value):
+        diff = abs(float(locked_value) - float(current_value))
+        return {
+            "locked": locked_value,
+            "current": current_value,
+            "abs_diff": diff,
+            "ok": diff <= NUMERIC_TOL,
         }
-    return out
-
-
-def _legacy_peak_by_period(result: Any) -> dict[str, float]:
-    frame = result.warehouse_load_df
-    if frame.empty:
-        return {}
     return {
-        f"{row['site_id']}|{row['period_id']}": float(row["peak_stored_pallets"])
-        for _, row in frame.iterrows()
+        "locked": locked_value,
+        "current": current_value,
+        "ok": locked_value == current_value,
     }
 
 
-def _no_peak_by_period(result: Any) -> dict[str, float]:
-    frame = _no_table(result, "warehouse_load")
-    if frame.empty:
-        return {}
+def _numeric_checks(locked: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    checks: dict[str, Any] = {
+        "status": _scalar_diff(locked.get("status"), current.get("status")),
+        "is_mip": _scalar_diff(locked.get("is_mip"), current.get("is_mip")),
+        "kpi_publishable": _scalar_diff(
+            locked.get("kpi_publishable"), current.get("kpi_publishable")
+        ),
+        "objective_total": _scalar_diff(
+            locked.get("objective_total"), current.get("objective_total")
+        ),
+        "objective_check_delta": _scalar_diff(
+            locked.get("objective_check_delta"), current.get("objective_check_delta")
+        ),
+    }
+
+    locked_cost = locked.get("cost_breakdown") or {}
+    current_cost = current.get("cost_breakdown") or {}
+    checks["cost_breakdown"] = {
+        key: _scalar_diff(locked_cost.get(key, 0.0), current_cost.get(key, 0.0))
+        for key in sorted(set(locked_cost) | set(current_cost))
+    }
+
+    locked_tables = locked.get("tables") or {}
+    current_tables = current.get("tables") or {}
+    checks["tables"] = {
+        name: _rows_diff(locked_tables.get(name, []), current_tables.get(name, []))
+        for name in sorted(set(locked_tables) | set(current_tables))
+    }
+    return checks
+
+
+def _all_ok(node: Any) -> bool:
+    if isinstance(node, dict):
+        if "ok" in node and not isinstance(node["ok"], dict):
+            if not node["ok"]:
+                return False
+        return all(_all_ok(value) for key, value in node.items() if key != "ok")
+    return True
+
+
+def _line_diff(locked_lines: list[str], current_lines: list[str]) -> dict[str, list[str]]:
+    locked_set = list(locked_lines or [])
+    current_set = list(current_lines or [])
     return {
-        f"{row['site_id']}|{REVERSE_PERIOD_MAP.get(str(row['period']), str(row['period']))}": float(
-            row["peak_pallets"]
-        )
-        for _, row in frame.iterrows()
+        "added": [line for line in current_set if line not in locked_set],
+        "removed": [line for line in locked_set if line not in current_set],
     }
 
 
-def _legacy_line_load(result: Any) -> dict[str, dict[str, float]]:
-    frame = result.production_load_df
-    if frame.empty:
-        return {}
+def _structural_drift(locked: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
     return {
-        f"{row['line_id']}|{row['period_id']}": {
-            "base_cap_hours": float(row["base_cap_hours"]),
-            "used_hours": float(row["used_hours"]),
-            "extra_shifts": float(row["extra_shifts"]),
-            "overtime_hours": float(row["overtime_hours"]),
-            "subcontract_qty": float(row["subcontract_qty"]),
-        }
-        for _, row in frame.iterrows()
+        "note": STRUCTURAL_DRIFT_NOTE,
+        "solver": {"locked": locked.get("solver"), "current": current.get("solver")},
+        "input_fingerprint": {
+            "locked": locked.get("input_fingerprint"),
+            "current": current.get("input_fingerprint"),
+            "identical": locked.get("input_fingerprint") == current.get("input_fingerprint"),
+        },
+        "output_fingerprint": {
+            "locked": locked.get("output_fingerprint"),
+            "current": current.get("output_fingerprint"),
+            "identical": locked.get("output_fingerprint") == current.get("output_fingerprint"),
+        },
+        "modules": _line_diff(locked.get("modules", []), current.get("modules", [])),
+        "assumptions": _line_diff(locked.get("assumptions", []), current.get("assumptions", [])),
+        "warnings": _line_diff(locked.get("warnings", []), current.get("warnings", [])),
     }
 
 
-def _no_line_load(result: Any) -> dict[str, dict[str, float]]:
-    frame = _no_table(result, "production_load")
-    if frame.empty:
-        return {}
-    return {
-        f"{row['line_id']}|{REVERSE_PERIOD_MAP.get(str(row['period']), str(row['period']))}": {
-            "base_cap_hours": float(row["base_cap_hours"]),
-            "used_hours": float(row["used_hours"]),
-            "extra_shifts": float(row["extra_shifts"]),
-            "overtime_hours": float(row["overtime_hours"]),
-            "subcontract_qty": 0.0,
-        }
-        for _, row in frame.iterrows()
-    }
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _no_subcontract_by_period(result: Any) -> dict[str, float]:
-    frame = _no_table(result, "subcontract")
-    if frame.empty:
-        return {}
-    grouped = frame.groupby("period")["qty"].sum()
-    return {REVERSE_PERIOD_MAP.get(str(k), str(k)): float(v) for k, v in grouped.items()}
-
-
-def _holding_unit_costs(result: Any) -> dict[str, float]:
-    frame = _no_table(result, "inventory")
-    if frame.empty:
-        return {}
-    first = frame.drop_duplicates(subset=["site_id", "sku_id"])
-    return {
-        f"{row['site_id']}|{row['sku_id']}": float(row["holding_cost_cny_per_unit"])
-        for _, row in first.iterrows()
-    }
-
-
-def _no_purchase_qty(result: Any) -> float:
-    frame = _no_table(result, "purchase")
-    return float(frame["qty"].sum()) if not frame.empty else 0.0
-
-
-def _no_factory_outbound_handling(result: Any) -> float:
-    frame = _no_table(result, "warehouse_load")
-    if frame.empty:
-        return 0.0
-    fac = frame[frame["site_id"] == "FAC_1"]
-    return float(fac["outbound_cost_cny"].sum())
-
-
-def _compare(legacy: Any, no360: Any, no365: Any) -> dict[str, Any]:
-    legacy_cost = legacy.cost_breakdown_cny
-    no360_cost = no360.cost_breakdown
-    no365_cost = no365.cost_breakdown
-
-    purchase_qty = _no_purchase_qty(no360)
-    legacy_procurement_adjustment = purchase_qty * LEGACY_INBOUND_SURCHARGE_CNY
-    factory_outbound = _no_factory_outbound_handling(no360)
-
-    def _sum(cost: dict[str, float], *keys: str) -> float:
-        return sum(float(cost.get(key, 0.0)) for key in keys)
-
-    cost_rows = [
-        {
-            "item": "采购成本",
-            "legacy": float(legacy_cost["procurement_cost_cny"]),
-            "no_360": float(no360_cost.get("采购成本", 0.0)),
-            "no_365": float(no365_cost.get("采购成本", 0.0)),
-            "note": f"旧链在供应边单价之上固定叠加 {LEGACY_INBOUND_SURCHARGE_CNY} 元/件入厂物流附加；"
-            f"本次采购量 {purchase_qty:g} 件，对应差额 {legacy_procurement_adjustment:,.2f} 元。",
-        },
-        {
-            "item": "生产成本",
-            "legacy": float(legacy_cost["manufacturing_cost_cny"]),
-            "no_360": float(no360_cost.get("生产成本", 0.0)),
-            "no_365": float(no365_cost.get("生产成本", 0.0)),
-            "note": "同为制造资质边 × 加工单价；旧链 BACKUP 边另加 0.01×priority_rank 优先序微调（本例无 BACKUP）。",
-        },
-        {
-            "item": "增开班次 + 加班",
-            "legacy": float(legacy_cost["extra_shift_and_overtime_cny"]),
-            "no_360": _sum(no360_cost, "增开班次成本", "加班成本"),
-            "no_365": _sum(no365_cost, "增开班次成本", "加班成本"),
-            "note": "旧链把增班固定费与加班费合并为一个科目；NO 分列。",
-        },
-        {
-            "item": "委外加工",
-            "legacy": float(legacy_cost["subcontract_cost_cny"]),
-            "no_360": float(no360_cost.get("委外加工成本", 0.0)),
-            "no_365": float(no365_cost.get("委外加工成本", 0.0)),
-            "note": "单件成本口径相同（工厂平均加工 + 平均溢价 + BOM 物料估算），"
-            f"仅物料估算中旧链多计 {LEGACY_INBOUND_SURCHARGE_CNY} 元/件的入厂物流附加。",
-        },
-        {
-            "item": "持货 + 装卸",
-            "legacy": float(legacy_cost["holding_and_handling_cny"]),
-            "no_360": _sum(no360_cost, "持货成本", "入库装卸成本", "出库装卸成本"),
-            "no_365": _sum(no365_cost, "持货成本", "入库装卸成本", "出库装卸成本"),
-            "note": f"旧链不计提工厂出库装卸费（NO 本例计 {factory_outbound:,.2f} 元）；"
-            "旧链持货按「年费率×货值÷12」并带下限（工厂成品 0.2 / 原料 0.08 / 仓成品 0.3 元/件·月），"
-            "NO 按显式年化口径且不设下限。",
-        },
-        {
-            "item": "外租溢流仓",
-            "legacy": float(legacy_cost["overflow_warehouse_rent_cny"]),
-            "no_360": float(no360_cost.get("外租溢流仓成本", 0.0)),
-            "no_365": float(no365_cost.get("外租溢流仓成本", 0.0)),
-            "note": "同为「托盘 × 月」计价；本例自有库容未触发溢流。",
-        },
-        {
-            "item": "长协运力",
-            "legacy": float(legacy_cost["contract_transport_cny"]),
-            "no_360": float(no360_cost.get("长协运力成本", 0.0)),
-            "no_365": float(no365_cost.get("长协运力成本", 0.0)),
-            "note": "同为「流量 ÷（每托件数 × 装载率）」折算托盘后按池单价计价。",
-        },
-        {
-            "item": "现货外协运力",
-            "legacy": float(legacy_cost["spot_transport_cny"]),
-            "no_360": float(no360_cost.get("现货外协运力成本", 0.0)),
-            "no_365": float(no365_cost.get("现货外协运力成本", 0.0)),
-            "note": "同口径。",
-        },
-    ]
-    legacy_total = float(sum(legacy_cost.values()))
-    no360_total = float(no360.objective_total)
-    no365_total = float(no365.objective_total)
-
-    holding_legacy_unit = {
-        "FAC_1|RM_1": 0.20 * 25.0 / 12.0,
-        "FAC_1|FG_1": 0.20 * 120.0 / 12.0,
-        "DC_1|FG_1": 0.20 * 120.0 / 12.0,
-    }
-    holding_no360 = _holding_unit_costs(no360)
-    holding_no365 = _holding_unit_costs(no365)
-
-    no360_holding = float(no360_cost.get("持货成本", 0.0))
-    no365_holding = float(no365_cost.get("持货成本", 0.0))
-    no360_handling = _sum(no360_cost, "入库装卸成本", "出库装卸成本")
-    legacy_holding_and_handling = float(legacy_cost["holding_and_handling_cny"])
-
-    def _max_abs_diff(left: dict[str, float], right: dict[str, float]) -> float:
-        keys = set(left) | set(right)
-        return max((abs(float(left.get(k, 0.0)) - float(right.get(k, 0.0))) for k in keys), default=0.0)
-
-    checks = {
-        "production_by_period_max_abs_diff": _max_abs_diff(
-            _legacy_production_by_period(legacy), _no_production_by_period(no360)
-        ),
-        "delivered_by_period_max_abs_diff": _max_abs_diff(
-            _legacy_delivered_by_period(legacy), _no_delivered_by_period(no360)
-        ),
-        "trunk_total_abs_diff": abs(
-            sum(_legacy_trunk_by_period(legacy).values()) - sum(_no_trunk_by_period(no360).values())
-        ),
-        "line_used_hours_max_abs_diff": max(
-            (
-                abs(
-                    float(_legacy_line_load(legacy).get(key, {}).get("used_hours", 0.0))
-                    - float(_no_line_load(no360).get(key, {}).get("used_hours", 0.0))
-                )
-                for key in set(_legacy_line_load(legacy)) | set(_no_line_load(no360))
-            ),
-            default=0.0,
-        ),
-        "pool_contract_total_abs_diff": abs(
-            sum(v["contract"] for v in _legacy_pool_by_period(legacy).values())
-            - sum(v["contract"] for v in _no_pool_by_period(no360).values())
-        ),
-        "pool_spot_total_abs_diff": abs(
-            sum(v["spot"] for v in _legacy_pool_by_period(legacy).values())
-            - sum(v["spot"] for v in _no_pool_by_period(no360).values())
-        ),
-        "holding_plus_handling_excl_factory_outbound_abs_diff": abs(
-            (no360_holding + no360_handling - factory_outbound) - legacy_holding_and_handling
-        ),
-        "holding_unit_cost_basis360_vs_legacy_monthly_max_abs_diff": max(
-            abs(float(holding_no360.get(key, 0.0)) - value) for key, value in holding_legacy_unit.items()
-        ),
-        "holding_basis365_vs_360_factor_abs_diff": abs(
-            no365_holding - no360_holding * (360.0 / 365.0)
-        ),
-    }
-
-    return {
-        "cost": cost_rows,
-        "total": {
-            "legacy_total_cost_cny": legacy_total,
-            "no_360_objective": no360_total,
-            "no_365_objective": no365_total,
-            "delta_no360_vs_legacy": no360_total - legacy_total,
-            "explained_legacy_procurement_surcharge": legacy_procurement_adjustment,
-            "explained_no_factory_outbound_handling": factory_outbound,
-            "residual_after_explanations": (
-                (no360_total - legacy_total) + legacy_procurement_adjustment - factory_outbound
-            ),
-        },
-        "checks": checks,
-        "production": {
-            "legacy": _legacy_production_by_period(legacy),
-            "no_360": _no_production_by_period(no360),
-            "no_365": _no_production_by_period(no365),
-        },
-        "trunk_shipment": {
-            "legacy": _legacy_trunk_by_period(legacy),
-            "no_360": _no_trunk_by_period(no360),
-            "no_365": _no_trunk_by_period(no365),
-        },
-        "delivered": {
-            "legacy": _legacy_delivered_by_period(legacy),
-            "no_360": _no_delivered_by_period(no360),
-            "no_365": _no_delivered_by_period(no365),
-        },
-        "line_load": {
-            "legacy": _legacy_line_load(legacy),
-            "no_360": _no_line_load(no360),
-            "subcontract_no_360": _no_subcontract_by_period(no360),
-        },
-        "warehouse_peak_pallets": {
-            "legacy": _legacy_peak_by_period(legacy),
-            "no_360": _no_peak_by_period(no360),
-            "no_365": _no_peak_by_period(no365),
-        },
-        "transport_pools": {
-            "legacy": _legacy_pool_by_period(legacy),
-            "no_360": _no_pool_by_period(no360),
-            "no_365": _no_pool_by_period(no365),
-        },
-        "holding_unit_cost": {
-            "legacy_monthly_formula": holding_legacy_unit,
-            "no_360": holding_no360,
-            "no_365": holding_no365,
-            "basis_ratio_365_vs_360": 360.0 / 365.0,
-        },
-    }
-
-
-def main() -> None:
+def main() -> int:
     _write_case()
     bundle = load_case_scenario(CASE_DIR, "baseline")
+    locked = json.loads(LOCKED_BASELINE.read_text(encoding="utf-8"))
 
-    legacy = _run_legacy(bundle)
-    _model_input, no360 = _run_no(bundle, holding_day_count_basis=360.0)
+    _model_input360, no360 = _run_no(bundle, holding_day_count_basis=360.0)
     _model_input365, no365 = _run_no(bundle, holding_day_count_basis=365.0)
+    current360 = _no_payload(no360)
+    current365 = _no_payload(no365)
 
-    payload = {
+    numeric360 = _numeric_checks(locked["no_360"], current360)
+    numeric365 = _numeric_checks(locked["no_365"], current365)
+    ok360 = _all_ok(numeric360)
+    ok365 = _all_ok(numeric365)
+
+    report = {
+        "mode": "NO-only（2.5c-S4：engine/sop/planner.py 已退场）",
+        "locked_baseline": LOCKED_BASELINE.name,
+        "locked_baseline_sha256": _sha256(LOCKED_BASELINE),
+        "numeric_tolerance": NUMERIC_TOL,
         "case_dir": str(CASE_DIR),
         "period_map": PERIOD_MAP,
-        "legacy": _legacy_payload(legacy),
-        "no_360": _no_payload(no360),
-        "no_365": _no_payload(no365),
-        "comparison": _compare(legacy, no360, no365),
+        "no_360": {
+            "numeric": numeric360,
+            "structural_drift": _structural_drift(locked["no_360"], current360),
+            "numeric_all_ok": ok360,
+        },
+        "no_365": {
+            "numeric": numeric365,
+            "structural_drift": _structural_drift(locked["no_365"], current365),
+            "numeric_all_ok": ok365,
+        },
+        "numeric_all_ok": ok360 and ok365,
     }
-    out_path = EVIDENCE_DIR / "reconciliation.json"
-    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"legacy status={legacy.solver_status} total_cost={sum(legacy.cost_breakdown_cny.values()):,.2f}")
-    print(f"no(360) status={no360.status} objective={no360.objective_total:,.2f} publishable={no360.kpi_publishable}")
-    print(f"no(365) status={no365.status} objective={no365.objective_total:,.2f} publishable={no365.kpi_publishable}")
-    print(f"wrote {out_path}")
+    VERIFY_OUT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    print(
+        f"no(360) status={no360.status} objective={no360.objective_total:,.2f} "
+        f"numeric_ok={ok360}"
+    )
+    print(
+        f"no(365) status={no365.status} objective={no365.objective_total:,.2f} "
+        f"numeric_ok={ok365}"
+    )
+    print(f"wrote {VERIFY_OUT}")
+    return 0 if report["numeric_all_ok"] else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

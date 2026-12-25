@@ -50,9 +50,9 @@ class ShiftCapacityModule:
         self._edges: dict[tuple[str, str], NoManufacturingEdge] = {}
         self._factory_skus: dict[str, set[str]] = {}
         self._sub_unit_cost: dict[tuple[str, str], float] = {}
-        self._hours_per_shift: dict[str, float] = {}
+        self._hours_per_shift: dict[tuple[str, int], float] = {}
         self._eff_ratio: dict[tuple[str, int], float] = {}
-        self._sub_cap: dict[str, float] = {}
+        self._sub_cap: dict[tuple[str, int], float] = {}
 
     # ---- 派生参数 ----
 
@@ -67,7 +67,7 @@ class ShiftCapacityModule:
         weeks = ctx.config.period_days / 7.0
         for line_id, line in self._lines.items():
             if line.hours_per_shift_month is not None:
-                self._hours_per_shift[line_id] = float(line.hours_per_shift_month)
+                base_hours = float(line.hours_per_shift_month)
             else:
                 weekly = line_week_capacity_hours(
                     float(line.daily_shift_hours or 8.0),
@@ -75,9 +75,11 @@ class ShiftCapacityModule:
                     effective_cap_ratio=1.0,
                     availability=1.0,
                 )
-                self._hours_per_shift[line_id] = weekly * weeks
+                base_hours = weekly * weeks
             period_ratio = dict(line.period_effective_cap_ratio)
             for period in ctx.periods:
+                # 月度口径的每班工时按当期 capacity_scale 折算；等长网格恒为 1.0（既有行为不变）
+                self._hours_per_shift[(line_id, period)] = base_hours * ctx.period_scale(period)
                 label = ctx.period_label(period)
                 self._eff_ratio[(line_id, period)] = float(
                     period_ratio.get(label, line.effective_cap_ratio)
@@ -86,9 +88,11 @@ class ShiftCapacityModule:
         self._sub_cap = {}
         for line in ir.lines:
             if line.subcontract_allowed:
-                self._sub_cap[line.factory_id] = self._sub_cap.get(line.factory_id, 0.0) + float(
-                    line.subcontract_max_units
-                )
+                for period in ctx.periods:
+                    key = (line.factory_id, period)
+                    self._sub_cap[key] = self._sub_cap.get(key, 0.0) + float(
+                        line.subcontract_max_units
+                    ) * ctx.period_scale(period)
 
         bom: dict[str, dict[str, float]] = {}
         for link in ir.bom_links:
@@ -141,20 +145,27 @@ class ShiftCapacityModule:
                 if config.allow_extra_shifts
                 else 0.0
             )
-            ot_ub = float(line.max_overtime_hours) if config.allow_overtime else 0.0
             for period in ctx.periods:
+                # 月度加班工时上限按当期 capacity_scale 折算；等长网格恒为 1.0
+                ot_ub = (
+                    float(line.max_overtime_hours) * ctx.period_scale(period)
+                    if config.allow_overtime
+                    else 0.0
+                )
                 ctx.extra_shifts(line_id, period, ub=max_add, integer=self._integer_shifts)
                 ctx.overtime(line_id, period, ub=ot_ub)
         for factory_id, skus in sorted(self._factory_skus.items()):
-            cap = self._sub_cap.get(factory_id, 0.0) if config.allow_subcontract else 0.0
             for sku in sorted(skus):
                 for period in ctx.periods:
+                    cap = (
+                        self._sub_cap.get((factory_id, period), 0.0) if config.allow_subcontract else 0.0
+                    )
                     ctx.subcontract(factory_id, sku, period, ub=cap)
 
     def register_constraints(self, ctx: NoBuildContext) -> None:
         for line_id, line in sorted(self._lines.items()):
-            hours_per_shift = self._hours_per_shift[line_id]
             for period in ctx.periods:
+                hours_per_shift = self._hours_per_shift[(line_id, period)]
                 label = ctx.period_label(period)
                 eff = self._eff_ratio[(line_id, period)]
                 base_hours = int(line.base_shifts) * hours_per_shift * eff
@@ -179,10 +190,10 @@ class ShiftCapacityModule:
                 )
 
         for factory_id, skus in sorted(self._factory_skus.items()):
-            cap = self._sub_cap.get(factory_id, 0.0)
-            if not ctx.config.allow_subcontract or cap <= 0:
-                continue
             for period in ctx.periods:
+                cap = self._sub_cap.get((factory_id, period), 0.0)
+                if not ctx.config.allow_subcontract or cap <= 0:
+                    continue
                 label = ctx.period_label(period)
                 terms = [(ctx.subcontract(factory_id, sku, period), 1.0) for sku in sorted(skus)]
                 ctx.add_constraint(
@@ -205,7 +216,11 @@ class ShiftCapacityModule:
     def register_objective(self, ctx: NoBuildContext) -> None:
         for line_id, line in sorted(self._lines.items()):
             for period in ctx.periods:
-                ctx.add_objective(ctx.extra_shifts(line_id, period), float(line.extra_shift_fixed_cost_cny))
+                # 增开班次的月度固定成本按当期 capacity_scale 折算；等长网格恒为 1.0
+                ctx.add_objective(
+                    ctx.extra_shifts(line_id, period),
+                    float(line.extra_shift_fixed_cost_cny) * ctx.period_scale(period),
+                )
                 ctx.add_objective(ctx.overtime(line_id, period), float(line.overtime_cost_cny_per_hour))
         for (factory_id, sku), unit_cost in sorted(self._sub_unit_cost.items()):
             for period in ctx.periods:
@@ -216,8 +231,8 @@ class ShiftCapacityModule:
         shift_cost = 0.0
         overtime_cost = 0.0
         for line_id, line in sorted(self._lines.items()):
-            hours_per_shift = self._hours_per_shift[line_id]
             for period in ctx.periods:
+                hours_per_shift = self._hours_per_shift[(line_id, period)]
                 label = ctx.period_label(period)
                 eff = self._eff_ratio[(line_id, period)]
                 base_hours = int(line.base_shifts) * hours_per_shift * eff
@@ -229,7 +244,9 @@ class ShiftCapacityModule:
                         continue
                     rate = max(1.0, float(edge.rate_units_per_hour))
                     used_hours += ctx.production(line_id, sku_id, period).solution_value() / rate
-                shift_cost += extra * float(line.extra_shift_fixed_cost_cny)
+                shift_cost += (
+                    extra * float(line.extra_shift_fixed_cost_cny) * ctx.period_scale(period)
+                )
                 overtime_cost += overtime * float(line.overtime_cost_cny_per_hour)
                 load_rows.append(
                     {

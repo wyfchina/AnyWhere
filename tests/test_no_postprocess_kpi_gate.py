@@ -2,6 +2,8 @@
 
 覆盖三项判据（振荡 / 未收敛 / 无供给信息原料）与汇总判定的中文原因拼接。
 门禁规则自 engine/orchestrator.py 抽出，Phase 2 的 NO 后处理复用同一套判据。
+
+2.5c-S4：工单帧改由案例制造资质边构造，不再依赖旧快循环 ``solve_interplant_fast``。
 """
 
 from __future__ import annotations
@@ -18,14 +20,29 @@ from engine.no.postprocess.kpi_gate import (
     materials_without_supply_info,
 )
 from engine.scenario_loader import CaseBundle, load_case_scenario
-from engine.sop.interplant import solve_interplant_fast
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SANDBOX_CASE = ROOT_DIR / "cases" / "examples" / "sandbox_24w"
 
 
-def _orders(bundle: CaseBundle, run_id: str) -> pd.DataFrame:
-    return solve_interplant_fast(bundle=bundle, run_id=run_id, seed=42).plant_orders_df
+def _orders(bundle: CaseBundle) -> pd.DataFrame:
+    """由案例自身的制造资质边构造最小工单帧（``factory_id`` / ``sku_id``）。
+
+    2.5c-S4 解耦：门禁判据 ``materials_without_supply_info`` 只读工单帧的
+    ``factory_id`` 与 ``sku_id`` 两列，因此不再调用旧快循环
+    ``engine.sop.interplant.solve_interplant_fast``（该链路按 O1 暂留，但不再作为
+    本测试的前置依赖）。用制造资质边覆盖「工厂 × 可产成品」全集，比旧链单轮工单
+    更完整；sandbox_24w 基线与缺料场景的判定结果与解耦前一致（已实测）。
+    """
+    edges = bundle.manufacturing_edges
+    if edges is None or edges.empty:
+        return pd.DataFrame(columns=["factory_id", "sku_id"])
+    return (
+        edges[["factory_id", "sku_id"]]
+        .astype(str)
+        .drop_duplicates()
+        .reset_index(drop=True)
+    )
 
 
 def _cap_frame(value: float, line_id: str = "LINE_SZ_1") -> pd.DataFrame:
@@ -96,14 +113,14 @@ def test_detect_oscillation_sorts_by_swing_and_truncates_keys() -> None:
 def test_materials_without_supply_info_baseline_is_clean() -> None:
     """基线案例每个原料要么有初始库存、要么有供应商供货渠道，不应命中门禁。"""
     bundle = load_case_scenario(SANDBOX_CASE, "baseline")
-    orders = _orders(bundle, "NOGATE_BASE")
+    orders = _orders(bundle)
     assert materials_without_supply_info(bundle, orders) == []
 
 
 def test_materials_without_supply_info_flags_component_without_stock_or_supply() -> None:
     """同时删掉某原料的初始库存与供应商边后，该原料进入"到货时间无法估计"名单。"""
     bundle = load_case_scenario(SANDBOX_CASE, "baseline")
-    orders = _orders(bundle, "NOGATE_BROKEN")
+    orders = _orders(bundle)
 
     comp = str(bundle.bom["component_sku_id"].iloc[0])
     inv = bundle.inventory_policies
@@ -128,7 +145,7 @@ def test_materials_without_supply_info_ignores_empty_or_malformed_orders() -> No
 def test_evaluate_kpi_gate_publishable_when_all_clear() -> None:
     """无振荡、已收敛、原料供给信息齐备时 KPI 可发布且原因为空串。"""
     bundle = load_case_scenario(SANDBOX_CASE, "baseline")
-    orders = _orders(bundle, "NOGATE_OK")
+    orders = _orders(bundle)
     decision = evaluate_kpi_gate(
         cap_history=[_cap_frame(0.80), _cap_frame(0.81), _cap_frame(0.80)],
         cap_tol=0.02,
@@ -148,7 +165,7 @@ def test_evaluate_kpi_gate_publishable_when_all_clear() -> None:
 def test_evaluate_kpi_gate_blocks_on_oscillation_and_non_convergence() -> None:
     """振荡与未收敛各自给出中文原因，并按顺序用分号拼接。"""
     bundle = load_case_scenario(SANDBOX_CASE, "baseline")
-    orders = _orders(bundle, "NOGATE_OSC")
+    orders = _orders(bundle)
     decision = evaluate_kpi_gate(
         cap_history=[_cap_frame(0.70), _cap_frame(0.92), _cap_frame(0.70)],
         cap_tol=0.02,
@@ -169,7 +186,7 @@ def test_evaluate_kpi_gate_blocks_on_oscillation_and_non_convergence() -> None:
 def test_evaluate_kpi_gate_blocks_on_unknown_material_supply() -> None:
     """无供给信息原料不硬阻断工单，但本轮 KPI 不可发布并点名该原料。"""
     bundle = load_case_scenario(SANDBOX_CASE, "baseline")
-    orders = _orders(bundle, "NOGATE_MAT")
+    orders = _orders(bundle)
 
     comp = str(bundle.bom["component_sku_id"].iloc[0])
     inv = bundle.inventory_policies

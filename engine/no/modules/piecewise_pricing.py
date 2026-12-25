@@ -191,6 +191,10 @@ class PiecewisePricingModule:
         if group.scope_type == RATE_SCOPE_LANE:
             arc = self._arcs[group.scope_id]
             sku = str(group.sku_id)
+            if not ctx.arc_carries(arc, sku):
+                raise ValueError(
+                    f"分段费率 {group.key} 的车道 {arc.lane_id} 未登记 SKU {sku} 的承运资格"
+                )
             return (
                 [(ctx.flow(arc.lane_id, sku, period), 1.0)],
                 self._tightener.arc_bound(arc, sku, period).value,
@@ -199,10 +203,9 @@ class PiecewisePricingModule:
         if group.scope_type == RATE_SCOPE_POOL:
             lanes = resolve_pool_lanes(ctx.ir, group.scope_id, f"分段费率 {group.key}")
             arcs = [self._arcs[lane] for lane in lanes]
-            terms = [(ctx.flow(arc.lane_id, sku, period), 1.0) for arc in arcs for sku in skus]
-            bound = sum(
-                self._tightener.arc_bound(arc, sku, period).value for arc in arcs for sku in skus
-            )
+            pairs = [(arc, sku) for arc in arcs for sku in skus if ctx.arc_carries(arc, sku)]
+            terms = [(ctx.flow(arc.lane_id, sku, period), 1.0) for arc, sku in pairs]
+            bound = sum(self._tightener.arc_bound(arc, sku, period).value for arc, sku in pairs)
             return terms, bound
         if group.scope_type == RATE_SCOPE_SITE:
             site = group.scope_id
@@ -210,13 +213,15 @@ class PiecewisePricingModule:
                 (ctx.flow(arc.lane_id, sku, period), 1.0)
                 for arc in ctx.outbound_arcs(site)
                 for sku in skus
+                if ctx.arc_carries(arc, sku)
             ]
             if not terms and ctx.node(site).role == SOURCE_ROLE:
                 terms.extend((ctx.supply(site, sku, period), 1.0) for sku in skus)
             return terms, self._tightener.site_outbound_bound(site, period).value
         arcs = ctx.inbound_arcs(group.scope_id)
-        terms = [(ctx.flow(arc.lane_id, sku, period), 1.0) for arc in arcs for sku in skus]
-        bound = sum(self._tightener.arc_bound(arc, sku, period).value for arc in arcs for sku in skus)
+        pairs = [(arc, sku) for arc in arcs for sku in skus if ctx.arc_carries(arc, sku)]
+        terms = [(ctx.flow(arc.lane_id, sku, period), 1.0) for arc, sku in pairs]
+        bound = sum(self._tightener.arc_bound(arc, sku, period).value for arc, sku in pairs)
         return terms, bound
 
     def _base_unit_rate(self, group: _Group) -> float:

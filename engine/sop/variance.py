@@ -9,7 +9,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
-    from engine.sop.planner import SopPlanResult
+    from engine.sop.contracts import SopPlanResult
 
 
 class MonthlyActualRecord(BaseModel):

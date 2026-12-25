@@ -82,8 +82,8 @@ def _build_hetero_sop_case(tmp_path: Path) -> Path:
 
     pd.DataFrame(
         [
-            {"lane_id": "LN_1", "origin_site_id": "FAC_EAST", "dest_site_id": "HUB_CENT", "transport_mode": "FTL", "vehicle_type": "TRUCK_10T", "rate_type": "PER_TRIP", "distance_km": 380.0, "capacity_weight_kg": 10000.0, "capacity_volume_m3": 30.0, "capacity_pallets": 20.0, "min_charge_cny": 500.0, "fixed_trip_cost_cny": 1200.0, "rate_per_km_cny": 3.0, "rate_per_kg_cny": 0.05, "transit_hours": 8.0, "cutoff_time_hhmm": "17:00"},
-            {"lane_id": "LN_2", "origin_site_id": "HUB_CENT", "dest_site_id": "CUST_WEST", "transport_mode": "FTL", "vehicle_type": "VAN_5T", "rate_type": "PER_TRIP", "distance_km": 190.0, "capacity_weight_kg": 5000.0, "capacity_volume_m3": 15.0, "capacity_pallets": 10.0, "min_charge_cny": 300.0, "fixed_trip_cost_cny": 600.0, "rate_per_km_cny": 2.5, "rate_per_kg_cny": 0.05, "transit_hours": 4.0, "cutoff_time_hhmm": "17:00"},
+            {"lane_id": "LN_1", "origin_site_id": "FAC_EAST", "dest_site_id": "HUB_CENT", "transport_mode": "FTL", "vehicle_type": "TRUCK_10T", "rate_type": "FIXED_PER_TRIP", "distance_km": 380.0, "capacity_weight_kg": 10000.0, "capacity_volume_m3": 30.0, "capacity_pallets": 20.0, "min_charge_cny": 500.0, "fixed_trip_cost_cny": 1200.0, "rate_per_km_cny": 3.0, "rate_per_kg_cny": 0.05, "transit_hours": 8.0, "cutoff_time_hhmm": "17:00"},
+            {"lane_id": "LN_2", "origin_site_id": "HUB_CENT", "dest_site_id": "CUST_WEST", "transport_mode": "FTL", "vehicle_type": "VAN_5T", "rate_type": "FIXED_PER_TRIP", "distance_km": 190.0, "capacity_weight_kg": 5000.0, "capacity_volume_m3": 15.0, "capacity_pallets": 10.0, "min_charge_cny": 300.0, "fixed_trip_cost_cny": 600.0, "rate_per_km_cny": 2.5, "rate_per_kg_cny": 0.05, "transit_hours": 4.0, "cutoff_time_hhmm": "17:00"},
         ]
     ).to_csv(bdir / "transport_lanes_and_rates.csv", index=False)
 

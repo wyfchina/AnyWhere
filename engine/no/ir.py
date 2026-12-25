@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import asdict, dataclass, is_dataclass
+from datetime import date
 from typing import Any
 
 SOURCE_ROLE = "source"
@@ -39,6 +40,7 @@ _L3_FINGERPRINT_SECTIONS: tuple[str, ...] = (
     "outage_windows",
     "planning_buckets",
     "carbon_factors",
+    "share_bounds",
 )
 
 #: NO-L3 声明式业务规则类型（与 ``engine.schema_registry.NO_L3_RULE_TYPES`` 同源）
@@ -128,12 +130,52 @@ def canonical_sha256(payload: Any) -> str:
 
 @dataclass(frozen=True)
 class NoPeriod:
-    """单个计划期。"""
+    """单个计划期。
+
+    ``days`` 为该期真实天数（含首尾）；留空（None）时由 ``start_date`` / ``end_date`` 推导。
+    ``capacity_scale`` 为相对基准期（``NoRunConfig.period_days``）的折算系数：
+    等长网格恒为 1.0（既有行为完全不变），周/月混合桶按 ``days / 基准期天数`` 取值，
+    供产能、吞吐、持货与按期费用按真实期长核算。
+    ``bucket_type`` 记录计划桶类型（``WEEK`` / ``MONTH``；等长网格为 None）。
+    """
 
     index: int
     label: str
     start_date: str
     end_date: str
+    days: int | None = None
+    capacity_scale: float = 1.0
+    bucket_type: str | None = None
+
+
+def period_days_of(period: NoPeriod) -> int:
+    """该期真实天数（含首尾）：优先取显式 ``days``，否则按起止日期推导。"""
+    if period.days is not None:
+        return int(period.days)
+    start = date.fromisoformat(period.start_date)
+    end = date.fromisoformat(period.end_date)
+    return (end - start).days + 1
+
+
+def period_capacity_scale(period: NoPeriod, reference_days: float) -> float:
+    """该期相对基准期天数的折算系数。
+
+    口径：
+
+    * 未显式声明期长（``days is None``，即既有等长网格）时恒为 ``1.0``，
+      保证 NO-L0/L1/L2 既有行为与证据**逐位不变**；
+    * 显式声明 ``days``（混合计划桶）时按 ``days / 基准期天数`` 折算；
+    * ``capacity_scale`` 已被显式写成非 1.0 值时以显式值为准。
+
+    基准期天数必须为正数，否则显式失败。
+    """
+    if reference_days <= 0:
+        raise ValueError(f"基准期天数必须为正数（实际 {reference_days}）")
+    if period.capacity_scale != 1.0:
+        return float(period.capacity_scale)
+    if period.days is None:
+        return 1.0
+    return period_days_of(period) / float(reference_days)
 
 
 @dataclass(frozen=True)
@@ -153,8 +195,18 @@ class NoNode:
 class NoArc:
     """一条保留的车道（稀疏化后仍可达需求站点）。
 
-    ``unit_costs`` 为 ``(sku_id, CNY/件)`` 元组，按 SKU 升序排列；
+    ``unit_costs`` 为 ``(sku_id, CNY/件)`` 元组，按 SKU 升序排列；**只登记该车道实际允许承运的 SKU**
+    （2.5c 稀疏化：未登记的 ``(车道, SKU)`` 组合不建流量变量，模块按 ``sku_scope()`` 迭代）。
     ``cost_basis`` 记录单件成本的折算口径，供证据核对。
+
+    ``tie_costs`` 为可选的 ``(sku_id, CNY/件)`` 优先序微调（2.5c 拍板 E：BACKUP 分销边
+    ``0.01 × priority_rank``）；缺省为空即不微调，既有行为与指纹逐字节不变。
+    微调只进目标函数，不进 ``flows`` 表的运输成本，也不进关税计税基数。
+
+    ``supply_unit_costs`` 为可选的 ``(sku_id, CNY/件)`` **直供采购单价**（2.5c-S5 拍板①：
+    起点为供应商站点的直供弧，其流量除运输成本外还按该单价计采购成本）；缺省为空即不计采购，
+    既有行为与指纹逐字节不变。该单价**进目标函数**（保证多供应商比价优化准确），
+    并在结果中独立归集为「采购成本」，不与 ``flows`` 表的运输成本混算。
     """
 
     lane_id: str
@@ -162,12 +214,36 @@ class NoArc:
     dest: str
     unit_costs: tuple[tuple[str, float], ...]
     cost_basis: str
+    tie_costs: tuple[tuple[str, float], ...] = ()
+    supply_unit_costs: tuple[tuple[str, float], ...] = ()
 
     def unit_cost(self, sku_id: str) -> float:
         for sku, cost in self.unit_costs:
             if sku == sku_id:
                 return float(cost)
         raise KeyError(f"车道 {self.lane_id} 未登记 SKU {sku_id} 的单件成本")
+
+    def sku_scope(self) -> tuple[str, ...]:
+        """该车道允许承运的 SKU（按 ``unit_costs`` 登记顺序）。"""
+        return tuple(sku for sku, _ in self.unit_costs)
+
+    def carries(self, sku_id: str) -> bool:
+        """该车道是否登记了 ``sku_id`` 的承运资格。"""
+        return any(sku == sku_id for sku, _ in self.unit_costs)
+
+    def tie_cost(self, sku_id: str) -> float:
+        """该车道对 ``sku_id`` 的优先序微调成本（元/件）；未登记时为 0。"""
+        for sku, cost in self.tie_costs:
+            if sku == sku_id:
+                return float(cost)
+        return 0.0
+
+    def supply_unit_cost(self, sku_id: str) -> float:
+        """该车道对 ``sku_id`` 的直供采购单价（元/件）；未登记时为 0。"""
+        for sku, cost in self.supply_unit_costs:
+            if sku == sku_id:
+                return float(cost)
+        return 0.0
 
 
 @dataclass(frozen=True)
@@ -213,7 +289,12 @@ class NoBomLink:
 
 @dataclass(frozen=True)
 class NoManufacturingEdge:
-    """制造资质边（Deny by Default：只有登记的产线×SKU 才允许生产）。"""
+    """制造资质边（Deny by Default：只有登记的产线×SKU 才允许生产）。
+
+    ``min_throughput_qty`` 为可选最小产量下限（件/期）：``> 0`` 时该边每期产量
+    只能「为 0」或「不小于该值」（需 0-1 变量，模块自动升级为 MIP）；
+    缺省 ``0.0`` 表示不设下限，既有行为与指纹完全不变。
+    """
 
     factory_id: str
     line_id: str
@@ -223,6 +304,7 @@ class NoManufacturingEdge:
     yield_rate: float = 1.0
     role: str = "PRIMARY"
     priority_rank: int = 1
+    min_throughput_qty: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -374,10 +456,15 @@ class NoBusinessRule:
     参数列按规则类型解释，未使用的列留空：
 
     * ``MOQ``：``site_ids``（供应/生产站点）+ ``sku_ids`` + ``min_qty``；
+      给出 ``edge_ids`` 时改为**按供应边逐条**约束采购变量（``BUY``），
+      每条供应边各自满足「要么为 0，要么不低于 ``min_qty``」，与旧链按边施加起订量的口径一致；
     * ``SINGLE_SOURCE``：``customer_ids`` + ``sku_ids``（每个客户单品只能由一个上游站点满足）；
     * ``SHARE_BOUNDS``：``site_ids``（份额分子站点组）+ ``sku_ids`` + ``min_share`` / ``max_share``；
     * ``CARBON_CAP`` / ``WORKING_CAPITAL_CAP``：``max_value`` + ``cap_unit``（作用域为空表示全网）；
     * ``SHARED_CAPACITY_CAP``：``pool_id`` + ``min_qty`` / ``max_qty``（多方式共享运力上限）。
+
+    ``edge_ids`` 只对 ``MOQ`` 有意义，其余规则类型留空；该列不落 ``no_business_rules`` 表
+    （表列已冻结），只由适配层在 IR 上直接注入。
     """
 
     rule_id: str
@@ -395,6 +482,40 @@ class NoBusinessRule:
     max_share: float | None = None
     max_value: float | None = None
     cap_unit: str | None = None
+    description: str = ""
+    edge_ids: tuple[str, ...] = ()
+
+
+#: 组内份额硬约束的作用域（2.5c 拍板 D）
+SHARE_SCOPE_SUPPLY_EDGE = "SUPPLY_EDGE"
+SHARE_SCOPE_DIST_LANE = "DIST_LANE"
+NO_SHARE_SCOPES: tuple[str, ...] = (SHARE_SCOPE_SUPPLY_EDGE, SHARE_SCOPE_DIST_LANE)
+
+
+@dataclass(frozen=True)
+class NoShareBound:
+    """组内份额硬约束（2.5c 拍板 D）：**纯线性、无 0-1 变量**。
+
+    语义与旧 ``planner.py`` 完全一致：把「同组总量」按成员展开成一条线性不等式——
+
+    * 下限 ``min_share``：``flow(成员) - min_share × Σ flow(同组) >= 0``；
+    * 上限 ``max_share``：``flow(成员) - max_share × Σ flow(同组) <= 0``。
+
+    组由 ``(group_site_id, sku_id)`` 唯一确定：
+
+    * ``SUPPLY_EDGE``：``group_site_id`` = 工厂，``sku_id`` = 原料，成员 = 供应边 ``member_id``（采购变量）；
+    * ``DIST_LANE``：``group_site_id`` = 目的站点（DC/越库），``sku_id`` = 成品，成员 = 车道 ``member_id``（流量变量）。
+
+    只有组内成员数 > 1 时才可能构成约束；``min_share`` 为空或 <= 0、``max_share`` 为空或 >= 1 时不建行。
+    """
+
+    bound_id: str
+    scope: str
+    member_id: str
+    group_site_id: str
+    sku_id: str
+    min_share: float | None = None
+    max_share: float | None = None
     description: str = ""
 
 
@@ -544,6 +665,7 @@ class NoModelInput:
     outage_windows: tuple[NoOutageWindow, ...] = ()
     planning_buckets: tuple[NoPlanningBucket, ...] = ()
     carbon_factors: tuple[NoCarbonFactor, ...] = ()
+    share_bounds: tuple[NoShareBound, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return _normalize(self)
@@ -553,9 +675,37 @@ class NoModelInput:
 
         L2 / L3 各段为空时从规范化载荷中剔除，保证 NO-L0/NO-L1 的既有证据指纹逐字节不变；
         一旦登记了对应要素，指纹自然随之变化（证据按新指纹绑定）。
+
+        2.5b 起新增的期间扩展字段（``days`` / ``capacity_scale`` / ``bucket_type``）与
+        制造边 ``min_throughput_qty`` 在取默认值时同样剔除，
+        保证既有等长网格与无最小产量下限的输入指纹逐字节不变。
+        2.5c 起新增的业务规则 ``edge_ids``（MOQ 按供应边作用域）为空时同样剔除，
+        保证既有规则行的指纹逐字节不变。
+        2.5c 起新增的车道 ``tie_costs``（分销 BACKUP 优先序微调）与 ``share_bounds`` 段
+        （组内份额硬约束）在为空时同样剔除，保证既有输入指纹逐字节不变。
+        2.5c-S5 起新增的车道 ``supply_unit_costs``（供应商起点直供采购单价）为空时同样剔除，
+        保证既有输入指纹逐字节不变。
         """
         payload = self.to_dict()
         for key in (*_L2_FINGERPRINT_SECTIONS, *_L3_FINGERPRINT_SECTIONS):
             if not payload.get(key):
                 payload.pop(key, None)
+        for period in payload.get("periods") or []:
+            if period.get("days") is None:
+                period.pop("days", None)
+            if period.get("capacity_scale") == 1.0:
+                period.pop("capacity_scale", None)
+            if period.get("bucket_type") is None:
+                period.pop("bucket_type", None)
+        for edge in payload.get("manufacturing_edges") or []:
+            if not edge.get("min_throughput_qty"):
+                edge.pop("min_throughput_qty", None)
+        for rule in payload.get("business_rules") or []:
+            if not rule.get("edge_ids"):
+                rule.pop("edge_ids", None)
+        for arc in payload.get("arcs") or []:
+            if not arc.get("tie_costs"):
+                arc.pop("tie_costs", None)
+            if not arc.get("supply_unit_costs"):
+                arc.pop("supply_unit_costs", None)
         return canonical_sha256(payload)

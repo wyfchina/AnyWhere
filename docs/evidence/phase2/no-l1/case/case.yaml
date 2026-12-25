@@ -1,0 +1,12 @@
+case_id: no_l1_reconciliation_3m
+description: "NO-L1 \u4E0E\u65E7 S&OP \u53CC\u5F15\u64CE\u5E76\u884C\u5BF9\u8D26\u53D7\
+  \u63A7\u6848\u4F8B\uFF083 \u4E2A\u6708 / 1 \u5382 1 \u7EBF 1 \u4ED3 1 \u5BA2\u6237\
+  \uFF09"
+scenario_version: 3.4.3
+scenario_type: 'NO'
+horizon_start: '2027-01-01T00:00:00'
+horizon_weeks: 13
+timezone: Asia/Shanghai
+currency: CNY
+default_country: China
+strict_graph_mode: false

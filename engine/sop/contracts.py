@@ -6,12 +6,19 @@ import calendar
 import math
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 import pandas as pd
 from pydantic import BaseModel, Field, model_validator
 
+# 运营级时点快照契约已迁入 engine/no/contracts.py（NO-L1 拍板）；此处保留同名再导出，
+# 旧求解链与 API 的导入路径不变。
 from engine.adapters._calendar import resolve_tz, to_aware_dt
+from engine.no.contracts import InTransitShipmentRecord as InTransitShipmentRecord
+from engine.no.contracts import InventorySnapshotRecord as InventorySnapshotRecord
+from engine.no.contracts import OperationalSnapshot as OperationalSnapshot
+from engine.no.contracts import RollingDemandOrderRecord as RollingDemandOrderRecord
+from engine.no.contracts import WipOrderRecord as WipOrderRecord
 from engine.scenario_loader import CaseBundle
 from engine.sop.solver_backend import SolverPreference
 
@@ -639,66 +646,6 @@ def shift_tier_row_for_period(
     return shift_tier_default_rows(shift_df).get(line_id, {})
 
 
-class InventorySnapshotRecord(BaseModel):
-    """时点站点实时库存明细（自 engine/twin/snapshot.py 迁入，字段兼容）。"""
-
-    site_id: str = Field(min_length=1)
-    sku_id: str = Field(min_length=1)
-    on_hand_qty: float = Field(ge=0.0)
-    reserved_qty: float = Field(default=0.0, ge=0.0)
-
-
-class InTransitShipmentRecord(BaseModel):
-    """时点在途调拨/采购运单明细（自 engine/twin/snapshot.py 迁入，字段兼容）。"""
-
-    shipment_id: str = Field(min_length=1)
-    origin_site_id: str = Field(min_length=1)
-    dest_site_id: str = Field(min_length=1)
-    sku_id: str = Field(min_length=1)
-    qty: float = Field(gt=0.0)
-    eta_at: datetime
-
-
-class WipOrderRecord(BaseModel):
-    """时点车间在制工单明细（自 engine/twin/snapshot.py 迁入，字段兼容）。"""
-
-    wo_id: str = Field(min_length=1)
-    factory_id: str = Field(min_length=1)
-    sku_id: str = Field(min_length=1)
-    remaining_qty: float = Field(gt=0.0)
-    completed_qty: float = Field(default=0.0, ge=0.0)
-    expected_finish_at: datetime
-    line_id: str | None = None
-    trace_id: str | None = None
-
-
-class RollingDemandOrderRecord(BaseModel):
-    """滚动窗口内已锁定订单与短期需求预测（自 engine/twin/snapshot.py 迁入，字段兼容）。"""
-
-    trace_id: str = Field(min_length=1)
-    customer_id: str = Field(min_length=1)
-    sku_id: str = Field(min_length=1)
-    order_qty: float = Field(gt=0.0)
-    order_created_at: datetime
-    customer_due_at: datetime
-    is_locked: bool = True
-
-    @model_validator(mode="after")
-    def _check_due_after_create(self) -> RollingDemandOrderRecord:
-        if self.customer_due_at < self.order_created_at:
-            raise ValueError("customer_due_at 不得早于 order_created_at")
-        return self
-
-
-class OperationalSnapshot(BaseModel):
-    """运营级时点实态快照契约（自 engine/twin/snapshot.py 迁入，字段兼容）。"""
-
-    snapshot_id: str = Field(min_length=1)
-    as_of: datetime
-    horizon_weeks: int = Field(default=4, ge=1, le=12)
-    inventory: list[InventorySnapshotRecord] = Field(default_factory=list)
-    in_transit: list[InTransitShipmentRecord] = Field(default_factory=list)
-    wip_orders: list[WipOrderRecord] = Field(default_factory=list)
-    rolling_orders: list[RollingDemandOrderRecord] = Field(default_factory=list)
-    active_events: list[dict[str, Any]] = Field(default_factory=list)
-    notes: str = ""
+# 运营级时点快照契约（InventorySnapshotRecord / InTransitShipmentRecord / WipOrderRecord /
+# RollingDemandOrderRecord / OperationalSnapshot）已迁入 engine/no/contracts.py，
+# 本模块在文件顶部保留同名再导出，旧导入路径不变。

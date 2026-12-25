@@ -345,7 +345,9 @@ def test_l0_result_is_reproducible_and_evidence_bound() -> None:
     summary = first.summary_dict()
     assert summary["input_fingerprint"] == first.input_fingerprint
     assert summary["output_fingerprint"] == first.output_fingerprint
-    assert summary["kpi_publishable"] is False
+    # 2.2 起 KPI 门禁已接入：OPTIMAL 且无松弛、无缺口原料时允许发布
+    assert summary["kpi_publishable"] is True
+    assert summary["kpi_gate_reason"] == ""
     assert summary["modules"] == ["flow_balance", "demand_fulfillment", "inventory_carry"]
     assert any("供给" in line for line in summary["assumptions"])
 

@@ -524,9 +524,9 @@
   | :--- | :--- | :--- |
   | 2.0 准备 | 四表补登记字段规则；文档归档声明与口径提示；本计划登记 | 相关测试与 `ruff` 全绿；真实旧库只读试校验零 ERROR 且源库哈希不变 |
   | 2.1 NO-L0 | `ir.py` / `contracts.py` / `module_base.py` / `kernel.py`（< 400 行）/ `compiler.py` + L0 三模块 `flow_balance`、`demand_fulfillment`、`inventory_carry` | 3 节点 × 2 周期 Excel 手算守恒基线误差 < 1e-6；支持厂际直发、总仓→分仓→客户任意跳数与越库 |
-  | 2.2 NO-L1 | L0 + `bom_production`、`shift_capacity`、`warehouse_capacity`、`transport_pools`、`rolling_stability`；**承接后即刻删除** `engine/sop/interplant.py`、`engine/sop/fast_loop.py` | 与 `tests/test_m_s1_sop_18m.py`、`tests/test_p32_damping_materials_granularity.py` 同输入口径一致、切换后无回归，再切换 `/api/sop/*` 默认路由并停用 `planner.py` |
-  | 2.3 NO-L2 | L1 + `facility_open_close`、`assets_constraints` 与一等公民表 `facility_capacity_tiers` | GFA 候选点一键导入 `Consider` 并完成开闭择优；跨期开闭无「先开后用」违背；至少 1 个 ALX NO 标杆场景对账 |
-  | 2.4 NO-L3 | L2 + `custom_constraints`、`tariffs_and_finance`、`piecewise_pricing` 与 `tightener.py` | 声明式 MOQ / 单源 / 份额 / 碳排约束免改 Python 代码生效；`tightener` 自动 Big-M 与手工紧界一致；`kernel.py` < 400 行 |
+  | 2.2 NO-L1 | L0 + `bom_production`、`shift_capacity`、`warehouse_capacity`、`transport_pools`、`rolling_stability`（**切流推迟**：按 2026-12-25 拍板，本层不删 `engine/sop/interplant.py` / `fast_loop.py`） | 与 `tests/test_m_s1_sop_18m.py`、`tests/test_p32_damping_materials_granularity.py` 同输入口径一致（双引擎并行对账已通过）；路由切换与旧求解链清理推迟到 NO-L2 + NO-L3 完整覆盖后一次性原子执行 |
+  | 2.3 NO-L2 | L1 + `facility_open_close`、`assets_constraints`、一等公民表 `facility_capacity_tiers`、`tightener.py`（自动紧界 Big-M）、Top-K 候选解池（`NoRunConfig.solution_pool_size`）与 GFA→`Consider` 转换 | GFA 候选点一键导入 `Consider` 并完成开闭择优；跨期开闭无「先开后用」违背；`Initial/Closing Cost` 仅切换当期计提一次、`Other Cost` 随 Open 状态按期计提；至少 1 个 ALX NO 标杆场景对账 |
+  | 2.4 NO-L3 | L2 + `custom_constraints`、`tariffs_and_finance`、`piecewise_pricing` | 声明式 MOQ / 单源 / 份额 / 碳排约束免改 Python 代码生效；`kernel.py` < 400 行 |
   | 后处理 | `postprocess/path_reconstructor.py`（端到端全路径四张视图）、`postprocess/kpi_gate.py`（已存在） | 可与 L0 / L1 并行；客户 / 产品全链路毛利视图与四张视图口径自洽 |
 
 * **红线承接**：单一规则真相源（新增实体一律先登记 `engine/schema_registry.py`，由 `engine/validation_service.py` 统一执行）；Q8-A 零破坏持久化（只新增独立表，并在旧库副本验证升级 / 回滚 / 重建）；零案例硬编码（`tests/test_engine_decoupling.py` 保持通过）；禁止静默退化（GraphHopper fail-closed、运行门禁无旁路、`kpi_publishable=False` 不当作可发布结果）；文档与实现同步。
@@ -578,4 +578,49 @@
     * `ruff check .` 为 `All checks passed!`；本轮无前端改动，**未执行 `npm run build`**（不记 PASS）。
     * 取证脚本 **33 / 33 项通过**：3 节点 × 2 周期手算基线（目标 166.438356164 = 运输 150 + 持货 16.438356164）、厂际直发（250）、总仓 → 分仓 → 客户多跳（560）、越库（280），误差均 < 1e-6 且逐点守恒通过；两次运行输入 / 输出指纹一致，输入变化后指纹同步变化；`kernel.py` 188 行；不可行场景输出中文 IIS 诊断。
     * 证据：`docs/evidence/phase2/no-l0/`（`summary.md`、`input-*.json`、`output-*.json`、`handcalc-baseline.xlsx`、`pytest-2.1-full-no-routing.xml` 与同名 `.log`）。
-  * **未做 / 待确认**：2.1 改动**仅在工作树，未提交、未推送**（Git 授权仅覆盖 2.0 检查点）；L0 口径待确认后再进入 2.2；`postprocess` 尚未接入 L0（结果包固定 `kpi_publishable=False`）；`docs/evidence/phase2` 日志仍含本机绝对路径。
+  * **收口与遗留**：2.1 已按用户授权提交 `0b065de`（26 个文件，+4555）并推送 `origin/refactor/phase2-no-engine`；L0 口径经 2.1 独立验收认可后进入 2.2；`postprocess` 门禁在 2.2 接入（L0 结果包在 2.2 之前固定 `kpi_publishable=False`）；`docs/evidence/phase2` 日志仍含本机绝对路径。
+
+* **2.2 NO-L1 实施（2026-12-25，已通过独立验收并按拍板收口）**：
+  * **范围自检**：只新增 `engine/no/` 的 L1 结构与 5 个 L1 模块；**未删除** `engine/sop/planner.py` / `interplant.py` / `fast_loop.py`；**未切换** `/api/sop/*` 默认路由；未改库存四表写入语义；未扩大工坊可编辑范围；未改运行门禁规则；无案例专属硬编码（`tests/test_engine_decoupling.py` 通过）。**收口阶段按用户授权提交并推送**（见 2.2-e）。
+  * **2.2-a 内核扩展加固（先于 L1 模块落地）**：
+    * `NoBuildContext.add_objective` 改为按变量累加系数（`_objective_terms` + `objective_terms()`），`kernel.py` 在全部模块 `register_objective` 之后统一写入求解器目标，杜绝多模块对同一变量设系数互相覆写（`engine/sop/solver_backend.py` 的 `SetCoefficient` 为覆盖语义）。
+    * 新增节点平衡项登记 `add_balance_term` / `balance_keys` / `balance_terms` / `declare_balance_row`（重复声明抛 `RuntimeError`）/ `finalize_balance_rows`（仅为有项的键建行），`kernel.py` 在全部 `register_constraints` 之后调用；`flow_balance.py` 重构为 `_declare_node_rows` / `_declare_sink_rows`，按 `holding_pairs()` 判定持货。
+    * 新增 `tests/test_no_l1_kernel.py`（4 项）。
+  * **2.2-b L1 实现**：
+    * `bom_production.py`：制造资质边 Deny by Default；生产产出 +1、BOM 耗用按 `component_qty / yield_rate` 以**负系数**注入 `(site, sku, period)` 守恒；采购按 `supply_edges` 注入工厂原料守恒（不经车道，上界取 `max_monthly_capacity_qty`）；BACKUP 角色加 `0.01 × priority_rank` 元/件优先序微调。
+    * `shift_capacity.py`：`production_shift_tiers`（`DEFAULT` 与期间专属行回退）、5 天工作制与有效产能系数推导、增开班次、加班与委外；`integer_shifts=True` 时 `requires_mip=True`。
+    * `warehouse_capacity.py`：库容峰值（`intra_month_peak_factor`）、出入库吞吐、溢流外租，以及 **`CROSS_DOCK` 期末库存 = 0 硬约束**（落实 2.1 遗留②）；非严格模式下 `WSLK` 惩罚 120000 元/托并计入「诊断松弛惩罚」。
+    * `transport_pools.py`：长协固定运力池与现货外协运力池、满载折算（装载率下限 0.2）；`pool_covered_arcs` 为编译器与模块共用的覆盖规则。
+    * `rolling_stability.py`：锁定期已确认工单、冻结区、防抖动惩罚、产能调整阻尼（复用 `capacity_damping.py`）；`OperationalSnapshot` 等 5 个快照类迁入 `engine/no/contracts.py`（`engine/sop/contracts.py` 改为再导出）。
+    * `compiler_l1.py`（`attach_no_l1`）：以 `dataclasses.replace` 在 L0 IR 上追加 L1 段；fail-closed；制造/采购工厂从 L0 免费供给源**降级为 transit**；被运力池覆盖的车道单件成本置 0（`cost_basis=POOL_BASED`）；同一 `CaseBundle` 可喂两套引擎。
+    * `postprocess/kpi_gate.py`：新增 `no_materials_without_supply_info` 与 `evaluate_no_kpi_gate`，`kernel.py` 在 `_build_solved_result` 合并多模块 `relaxations`（累加非空片段）并写入真实 `kpi_publishable` / `kpi_gate_reason`；未求解结果写 `kpi_publishable=False` 与中文原因。
+    * 持货显式口径：`NoRunConfig.holding_day_count_basis`（默认 365，校验 > 0），`compiler.py` 用它替代常量；默认 365 时**保持 L0 原措辞不变**（不改 2.1 输入指纹与证据绑定）。落实 2.1 遗留①。
+    * `kernel.py` 新增 `default_l1_modules` / `default_modules_for`：IR 含任一 L1 要素时走 L1，否则与 L0 完全一致。
+  * **2.2-c 双引擎并行对账（先并行对账，未切流）**：受控 3 个月案例（1 供应商 / 1 工厂 1 产线 / 1 仓 / 1 客户，需求 80 / 140 / 100，需求 320 > 基础产能 300 必须动用产能弹性），同一个 `CaseBundle` 分别喂旧链 `solve_sop_plan`（`mip_optimal` + `strict_hard_constraints` + `require_full_demand_fulfillment`）与 NO-L1（`holding_day_count_basis` 分别跑 360 与 365）。报告 `docs/evidence/phase2/no-l1/reconciliation.md`：
+    * 逐项一致：逐期产量、逐期送达量、干线发运总量、产线使用工时、运力池长协托盘合计、持货 + 装卸（剔除 NO 工厂出库装卸）、持货单件成本（basis=360 vs 旧链 ÷12）——最大绝对偏差均为 **0.0**。
+    * 两类**已量化**的结构性差异：旧链采购单价固定叠加 1.5 元/件入厂物流附加（640 件 → **960.00 元**）；NO 对工厂干线发运计出库装卸费而旧链只约束不计费（**192.00 元**）。旧链 26,946.67 元 vs NO(360) 26,178.67 元，差 −768.00 = −960.00 + 192.00，**解释后残差 −0.0033 元**（旧链报表两位小数舍入）。
+    * ÷365 vs ÷12：basis=360 时 30/360 = 1/12，单件月持货成本与旧链逐项相同；basis=365（默认）按核对因子 `360/365 = 0.9863013698630136` 缩放（实测 `|NO(365) − NO(360) × 因子| = 0.0`），本例持货 40.00 → 39.45 元。**NO 保留 ÷365 精确口径，未退回写死 ÷12**。
+    * 成本中性的等价最优解：M01 的 20 件旧链留 `DC_1`、NO 留 `FAC_1`（两地持货单价相同、现货按托线性计价），逐期干线发运与库容峰值存放站点不同，总量与总成本一致。
+    * NO 侧结果 `OPTIMAL`、`kpi_publishable=True`、`kpi_gate_reason=""`，目标值自检偏差 ≤ 3.7e-12；指纹：basis=360 输入 `73f48fde…` / 输出 `daf18e47…`，basis=365 输入 `60ec0a45…` / 输出 `eda12393…`。
+  * **2.2-d 验收结果（真实执行）**：
+    * NO 侧 **48 项全绿**（L0 20 + 内核加固 4 + L1 24，含收口新增的零持货披露单测）；含 `tests/test_engine_decoupling.py` 的 **52 项 / 0 失败 / 0 错误 / 0 跳过**（7.900 秒）。
+    * 全量回归 `pytest tests -q -p no:cacheprovider --ignore=tests/test_routing_and_gfa.py` **339 项 / 0 失败 / 0 错误 / 0 跳过**（770.488 秒，junit 权威计数，= 2.1 的 311 + 本轮 28）。
+    * `ruff check .` 为 `All checks passed!`；本轮无前端改动，**未执行 `npm run build`**（不记 PASS）。
+    * `kernel.py` 274 行（红线 < 400）；`tests/test_routing_and_gfa.py` 本轮未重跑（改动不涉及路网链路）。
+    * 证据：`docs/evidence/phase2/no-l1/`（`verify_no_l1_reconciliation.py`、`case/`、`reconciliation.json`、`reconciliation.md`、`pytest-2.2-no-engine.xml`、`pytest-2.2-full-no-routing.xml` 与同名 `.log`）。
+  * **本轮修正的缺陷与口径更新**：
+    * BOM 耗用符号错误（初版以正系数注入守恒，原料被「生产」而非消耗）→ 改为负系数。
+    * `relaxations` 表被后到空表覆盖（松弛实际使用但门禁仍判可发布）→ 改为累加非空片段，并把松弛惩罚计入「诊断松弛惩罚」科目。
+    * L1 单测 4 处用例设计缺陷（无意义 `pytest.raises` 残留、清空全部资质边导致模型不可行、阻尼用例需求方向、持货单价取行错位）已修。
+    * `tests/test_no_l0_engine.py::test_l0_result_is_reproducible_and_evidence_bound` 的 `kpi_publishable` 断言由 `False` 改为 `True` 且 `kpi_gate_reason == ""`（门禁接入后的预期行为变化）。
+    * `compiler_l1.py`：L1 语义确实取代 L0 假设时改写对应假设文本（工厂降级为 transit → 改写「免费供给源」；提供运力池 → 改写「按单件变动成本线性计价」；存在 `CROSS_DOCK` → 改写「越库允许持货」）；**L0 编译器未改动**，2.1 指纹与证据绑定不受影响。
+  * **2.2-e 收口（按用户拍板，2026-12-25）**：
+    * **六项口径全部按 NO 透明规范口径冻结，不迁就旧链隐藏硬编码**：①③ 采购与委外**不叠加**旧链硬编码的 1.5 元/件入厂物流附加；② **保留** NO 的工厂出库装卸计费（单价为 0 时自然不计费）；④ **不补齐**旧链持货成本硬编码下限（0.2 / 0.08 / 0.3）；⑤ **认可**需求挂在客户站点；⑥ **认可**无库存策略的原料/半成品按 0 计持货，并要求在 `assumptions` 与 `warnings` **均**显式列出涉及的 `(site, sku)`。
+    * 第 ⑥ 项落地：`NoBuildContext.zero_holding_pairs()`（返回已登记持货但无库存策略的组合）+ `kernel.py::_zero_holding_notes`，在全部模块 `register_variables` 之后同时写入结果包 `assumptions` 与 `warnings`（已求解 / 未求解两条结果构造路径均覆盖）；新增单测 `test_l1_zero_holding_pairs_are_disclosed_in_assumptions_and_warnings`（断言默认 L1 案例下 `(DC_1, RM_1)` 在两处均出现、且其持货单价为 0）。
+    * 修正一处实现缺陷：警告文本在返回时缺尾逗号，被当作字符串而非单元素元组，`warnings.extend` 逐字符扩展（由新增单测捕获）；修正后 `reconciliation.json` 两链 `warnings` 各含一条 `以下 (site, sku) 没有库存策略…：(DC_1, RM_1)`。IR 未变，**输入/输出指纹与对账报告完全一致**（重跑对账脚本已核验：basis=360 输入 `73f48fde…` / 输出 `daf18e47…`，basis=365 输入 `60ec0a45…` / 输出 `eda12393…`）。
+    * **切流与旧链暂留**：本轮**不切 `/api/sop/*` 路由、不删 `planner.py` / `interplant.py` / `fast_loop.py`**，待 NO-L2 + NO-L3 完整覆盖 S&OP 现有能力后一次性原子切流与清理。
+    * 2.2 全部代码、测试、对账报告与本计划登记提交到 `refactor/phase2-no-engine` 并推送远端，保持干净基线后启动 2.3。
+  * **遗留 / 未做**：
+    * 双引擎对账**未覆盖**：委外、`CROSS_DOCK` 期末零库存、锁定工单 / 冻结区 / 防抖动 / 产能阻尼、库容溢流（均由 L1 单测覆盖）；安全库存、供应商份额上下限 / MOQ、停线停供事件、周桶粒度、收入与毛利按 NO-L3 与后续阶段处理。
+    * 零持货组合仍**不 fail-closed**（按 0 计价并双处披露），如需硬门禁留待后续阶段决定。
+    * `docs/evidence/phase2` 日志仍含本机绝对路径，作为分发材料前需脱敏。

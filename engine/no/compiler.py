@@ -328,7 +328,7 @@ def _read_inventories(
         if rate > 0 and unit_value is None:
             missing_value_skus.add(sku)
             continue
-        holding = rate * (unit_value or 0.0) * config.period_days / _DAYS_PER_YEAR
+        holding = rate * (unit_value or 0.0) * config.period_days / config.holding_day_count_basis
         rows[key] = NoInventory(site, sku, initial, holding, penalty)
 
     if sink_with_stock:
@@ -511,7 +511,19 @@ def _l0_assumptions(config: NoRunConfig, nodes: tuple[NoNode, ...]) -> tuple[str
         "时效：车道 transit_hours 未建模，期内发货即期内到货。",
         "容量：车道与站点容量未建模。",
         demand_line,
-        f"持货：按期末库存计价，单件单期持货成本 = 年费率 × 货值 × {config.period_days} / 365；"
-        "期初库存为沉没资产。",
+        _holding_assumption(config),
         "越库：CROSS_DOCK 站点按中转节点处理，允许持货并计持货成本，不强制零库存。",
+    )
+
+
+def _holding_assumption(config: NoRunConfig) -> str:
+    """持货口径假设；默认 365 天口径下保持与 NO-L0 证据完全一致的措辞。"""
+    if abs(float(config.holding_day_count_basis) - _DAYS_PER_YEAR) < 1e-9:
+        return (
+            f"持货：按期末库存计价，单件单期持货成本 = 年费率 × 货值 × {config.period_days} / 365；"
+            "期初库存为沉没资产。"
+        )
+    return (
+        f"持货：按期末库存计价，单件单期持货成本 = 年费率 × 货值 × {config.period_days} / "
+        f"{config.holding_day_count_basis:g}（年化口径已显式配置，非默认 365）；期初库存为沉没资产。"
     )

@@ -14,9 +14,15 @@ import pandas as pd
 from engine.no.contracts import NoPlanResult, NoRunConfig
 from engine.no.ir import NoModelInput, canonical_sha256
 from engine.no.module_base import NoBuildContext, NoModelModule
+from engine.no.modules.bom_production import BomProductionModule
 from engine.no.modules.demand_fulfillment import DemandFulfillmentModule
 from engine.no.modules.flow_balance import FlowBalanceModule
 from engine.no.modules.inventory_carry import InventoryCarryModule
+from engine.no.modules.rolling_stability import RollingStabilityModule
+from engine.no.modules.shift_capacity import ShiftCapacityModule
+from engine.no.modules.transport_pools import TransportPoolsModule
+from engine.no.modules.warehouse_capacity import WarehouseCapacityModule
+from engine.no.postprocess.kpi_gate import evaluate_no_kpi_gate
 from engine.sop.solver_backend import MipModel, SolverOptions, resolve_solver_backend
 
 _OBJECTIVE_CHECK_TOLERANCE = 1e-6
@@ -29,6 +35,49 @@ def default_l0_modules() -> tuple[NoModelModule, ...]:
     return (FlowBalanceModule(), DemandFulfillmentModule(), InventoryCarryModule())
 
 
+def default_l1_modules(config: NoRunConfig) -> tuple[NoModelModule, ...]:
+    """NO-L1 默认模块组合：L0 三模块 + 制造/产能/仓储/运力/滚动稳定性。"""
+    return (
+        FlowBalanceModule(),
+        DemandFulfillmentModule(),
+        InventoryCarryModule(),
+        BomProductionModule(),
+        ShiftCapacityModule(integer_shifts=config.integer_shifts),
+        WarehouseCapacityModule(),
+        TransportPoolsModule(),
+        RollingStabilityModule(),
+    )
+
+
+def default_modules_for(model_input: NoModelInput, config: NoRunConfig) -> tuple[NoModelModule, ...]:
+    """按 IR 是否携带 L1 要素选择默认模块组合（无 L1 要素时与 L0 完全一致）。"""
+    has_l1 = bool(
+        model_input.manufacturing_edges
+        or model_input.supply_edges
+        or model_input.lines
+        or model_input.warehouses
+        or model_input.transport_pools
+        or model_input.firm_orders
+        or model_input.previous_baseline is not None
+    )
+    return default_l1_modules(config) if has_l1 else default_l0_modules()
+
+
+def _zero_holding_notes(ctx: NoBuildContext) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """没有库存策略却登记持货的 (site, sku)：返回（附加假设, 警告），在结果包中显式披露。"""
+    pairs = ctx.zero_holding_pairs()
+    if not pairs:
+        return (), ()
+    listed = "、".join(f"({site}, {sku})" for site, sku in pairs)
+    return (
+        (f"L1 持货：以下 (site, sku) 没有库存策略，其期末库存的持货成本按 0 计价：{listed}",),
+        (
+            "以下 (site, sku) 没有库存策略，持货成本按 0 计价；如需计费请补充 inventory_policies："
+            f"{listed}",
+        ),
+    )
+
+
 def run_no_plan(
     model_input: NoModelInput,
     config: NoRunConfig,
@@ -36,7 +85,9 @@ def run_no_plan(
 ) -> NoPlanResult:
     """运行一次 NO 计划：编译后的 IR 进，不可变结果包出。"""
     started = time.monotonic()
-    active_modules = tuple(modules) if modules is not None else default_l0_modules()
+    active_modules = (
+        tuple(modules) if modules is not None else default_modules_for(model_input, config)
+    )
     warnings: list[str] = list(model_input.warnings)
     require_mip = any(module.requires_mip for module in active_modules)
     backend, is_mip, backend_warnings = resolve_solver_backend(config.solver_preference, require_mip)
@@ -47,20 +98,26 @@ def run_no_plan(
         ctx = NoBuildContext(model, model_input, config)
         for module in active_modules:
             module.register_variables(ctx)
+        extra_assumptions, holding_warnings = _zero_holding_notes(ctx)
+        warnings.extend(holding_warnings)
         for module in active_modules:
             module.register_constraints(ctx)
+        ctx.finalize_balance_rows()
         model.Objective().SetMinimization()
         for module in active_modules:
             module.register_objective(ctx)
+        objective = model.Objective()
+        for var, coefficient in ctx.objective_terms():
+            objective.SetCoefficient(var, coefficient)
 
         status = model.Solve()
         if status in ("OPTIMAL", "FEASIBLE"):
             return _build_solved_result(
-                ctx, model, active_modules, status, backend, is_mip, warnings, started
+                ctx, model, active_modules, status, backend, is_mip, warnings, started, extra_assumptions
             )
         diagnostics = _diagnose(model, config, status)
         return _build_unsolved_result(
-            ctx, status, backend, is_mip, warnings, diagnostics, started
+            ctx, status, backend, is_mip, warnings, diagnostics, started, extra_assumptions
         )
     finally:
         model.close()
@@ -75,16 +132,30 @@ def _build_solved_result(
     is_mip: bool,
     warnings: list[str],
     started: float,
+    extra_assumptions: tuple[str, ...] = (),
 ) -> NoPlanResult:
     tables: dict[str, pd.DataFrame] = {}
     cost_breakdown: dict[str, float] = {}
     for module in active_modules:
         payload = module.extract(ctx)
-        tables.update(payload.tables)
+        for name, frame in payload.tables.items():
+            existing = tables.get(name)
+            if name == "relaxations" and existing is not None:
+                # 多模块共用 relaxations 表：按模块顺序累加非空片段，避免后到的空表覆盖已有记录
+                if frame.empty:
+                    continue
+                if existing.empty:
+                    tables[name] = frame
+                else:
+                    tables[name] = pd.concat([existing, frame], ignore_index=True)
+            else:
+                tables[name] = frame
         if payload.cost_label:
             cost_breakdown[payload.cost_label] = (
                 cost_breakdown.get(payload.cost_label, 0.0) + float(payload.cost)
             )
+        for label, value in payload.costs.items():
+            cost_breakdown[label] = cost_breakdown.get(label, 0.0) + float(value)
 
     objective_total = float(model.objective_value())
     delta = abs(sum(cost_breakdown.values()) - objective_total)
@@ -92,6 +163,16 @@ def _build_solved_result(
         warnings.append(
             f"目标分解与求解器目标值不一致（差值 {delta:.6g}），请核对各模块目标项。"
         )
+
+    gate = evaluate_no_kpi_gate(
+        status=status,
+        mip_gap=model.mip_gap(),
+        max_mip_gap=ctx.config.kpi_max_mip_gap,
+        ir=ctx.ir,
+        production_df=tables.get("production"),
+        relaxations_df=tables.get("relaxations"),
+        relaxation_tolerance=ctx.config.kpi_relaxation_tolerance,
+    )
 
     return NoPlanResult(
         status=status,
@@ -104,13 +185,15 @@ def _build_solved_result(
         objective_check_delta=delta,
         tables=tables,
         diagnostics=(),
-        assumptions=ctx.ir.assumptions,
+        assumptions=ctx.ir.assumptions + extra_assumptions,
         warnings=tuple(warnings),
         modules=tuple(module.name for module in active_modules),
         config=ctx.config,
         input_fingerprint=ctx.ir.fingerprint(),
         config_fingerprint=ctx.config.fingerprint(),
         output_fingerprint=_output_fingerprint(status, objective_total, tables),
+        kpi_publishable=gate.publishable,
+        kpi_gate_reason=gate.reason,
     )
 
 
@@ -122,6 +205,7 @@ def _build_unsolved_result(
     warnings: list[str],
     diagnostics: tuple[str, ...],
     started: float,
+    extra_assumptions: tuple[str, ...] = (),
 ) -> NoPlanResult:
     return NoPlanResult(
         status=status,
@@ -134,13 +218,15 @@ def _build_unsolved_result(
         objective_check_delta=0.0,
         tables={},
         diagnostics=diagnostics,
-        assumptions=ctx.ir.assumptions,
+        assumptions=ctx.ir.assumptions + extra_assumptions,
         warnings=tuple(warnings),
         modules=(),
         config=ctx.config,
         input_fingerprint=ctx.ir.fingerprint(),
         config_fingerprint=ctx.config.fingerprint(),
         output_fingerprint=_output_fingerprint(status, 0.0, {}),
+        kpi_publishable=False,
+        kpi_gate_reason=f"求解未取得可行解（状态：{status}），本轮 KPI 不可发布",
     )
 
 

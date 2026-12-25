@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
+from engine.no.ir import NoModelInput
 from engine.scenario_loader import CaseBundle
 
 
@@ -133,6 +134,100 @@ def evaluate_kpi_gate(
             "以下原料既无初始库存也无供应商供货渠道（到货时间无法估计），工单照常下发但本轮 KPI 不可发布: "
             + ", ".join(unknown_materials[:8])
         )
+    return KpiGateDecision(
+        publishable=not gate_reasons,
+        reason="；".join(gate_reasons),
+        oscillation_detected=osc_detected,
+        oscillating_keys=osc_keys,
+        oscillation_max_swing=osc_worst,
+        unknown_materials=unknown_materials,
+    )
+
+
+# ------------------------------------------------------------------ NO 侧门禁（Phase 2 / NO-L1）
+
+
+def no_materials_without_supply_info(ir: NoModelInput, production_df: pd.DataFrame | None) -> list[str]:
+    """NO 侧等价判据：返回「既无期初库存、也无供应边、且不可自制」的 BOM 组件。
+
+    判据与旧链一致：组件若本身是 BOM 父项或出现在制造资质边上（可自制），则不计入；
+    若该工厂对该组件有正期初库存或有供应边，则不计入。
+    """
+    if not ir.bom_links or production_df is None or production_df.empty:
+        return []
+    if not {"factory_id", "sku_id"} <= set(production_df.columns):
+        return []
+
+    bom_by_parent: dict[str, list[str]] = {}
+    for link in ir.bom_links:
+        bom_by_parent.setdefault(link.parent_sku, []).append(link.component_sku)
+    manufactured = set(bom_by_parent) | {edge.sku_id for edge in ir.manufacturing_edges}
+    inventory = {(inv.site_id, inv.sku_id): float(inv.initial_on_hand) for inv in ir.inventories}
+    supply_pairs = {(edge.factory_id, edge.raw_sku_id) for edge in ir.supply_edges}
+
+    missing: set[str] = set()
+    for row in production_df.itertuples(index=False):
+        factory_id = str(getattr(row, "factory_id"))
+        sku_id = str(getattr(row, "sku_id"))
+        for component in bom_by_parent.get(sku_id, ()):
+            if component in manufactured:
+                continue
+            if inventory.get((factory_id, component), 0.0) > 0.0:
+                continue
+            if (factory_id, component) in supply_pairs:
+                continue
+            missing.add(component)
+    return sorted(missing)
+
+
+def evaluate_no_kpi_gate(
+    *,
+    status: str,
+    mip_gap: float | None,
+    max_mip_gap: float,
+    ir: NoModelInput,
+    production_df: pd.DataFrame | None = None,
+    relaxations_df: pd.DataFrame | None = None,
+    relaxation_tolerance: float = 1e-6,
+    cap_history: list[pd.DataFrame] | None = None,
+    cap_tol: float = 0.0,
+    max_keys: int = 12,
+) -> KpiGateDecision:
+    """NO 单次求解的 KPI 发布门禁。
+
+    判据：求解状态非最优（未收敛）、MIP Gap 超阈值、松弛约束被触发、
+    存在无供给信息的原料、有效产能比振荡（可选，传入 ``cap_history`` 时判定）。
+    """
+    gate_reasons: list[str] = []
+    if status != "OPTIMAL":
+        gate_reasons.append(f"求解未收敛到最优（状态：{status}）")
+    if mip_gap is not None and float(mip_gap) > float(max_mip_gap):
+        gate_reasons.append(f"MIP Gap {float(mip_gap):.4g} 超过阈值 {float(max_mip_gap):.4g}")
+
+    osc_detected, osc_keys, osc_worst = False, [], 0.0
+    if cap_history and cap_tol > 0:
+        osc_detected, osc_keys, osc_worst = detect_oscillation(cap_history, cap_tol, max_keys=max_keys)
+        if osc_detected:
+            gate_reasons.append(f"检测到有效产能比来回摆动（振荡），最大摆幅 {osc_worst}")
+
+    if relaxations_df is not None and not relaxations_df.empty:
+        total = float(relaxations_df["qty"].sum())
+        if total > float(relaxation_tolerance):
+            details = [
+                f"{row.kind}:{row.key}@{row.period}={float(row.qty):g}"
+                for row in relaxations_df.head(8).itertuples(index=False)
+            ]
+            gate_reasons.append(
+                f"以下松弛约束被触发（合计 {total:g}），本轮 KPI 不可发布: " + ", ".join(details)
+            )
+
+    unknown_materials = no_materials_without_supply_info(ir, production_df)
+    if unknown_materials:
+        gate_reasons.append(
+            "以下原料既无初始库存也无供应商供货渠道（到货时间无法估计），工单照常下发但本轮 KPI 不可发布: "
+            + ", ".join(unknown_materials[:8])
+        )
+
     return KpiGateDecision(
         publishable=not gate_reasons,
         reason="；".join(gate_reasons),

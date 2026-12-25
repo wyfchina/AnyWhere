@@ -113,8 +113,137 @@ class NoInventory:
 
 
 @dataclass(frozen=True)
+class NoSkuSpec:
+    """SKU 主数据（L1 托盘折算与货值口径）。"""
+
+    sku_id: str
+    units_per_pallet: float
+    unit_value_cny: float
+
+
+@dataclass(frozen=True)
+class NoBomLink:
+    """BOM 单耗：每生产 1 件 ``parent_sku`` 消耗 ``qty_per_parent`` 件 ``component_sku``。"""
+
+    parent_sku: str
+    component_sku: str
+    qty_per_parent: float
+
+
+@dataclass(frozen=True)
+class NoManufacturingEdge:
+    """制造资质边（Deny by Default：只有登记的产线×SKU 才允许生产）。"""
+
+    factory_id: str
+    line_id: str
+    sku_id: str
+    rate_units_per_hour: float
+    processing_cost_cny_per_unit: float
+    yield_rate: float = 1.0
+    role: str = "PRIMARY"
+    priority_rank: int = 1
+
+
+@dataclass(frozen=True)
+class NoSupplyEdge:
+    """供应边：供应商向工厂供应原料的采购通道。"""
+
+    edge_id: str
+    supplier_id: str
+    factory_id: str
+    raw_sku_id: str
+    unit_cost_cny: float
+    role: str = "PRIMARY"
+    priority_rank: int = 1
+    max_period_capacity_qty: float | None = None
+
+
+@dataclass(frozen=True)
+class NoLine:
+    """产线与班次阶梯参数。
+
+    ``period_effective_cap_ratio`` 为期间专属有效产能系数 ``(期间标签, 系数)``；
+    某期间没有专属行时回退到 ``effective_cap_ratio``（对应 ``production_shift_tiers`` 的 DEFAULT 行）。
+    ``hours_per_shift_month`` 缺失（None）时按 5 天工作制由 ``capacity_damping`` 推导。
+    """
+
+    line_id: str
+    factory_id: str
+    base_shifts: int
+    max_shifts: int
+    hours_per_shift_month: float | None
+    effective_cap_ratio: float
+    extra_shift_fixed_cost_cny: float
+    max_overtime_hours: float
+    overtime_cost_cny_per_hour: float
+    subcontract_allowed: bool
+    subcontract_max_units: float
+    subcontract_premium_cny_per_unit: float
+    daily_shift_hours: float | None = None
+    workdays_per_week: float | None = None
+    period_effective_cap_ratio: tuple[tuple[str, float], ...] = ()
+
+
+@dataclass(frozen=True)
+class NoWarehouse:
+    """仓库库容、吞吐与溢流外租参数。"""
+
+    site_id: str
+    max_storage_pallets: float
+    intra_month_peak_factor: float
+    max_inbound_pallets: float
+    max_outbound_pallets: float
+    inbound_cost_cny_per_pallet: float
+    outbound_cost_cny_per_pallet: float
+    overflow_max_pallets: float
+    overflow_cost_cny_per_pallet: float
+
+
+@dataclass(frozen=True)
+class NoTransportPool:
+    """运力池：长协固定运力 + 现货外协运力（按托盘计价）。"""
+
+    pool_id: str
+    scope: str
+    origin_site_id: str
+    dest_site_or_region: str
+    contract_capacity_pallets: float
+    contract_cost_cny_per_pallet: float
+    spot_max_pallets: float
+    spot_cost_cny_per_pallet: float
+    avg_pallet_utilization: float
+
+
+@dataclass(frozen=True)
+class NoFirmOrder:
+    """锁定期已确认工单。"""
+
+    line_id: str
+    sku_id: str
+    period_label: str
+    qty: float
+    hard_lock: bool = True
+
+
+@dataclass(frozen=True)
+class NoPreviousBaseline:
+    """上期已批准计划基线（滚动冻结与防抖动用）。
+
+    ``production_qty`` 键为 ``line_id|sku_id|period_label``，
+    ``shipment_qty`` 键为 ``origin|dest|sku_id|period_label``。
+    """
+
+    plan_id: str
+    production_qty: tuple[tuple[str, float], ...] = ()
+    shipment_qty: tuple[tuple[str, float], ...] = ()
+
+
+@dataclass(frozen=True)
 class NoModelInput:
-    """NO-L0 模型输入（不可变）。"""
+    """NO 模型输入（不可变）。
+
+    L0 只使用前七项；L1 追加制造/采购/库容/运力/滚动稳定性要素（默认为空，L0 行为不变）。
+    """
 
     periods: tuple[NoPeriod, ...]
     nodes: tuple[NoNode, ...]
@@ -124,6 +253,15 @@ class NoModelInput:
     inventories: tuple[NoInventory, ...]
     assumptions: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
+    sku_specs: tuple[NoSkuSpec, ...] = ()
+    bom_links: tuple[NoBomLink, ...] = ()
+    manufacturing_edges: tuple[NoManufacturingEdge, ...] = ()
+    supply_edges: tuple[NoSupplyEdge, ...] = ()
+    lines: tuple[NoLine, ...] = ()
+    warehouses: tuple[NoWarehouse, ...] = ()
+    transport_pools: tuple[NoTransportPool, ...] = ()
+    firm_orders: tuple[NoFirmOrder, ...] = ()
+    previous_baseline: NoPreviousBaseline | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return _normalize(self)

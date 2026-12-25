@@ -1,8 +1,16 @@
-"""NO 模块协议与 L0 建模上下文。
+"""NO 模块协议与 L0/L1 建模上下文。
 
 L0 的三个业务模块共享同一批决策变量族（车道流量 / 源点供给 / 期末库存 / 送达 / 未满足）。
 变量由上下文按确定命名惰性创建，模块只负责登记约束、目标项与结果提取，
 因此模块之间不存在隐式执行顺序依赖。
+
+两条跨模块扩展约定（NO-L1 起生效）：
+
+* **目标系数累加**：``add_objective`` 只在上下文内按变量累加系数，由内核在全部模块登记后
+  统一写入求解器目标函数，避免多模块对同一变量设系数时互相覆写。
+* **节点平衡项登记**：``add_balance_term`` 向 ``(site, sku, period)`` 守恒方程注入线性项并按变量累加，
+  ``declare_balance_row`` 声明该行的边界与业务元数据；内核在全部模块登记约束后调用
+  ``finalize_balance_rows`` 统一建行。生产、委外等 L1 能力由此注入，不写进 ``flow_balance.py``。
 """
 
 from __future__ import annotations
@@ -27,11 +35,27 @@ from engine.sop.solver_backend import ConstraintMeta, MipModel, MipVar
 
 @dataclass
 class NoModuleResult:
-    """单个模块的结果载荷：明细表 + 目标函数贡献。"""
+    """单个模块的结果载荷：明细表 + 目标函数贡献。
+
+    ``cost``/``cost_label`` 为单一成本项；``costs`` 用于一个模块贡献多个成本科目（如生产成本与采购成本）。
+    """
 
     tables: dict[str, pd.DataFrame] = field(default_factory=dict)
     cost: float = 0.0
     cost_label: str = ""
+    costs: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class NoBalanceRowSpec:
+    """节点守恒行的边界与业务元数据（由守恒责任模块声明）。"""
+
+    name: str
+    lb: float | None
+    ub: float | None
+    category: str
+    description_zh: str
+    suggested_action_zh: str = ""
 
 
 @runtime_checkable
@@ -75,6 +99,10 @@ class NoBuildContext:
         self._inventory = {(inv.site_id, inv.sku_id): inv for inv in ir.inventories}
         self._demand = {(d.customer_id, d.sku_id, d.period): d for d in ir.demands}
         self._vars: dict[tuple[str, ...], MipVar] = {}
+        self._objective_terms: dict[int, tuple[MipVar, float]] = {}
+        self._balance_terms: dict[tuple[str, str, int], dict[int, tuple[MipVar, float]]] = {}
+        self._balance_rows: dict[tuple[str, str, int], NoBalanceRowSpec] = {}
+        self._required_holding: set[tuple[str, str]] = set()
 
     # ---- IR 派生索引 ----
 
@@ -97,14 +125,34 @@ class NoBuildContext:
         return tuple(site for site, node in self._nodes.items() if node.role == SOURCE_ROLE)
 
     def holding_pairs(self) -> tuple[tuple[str, str], ...]:
-        """需要建立期末库存变量的 (站点, SKU) 组合：有入向车道的非需求站点，或存在期初库存的站点。"""
+        """需要建立期末库存变量的 (站点, SKU) 组合：有入向车道的非需求站点、存在期初库存的站点，或 L1 模块显式登记的组合。"""
         pairs: set[tuple[str, str]] = {
             (site, sku) for (site, sku) in self._inventory if self._nodes[site].role != SINK_ROLE
         }
         for site, node in self._nodes.items():
             if node.role != SINK_ROLE and self._inbound.get(site):
                 pairs.update((site, sku) for sku in self.skus)
+        pairs.update(self._required_holding)
         return tuple(sorted(pairs))
+
+    def require_holding(self, site_id: str, sku_id: str) -> None:
+        """登记需要期末库存变量的 (站点, SKU) 组合（L1 生产/仓储模块使用）。
+
+        需求站点（sink）不持货；重复登记同一组合是幂等的。
+        """
+        node = self._nodes.get(site_id)
+        if node is None:
+            raise ValueError(f"require_holding 引用了未登记站点：{site_id}")
+        if node.role == SINK_ROLE:
+            raise ValueError(f"需求站点 {site_id} 不持货，不能登记期末库存")
+        self._required_holding.add((site_id, sku_id))
+
+    def zero_holding_pairs(self) -> tuple[tuple[str, str], ...]:
+        """已登记持货但没有库存策略的 (站点, SKU) 组合：其期末库存的持货成本按 0 计价。
+
+        供内核在结果包的 ``assumptions`` 与 ``warnings`` 中显式披露，不静默按 0 计费。
+        """
+        return tuple(pair for pair in self.holding_pairs() if self._inventory.get(pair) is None)
 
     @staticmethod
     def period_label(period: int) -> str:
@@ -112,16 +160,39 @@ class NoBuildContext:
 
     # ---- 决策变量族（惰性创建、命名确定）----
 
-    def _var(self, family: str, key: tuple[str, ...], category: str, description_zh: str) -> MipVar:
+    def variable(
+        self,
+        family: str,
+        key: tuple[str, ...],
+        *,
+        category: str,
+        description_zh: str,
+        lb: float = 0.0,
+        ub: float | None = None,
+        integer: bool = False,
+    ) -> MipVar:
+        """模块自有决策变量族（惰性创建、命名确定）；``ub=None`` 表示无上界。
+
+        首次创建决定变量类型与上界；后续对同一键传入不同上界会显式失败，避免静默改界。
+        """
         cache_key = (family, *key)
         var = self._vars.get(cache_key)
         if var is None:
-            var = self.model.NumVar(0.0, self._inf, "|".join(cache_key))
+            upper = self._inf if ub is None else float(ub)
+            if integer:
+                var = self.model.IntVar(float(lb), upper, "|".join(cache_key))
+            else:
+                var = self.model.NumVar(float(lb), upper, "|".join(cache_key))
             self._vars[cache_key] = var
             self.model.register_var_meta(
                 ConstraintMeta(name=var.name, category=category, description_zh=description_zh)
             )
+        elif ub is not None and abs(float(ub) - float(var.ub)) > 1e-9:
+            raise ValueError(f"变量 {var.name} 已按上界 {var.ub} 创建，不能改按 {ub} 重建")
         return var
+
+    def _var(self, family: str, key: tuple[str, ...], category: str, description_zh: str) -> MipVar:
+        return self.variable(family, key, category=category, description_zh=description_zh)
 
     def flow(self, lane_id: str, sku_id: str, period: int) -> MipVar:
         label = self.period_label(period)
@@ -170,6 +241,104 @@ class NoBuildContext:
             f"{customer_id} 在 {label} 未满足的 {sku_id} 数量（件）",
         )
 
+    # ---- NO-L1 变量族（制造/采购/产能/运力/滚动稳定性）----
+    # 约定：上界与整数性只在首次创建（模块的 register_variables）时给出；
+    # 其他阶段只按「键」取回变量，不得再传上界，否则会触发改界保护。
+
+    def production(self, line_id: str, sku_id: str, period: int) -> MipVar:
+        label = self.period_label(period)
+        return self.variable(
+            "P",
+            (line_id, sku_id, label),
+            category="PRODUCTION",
+            description_zh=f"产线 {line_id} 在 {label} 生产 {sku_id} 的数量（件）",
+        )
+
+    def purchase(self, edge_id: str, period: int, *, ub: float | None = None) -> MipVar:
+        label = self.period_label(period)
+        return self.variable(
+            "BUY",
+            (edge_id, label),
+            category="PURCHASE",
+            description_zh=f"供应边 {edge_id} 在 {label} 的采购量（件）",
+            ub=ub,
+        )
+
+    def extra_shifts(
+        self, line_id: str, period: int, *, ub: float | None = None, integer: bool = False
+    ) -> MipVar:
+        label = self.period_label(period)
+        return self.variable(
+            "ES",
+            (line_id, label),
+            category="SHIFT",
+            description_zh=f"产线 {line_id} 在 {label} 增开班次数（班）",
+            ub=ub,
+            integer=integer,
+        )
+
+    def overtime(self, line_id: str, period: int, *, ub: float | None = None) -> MipVar:
+        label = self.period_label(period)
+        return self.variable(
+            "OT",
+            (line_id, label),
+            category="OVERTIME",
+            description_zh=f"产线 {line_id} 在 {label} 加班工时（小时）",
+            ub=ub,
+        )
+
+    def subcontract(
+        self, site_id: str, sku_id: str, period: int, *, ub: float | None = None
+    ) -> MipVar:
+        label = self.period_label(period)
+        return self.variable(
+            "SUB",
+            (site_id, sku_id, label),
+            category="SUBCONTRACT",
+            description_zh=f"工厂 {site_id} 在 {label} 委外加工 {sku_id} 的数量（件）",
+            ub=ub,
+        )
+
+    def overflow_rent(self, site_id: str, period: int, *, ub: float | None = None) -> MipVar:
+        label = self.period_label(period)
+        return self.variable(
+            "RENT",
+            (site_id, label),
+            category="WAREHOUSE_OVERFLOW",
+            description_zh=f"仓库 {site_id} 在 {label} 外租溢流仓托盘数（托）",
+            ub=ub,
+        )
+
+    def pool_contract(self, pool_id: str, period: int, *, ub: float | None = None) -> MipVar:
+        label = self.period_label(period)
+        return self.variable(
+            "TC",
+            (pool_id, label),
+            category="TRANSPORT_POOL",
+            description_zh=f"运力池 {pool_id} 在 {label} 长协运力托盘数（托）",
+            ub=ub,
+        )
+
+    def pool_spot(self, pool_id: str, period: int, *, ub: float | None = None) -> MipVar:
+        label = self.period_label(period)
+        return self.variable(
+            "TS",
+            (pool_id, label),
+            category="TRANSPORT_POOL",
+            description_zh=f"运力池 {pool_id} 在 {label} 现货外协托盘数（托）",
+            ub=ub,
+        )
+
+    def slack(self, family: str, key: tuple[str, ...], *, ub: float | None = None) -> MipVar:
+        """诊断松弛变量（仅在 ``strict_hard_constraints=False`` 时使用）。"""
+        return self.variable(
+            family,
+            key,
+            category="RELAXATION",
+            description_zh=f"诊断松弛 {family}|{'|'.join(key)}",
+            ub=ub,
+        )
+
     # ---- 建模辅助 ----
 
     def add_constraint(
@@ -206,5 +375,88 @@ class NoBuildContext:
         )
 
     def add_objective(self, var: MipVar, coefficient: float) -> None:
-        if abs(coefficient) > 1e-15:
-            self.model.Objective().SetCoefficient(var, float(coefficient))
+        """累加目标系数；同一变量被多个模块登记时按系数相加，由内核统一写入求解器。"""
+        if abs(coefficient) <= 1e-15:
+            return
+        current = self._objective_terms.get(var.index)
+        total = float(coefficient) + (current[1] if current is not None else 0.0)
+        self._objective_terms[var.index] = (var, total)
+
+    def objective_terms(self) -> tuple[tuple[MipVar, float], ...]:
+        """按变量登记顺序返回累加后的目标项，供内核写入求解器目标函数。"""
+        return tuple(self._objective_terms.values())
+
+    # ---- 节点平衡项登记（L1 模块注入点）----
+
+    def add_balance_term(
+        self, site_id: str, sku_id: str, period: int, var: MipVar, coefficient: float
+    ) -> None:
+        """向 ``(site, sku, period)`` 节点守恒方程注入线性项；同一变量多次注入按系数累加。"""
+        if abs(coefficient) <= 1e-15:
+            return
+        terms = self._balance_terms.setdefault((site_id, sku_id, period), {})
+        current = terms.get(var.index)
+        terms[var.index] = (var, float(coefficient) + (current[1] if current is not None else 0.0))
+
+    def balance_keys(self) -> tuple[tuple[str, str, int], ...]:
+        """已登记平衡项的 ``(site, sku, period)`` 键（升序）。"""
+        return tuple(sorted(self._balance_terms))
+
+    def balance_terms(self, site_id: str, sku_id: str, period: int) -> tuple[tuple[MipVar, float], ...]:
+        return tuple(self._balance_terms.get((site_id, sku_id, period), {}).values())
+
+    def declare_balance_row(
+        self,
+        site_id: str,
+        sku_id: str,
+        period: int,
+        *,
+        name: str,
+        lb: float | None,
+        ub: float | None,
+        category: str,
+        description_zh: str,
+        suggested_action_zh: str = "",
+    ) -> None:
+        """声明某节点守恒行的边界与业务元数据；实际约束在 ``finalize_balance_rows`` 时创建。"""
+        key = (site_id, sku_id, period)
+        if key in self._balance_rows:
+            raise RuntimeError(f"节点守恒行重复声明：{site_id}/{sku_id}/{self.period_label(period)}")
+        self._balance_rows[key] = NoBalanceRowSpec(
+            name=name,
+            lb=lb,
+            ub=ub,
+            category=category,
+            description_zh=description_zh,
+            suggested_action_zh=suggested_action_zh,
+        )
+
+    def finalize_balance_rows(self) -> None:
+        """按累加后的平衡项创建节点守恒约束；由内核在全部模块登记约束后调用一次。"""
+        for site_id, sku_id, period in self.balance_keys():
+            terms = list(self.balance_terms(site_id, sku_id, period))
+            if not terms:
+                continue
+            label = self.period_label(period)
+            spec = self._balance_rows.get((site_id, sku_id, period))
+            if spec is None:
+                spec = NoBalanceRowSpec(
+                    name=f"BAL|{site_id}|{sku_id}|{label}",
+                    lb=0.0,
+                    ub=0.0,
+                    category="FLOW_BALANCE",
+                    description_zh=f"{site_id} 在 {label} 的节点守恒（注入项合计为 0）",
+                    suggested_action_zh="核对该站点的生产、采购与流量项是否完整",
+                )
+            self.add_constraint(
+                spec.name,
+                lb=spec.lb,
+                ub=spec.ub,
+                terms=terms,
+                category=spec.category,
+                period_id=label,
+                entity_id=site_id,
+                sku_id=sku_id,
+                description_zh=spec.description_zh,
+                suggested_action_zh=spec.suggested_action_zh,
+            )

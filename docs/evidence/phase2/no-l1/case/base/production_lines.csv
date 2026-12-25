@@ -1,0 +1,2 @@
+line_id,factory_id,line_name,supported_families,daily_shift_hours,rate_units_per_hour,processing_cost_cny_per_unit
+LINE_1,FAC_1,产线 1,FAM_FG,8.0,10.0,15.0

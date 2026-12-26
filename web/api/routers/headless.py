@@ -22,6 +22,10 @@
   字段规则唯一来源是 ``engine/schema_registry.py``（经 ``engine.validation_service`` 执行），
   有状态正式使用强制「版本哈希 + 确认状态」（``409 NOT_CONFIRMED`` / ``409 DATA_CHANGED``，
   无绕过开关），无状态沙盘输出显式标注 ``assumption_set_confirmed = false``。
+* **Phase 4 / 4.2-1 GFA 一键入口**：``/gfa/apply`` 复用 ``engine/no/gfa_bridge.py`` 把 GFA
+  **新增候选**写入 ``sites`` 与 ``site_facility_options``（``CONSIDER`` / ``initially_open=False``）；
+  **绝不生成车道**（车道缺失以 ``lane_gap`` 显式报错并输出待补清单）、不覆盖已登记行、
+  写入前先过运行门禁与规范校验。MCP 侧不暴露任何写库工具。
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ from typing import Any
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
+from pydantic import ValidationError
 
 from engine.assumption_gate import (
     AssumptionPayloadError,
@@ -62,15 +67,24 @@ from engine.headless.jobs import NO_LEVELS
 from engine.headless.manifest import MANIFEST_FILENAME, RESULT_FILENAME
 from engine.headless.validation import report_payload, validate_case_inputs
 from engine.headless.webhook import WebhookNotifier, validate_webhook_url
+from engine.no.gfa_apply import build_gfa_apply_plan
 from engine.no.postprocess.financial_gap import PlanFinancials, evaluate_financial_gap
+from engine.routing import GfaConfig, run_greenfield_analysis
+from engine.run_gate import evaluate_run_gate
 from engine.scenario_loader import load_case_scenario
 from engine.storage.repository import (
     HEADLESS_TERMINAL_STATUSES,
     list_headless_batch_items,
+    load_bundle_from_db,
+    load_no_scenario_table,
     save_business_assumption_set,
+    update_no_scenario_table_in_db,
+    update_scenario_table_in_db,
 )
+from engine.validation_service import ROW_LEVEL_CODES, coerce_rows, rebase_table_issues, validate_frame
 from web.api.config import AppConfig
 from web.api.deps import get_app_config
+from web.api.routers.routing import _make_routing_service
 from web.api.run_gate import enforce_run_gate
 
 #: 无状态输入物化目录（相对 ``runs_dir``）
@@ -1420,3 +1434,328 @@ async def evaluate_gap_stateful(
     return assumption_gap_body_stateful(
         cfg, payload, project_id=project_id, scenario_id=scenario_id, assumption_set_id=assumption_set_id
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 / 4.2-1：GFA 候选点一键落库（sites + site_facility_options）
+# ---------------------------------------------------------------------------
+
+#: 待补车道错误码（车道一律不自动生成；缺失即显式报错并输出清单）
+GFA_LANES_MISSING = "GFA_LANES_MISSING"
+
+
+def _gfa_scope(payload: Mapping[str, Any]) -> tuple[str, str]:
+    project_id = str(payload.get("project_id") or "").strip()
+    scenario_id = str(payload.get("scenario_id") or "").strip()
+    if not project_id or not scenario_id:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "SCOPE_REQUIRED", "message": "需同时提供 project_id 与 scenario_id"},
+        )
+    return project_id, scenario_id
+
+
+def _gfa_config(payload: Mapping[str, Any]) -> GfaConfig:
+    """GFA 配置（缺省取 ``GfaConfig`` 默认值；非法取值 ``422``，不静默兜底）。"""
+    raw = payload.get("gfa")
+    if raw is None:
+        return GfaConfig()
+    if not isinstance(raw, Mapping):
+        raise HTTPException(
+            status_code=422, detail={"error": "GFA_CONFIG_INVALID", "message": "gfa 必须是对象"}
+        )
+    try:
+        return GfaConfig.model_validate(dict(raw))
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": "GFA_CONFIG_INVALID", "message": str(exc)}
+        ) from exc
+
+
+def _gfa_cost(payload: Mapping[str, Any], key: str) -> float:
+    value = payload.get(key)
+    if value is None or value == "":
+        return 0.0
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": "GFA_COST_INVALID", "message": f"{key} 必须是数值"}
+        ) from exc
+    if number < 0:
+        raise HTTPException(
+            status_code=422, detail={"error": "GFA_COST_INVALID", "message": f"{key} 不能为负数"}
+        )
+    return number
+
+
+def _prevalidate_facility_options(rows: list[dict[str, Any]], *, planned_sites: pd.DataFrame, bundle: Any) -> Any:
+    """按规范字段模型预校验选址属性（外键上下文取**计划写入后**的 sites，避免先写后失败）。"""
+    coerced, report = coerce_rows("site_facility_options", rows, apply_defaults=True)
+    if not report.blocking:
+        fk_report = validate_frame(
+            "site_facility_options",
+            coerced,
+            context={
+                "sites": planned_sites,
+                "products": bundle.products,
+                "transport_lanes": bundle.transport_lanes,
+                "production_lines": bundle.production_lines,
+            },
+        )
+        report.extend(
+            rebase_table_issues(
+                fk_report,
+                table_name="site_facility_options",
+                row_index_map=report.row_index_map,
+                drop_codes=ROW_LEVEL_CODES,
+            )
+        )
+    return report
+
+
+def _lane_gap_payload(plan: Any) -> dict[str, Any]:
+    """车道缺口显式报错块（不生成车道；``blocking_for_no_run`` 提示候选仓暂不可用于 NO 运行）。"""
+    missing = [dict(item) for item in plan.missing_lanes]
+    if not missing:
+        return {
+            "lanes_complete": True,
+            "error_code": None,
+            "message": "GFA 分配隐含的「候选仓 → 客户」车道均已登记",
+            "missing_lane_count": 0,
+            "missing_lanes": [],
+            "blocking_for_no_run": False,
+        }
+    return {
+        "lanes_complete": False,
+        "error_code": GFA_LANES_MISSING,
+        "message": (
+            f"ERROR[{GFA_LANES_MISSING}]：候选仓缺失 {len(missing)} 条「候选仓 → 客户」车道；"
+            "本入口绝不自动生成车道与费率，请按 missing_lanes 清单人工登记后重新确认输入版本。"
+        ),
+        "missing_lane_count": len(missing),
+        "missing_lanes": missing,
+        "blocking_for_no_run": True,
+    }
+
+
+def gfa_apply_body(
+    cfg: AppConfig,
+    payload: Mapping[str, Any],
+    *,
+    project_id: str,
+    scenario_id: str,
+) -> dict[str, Any]:
+    """GFA → NO 一键入口：候选站点与选址属性落库（不写车道、不覆盖已登记行）。
+
+    顺序：运行门禁（零绕过）→ 装载场景 → GFA 求解 → 计划构建 → 规范预校验 → 落库 →
+    回读门禁（落库后输入版本必然变化，需重新确认）。
+    """
+    dry_run = _as_bool(payload.get("dry_run"))
+
+    # 请求形状先校验（422）：与运行门禁无关的非法入参不应先撞门禁
+    gfa_cfg = _gfa_config(payload)
+    initial_cost = _gfa_cost(payload, "initial_cost")
+    closing_cost = _gfa_cost(payload, "closing_cost")
+    other_cost_per_day = _gfa_cost(payload, "other_cost_per_day")
+    site_timezones = payload.get("site_timezones")
+    if site_timezones is not None and not isinstance(site_timezones, Mapping):
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "GFA_SITE_TIMEZONES_INVALID", "message": "site_timezones 必须是 {站点: 时区} 映射"},
+        )
+
+    enforce_run_gate(cfg, project_id, scenario_id)
+
+    try:
+        bundle = load_bundle_from_db(cfg.project_db, project_id, scenario_id)
+    except Exception as exc:  # noqa: BLE001 - 统一按 404 归一
+        raise HTTPException(
+            status_code=404, detail={"error": "SCENARIO_NOT_FOUND", "message": str(exc)}
+        ) from exc
+    options_df = load_no_scenario_table(cfg.project_db, project_id, scenario_id, "site_facility_options")
+
+    routing_service = _make_routing_service(
+        cfg,
+        graphhopper_url=payload.get("graphhopper_url"),
+        osrm_url=payload.get("osrm_url"),
+    )
+    result = run_greenfield_analysis(bundle, config=gfa_cfg, routing_service=routing_service)
+
+    try:
+        plan = build_gfa_apply_plan(
+            {
+                "sites": bundle.sites,
+                "site_facility_options": options_df,
+                "transport_lanes": bundle.transport_lanes,
+            },
+            result.to_dict(),
+            site_timezone=payload.get("site_timezone"),
+            site_timezones=site_timezones,
+            initial_cost=initial_cost,
+            closing_cost=closing_cost,
+            other_cost_per_day=other_cost_per_day,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": "GFA_APPLY_INVALID", "message": str(exc)}
+        ) from exc
+
+    gfa_block = {
+        "mode": result.mode,
+        "solver_name": result.solver_name,
+        "solver_status": result.solver_status,
+        "routing_provider": result.routing_provider,
+        "elapsed_seconds": result.elapsed_seconds,
+        "summary": result.summary,
+        "facilities": result.facilities,
+        "notes": list(result.notes),
+    }
+
+    if plan.timezone_missing_site_ids:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "GFA_SITE_TIMEZONE_REQUIRED",
+                "message": (
+                    "候选站点缺少 timezone（规范必填字段），且无法从所服务客户继承；"
+                    "请显式提供 site_timezone 或 site_timezones 后重试"
+                ),
+                "site_ids": list(plan.timezone_missing_site_ids),
+                "plan": plan.as_dict(),
+            },
+        )
+
+    body: dict[str, Any] = {
+        "ok": True,
+        "project_id": project_id,
+        "scenario_id": scenario_id,
+        "dry_run": dry_run,
+        "applied": False,
+        "gfa": gfa_block,
+        "plan": plan.as_dict(),
+        "lane_gap": _lane_gap_payload(plan),
+        "writes": {},
+    }
+
+    if plan.new_sites.empty and plan.new_facility_options.empty:
+        body["note"] = "GFA 未产生新的候选站点（或候选均已登记），本次无需落库"
+        body["next_steps"] = ["如需新增候选仓，请调整 GFA 配置后重试"]
+        return body
+
+    # 写入前规范校验（任一表存在 ERROR 即整批拒绝，不写任何表）
+    if not plan.new_sites.empty:
+        pre_sites = update_scenario_table_in_db(
+            cfg.project_db,
+            project_id,
+            scenario_id,
+            "sites",
+            list(plan.sites_rows),
+            dry_run=True,
+            write_back_csv=False,
+        )
+        if not pre_sites.get("valid"):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "GFA_APPLY_VALIDATION_ERROR",
+                    "table": "sites",
+                    "message": "候选站点未通过规范校验，未写入任何表",
+                    "errors": pre_sites.get("errors"),
+                    "report": pre_sites.get("report"),
+                },
+            )
+    if not plan.new_facility_options.empty:
+        planned_sites = pd.DataFrame(list(plan.sites_rows)) if plan.sites_rows else bundle.sites
+        options_report = _prevalidate_facility_options(
+            list(plan.facility_option_rows), planned_sites=planned_sites, bundle=bundle
+        )
+        if options_report.blocking:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "GFA_APPLY_VALIDATION_ERROR",
+                    "table": "site_facility_options",
+                    "message": "选址属性未通过规范校验，未写入任何表",
+                    "errors": options_report.error_messages(),
+                    "report": report_payload(options_report),
+                },
+            )
+
+    if dry_run:
+        body["note"] = "dry_run：仅输出计划、待补车道清单与规范校验结果，未写入工程库"
+        body["next_steps"] = ["确认无误后以 dry_run=false 正式落库"]
+        return body
+
+    writes: dict[str, Any] = {}
+    if not plan.new_sites.empty:
+        saved_sites = update_scenario_table_in_db(
+            cfg.project_db,
+            project_id,
+            scenario_id,
+            "sites",
+            list(plan.sites_rows),
+            dry_run=False,
+            write_back_csv=False,
+        )
+        if not saved_sites.get("valid"):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "GFA_APPLY_VALIDATION_ERROR",
+                    "table": "sites",
+                    "message": "候选站点写入前校验未通过，未写入任何表",
+                    "errors": saved_sites.get("errors"),
+                    "report": saved_sites.get("report"),
+                },
+            )
+        writes["sites"] = saved_sites
+    if not plan.new_facility_options.empty:
+        saved_options = update_no_scenario_table_in_db(
+            cfg.project_db,
+            project_id,
+            scenario_id,
+            "site_facility_options",
+            list(plan.facility_option_rows),
+            dry_run=False,
+        )
+        if not saved_options.get("valid"):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "GFA_APPLY_VALIDATION_ERROR",
+                    "table": "site_facility_options",
+                    "message": "选址属性写入失败；sites 已落库，请核对后重试（幂等：已登记行不会被覆盖）",
+                    "partial_write": {"sites": bool(writes.get("sites"))},
+                    "errors": saved_options.get("errors"),
+                    "report": saved_options.get("report"),
+                },
+            )
+        writes["site_facility_options"] = saved_options
+
+    after = evaluate_run_gate(cfg.project_db, project_id, scenario_id)
+    body["applied"] = True
+    body["writes"] = writes
+    body["run_gate_after"] = after.to_dict()
+    body["requires_reconfirm"] = after.reason_code != "OK"
+    steps = [
+        "落库后输入版本已变化：请重新确认情景输入版本后再运行 NO（confirm_scenario_inputs）",
+    ]
+    if not plan.lanes_complete:
+        steps.insert(
+            0,
+            f"按 lane_gap.missing_lanes 人工补齐 {len(plan.missing_lanes)} 条车道（费率与车型须人工登记）",
+        )
+    body["next_steps"] = steps
+    return body
+
+
+@router.post("/gfa/apply")
+async def apply_gfa_candidates(
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """GFA 候选点一键写入候选站点与选址属性（不写车道；``dry_run=true`` 只出计划与待补清单）。"""
+    payload = await _read_optional_json(request)
+    project_id, scenario_id = _gfa_scope(payload)
+    return gfa_apply_body(cfg, payload, project_id=project_id, scenario_id=scenario_id)

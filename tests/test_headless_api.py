@@ -1,4 +1,5 @@
-"""Phase 3 / 3.2：``/api/v1/headless/*`` 真实接口端到端验收（6 组）+ 4.1-2 假设台账（1 组）。
+"""Phase 3 / 3.2：``/api/v1/headless/*`` 真实接口端到端验收（6 组）+ 4.1-2 假设台账（1 组）
++ 4.2-1 GFA 一键入口（1 组）。
 
 覆盖 3.2 验收门槛：
 
@@ -828,6 +829,8 @@ def test_existing_api_routes_untouched(api: _Api) -> None:
         f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}",
         f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}/confirm",
         f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}/evaluate-gap",
+        # 4.2-1 新增 1 条路由：GFA 候选点一键落库（只写 sites / site_facility_options，不写车道）
+        f"{HEADLESS_PREFIX}/gfa/apply",
     }
     assert all(path.startswith(HEADLESS_PREFIX) for path in headless_paths)
 
@@ -1028,3 +1031,43 @@ def test_batches_enforce_assumption_gate_when_provided(api: _Api) -> None:
 
     unknown = api.client.post(f"{HEADLESS_PREFIX}/batches", json={**body, "assumption_set_id": "AS-404"})
     assert unknown.status_code == 404
+
+
+# ---------------------------------------------------------------- 8 4.2-1 GFA 一键入口
+
+
+def test_gfa_apply_dry_run_then_write_and_run_gate(api: _Api) -> None:
+    """``/gfa/apply``：dry_run 只出计划与待补车道清单；正式落库写两张表且绝不写车道。"""
+    payload = {
+        "project_id": api.project_id,
+        "scenario_id": api.scenario_id,
+        "gfa": {"k_facilities": 1, "routing_mode": "haversine"},
+        "dry_run": True,
+    }
+    dry = api.client.post(f"{HEADLESS_PREFIX}/gfa/apply", json=payload)
+    assert dry.status_code == 200, dry.text
+    dry_body = dry.json()
+    assert dry_body["applied"] is False
+    assert dry_body["writes"] == {}
+    assert dry_body["plan"]["new_site_count"] >= 1
+    assert dry_body["lane_gap"]["lanes_complete"] is False
+    assert dry_body["lane_gap"]["error_code"] == "GFA_LANES_MISSING"
+    assert dry_body["lane_gap"]["missing_lane_count"] == len(dry_body["lane_gap"]["missing_lanes"])
+
+    applied = api.client.post(f"{HEADLESS_PREFIX}/gfa/apply", json={**payload, "dry_run": False})
+    assert applied.status_code == 200, applied.text
+    body = applied.json()
+    assert body["applied"] is True
+    assert set(body["writes"]) == {"sites", "site_facility_options"}
+    assert body["requires_reconfirm"] is True
+    assert body["run_gate_after"]["reason_code"] == "DATA_CHANGED"
+    assert body["lane_gap"]["blocking_for_no_run"] is True
+
+    # 落库后输入版本已变化：再次写入被运行门禁阻断（零绕过）
+    again = api.client.post(f"{HEADLESS_PREFIX}/gfa/apply", json={**payload, "dry_run": False})
+    assert again.status_code == 409
+
+    # 作用域缺失 → 422
+    missing = api.client.post(f"{HEADLESS_PREFIX}/gfa/apply", json={"gfa": {}})
+    assert missing.status_code == 422
+    assert missing.json()["detail"]["error"] == "SCOPE_REQUIRED"

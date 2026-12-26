@@ -485,6 +485,23 @@ class LocalBackend:
             )
         return self._guard(self._router.assumption_gap_body_stateless, payload)
 
+    # ------------------------------------------------------------------ 4.2-1 GFA 一键入口
+
+    def gfa_apply(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str,
+        scenario_id: str,
+    ) -> dict[str, Any]:
+        return self._guard(
+            self._router.gfa_apply_body,
+            self._cfg,
+            payload,
+            project_id=project_id,
+            scenario_id=scenario_id,
+        )
+
     # ------------------------------------------------------------------ 任务管理
 
     def job_status(self, job_id: str) -> dict[str, Any]:
@@ -676,6 +693,23 @@ class RemoteBackend:
             project_id=project_id,
             scenario_id=scenario_id,
             assumption_set_id=assumption_set_id,
+        )
+
+    # ------------------------------------------------------------------ 4.2-1 GFA 一键入口
+
+    def gfa_apply(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str,
+        scenario_id: str,
+    ) -> dict[str, Any]:
+        return self._guard(
+            self._client.apply_gfa,
+            payload,
+            project_id=project_id,
+            scenario_id=scenario_id,
+            dry_run=bool(payload.get("dry_run")),
         )
 
     def job_status(self, job_id: str) -> dict[str, Any]:
@@ -942,6 +976,43 @@ def _cmd_assumptions(args: argparse.Namespace, backend: Any) -> int:
     return EXIT_OK
 
 
+def _cmd_gfa(args: argparse.Namespace, backend: Any) -> int:
+    payload = _load_json_object(args.payload, what="GFA 入参") if args.payload else {}
+    if args.dry_run:
+        payload["dry_run"] = True
+    if args.routing_mode:
+        gfa_cfg = dict(payload.get("gfa") or {})
+        gfa_cfg["routing_mode"] = args.routing_mode
+        payload["gfa"] = gfa_cfg
+    if args.site_timezone:
+        payload["site_timezone"] = args.site_timezone
+
+    body = backend.gfa_apply(payload, project_id=args.project_id, scenario_id=args.scenario_id)
+    plan = body.get("plan") or {}
+    lane_gap = body.get("lane_gap") or {}
+    lines = [
+        f"[anylo] gfa apply：applied={body.get('applied')} dry_run={body.get('dry_run')}"
+        f" 新增候选站点={plan.get('new_site_count')} 选址属性={plan.get('new_facility_option_count')}"
+        f" routing={((body.get('gfa') or {}).get('routing_provider'))}",
+        f"  跳过已登记：sites={len(plan.get('skipped_site_ids') or ())}"
+        f" site_facility_options={len(plan.get('skipped_facility_option_site_ids') or ())}",
+    ]
+    for note in plan.get("notes") or ():
+        lines.append(f"  · {note}")
+    if not lane_gap.get("lanes_complete", True):
+        # 车道缺失：显式报错到 stderr（绝不自动生成车道）
+        print(f"[anylo] {lane_gap.get('message')}", file=sys.stderr)
+        for item in lane_gap.get("missing_lanes") or ():
+            lines.append(
+                f"  待补车道 {item.get('origin_site_id')} -> {item.get('dest_site_id')}"
+                f"（参考 {item.get('reference_distance_km')} km / {item.get('reference_transit_hours')} h）"
+            )
+    for step in body.get("next_steps") or ():
+        lines.append(f"  下一步：{step}")
+    _emit(body, as_json=args.json, lines=lines)
+    return EXIT_OK
+
+
 def _cmd_job(args: argparse.Namespace, backend: Any) -> int:
     action = args.action
     if action == "status":
@@ -1051,6 +1122,17 @@ def build_parser() -> argparse.ArgumentParser:
         p_action.add_argument("--scenario-id")
         p_action.add_argument("--assumption-set-id")
         p_action.set_defaults(func=_cmd_assumptions)
+
+    p_gfa = sub.add_parser("gfa", help="GFA 候选点一键写入 NO 候选站点与选址属性（4.2-1）")
+    gfa_sub = p_gfa.add_subparsers(dest="action", required=True)
+    p_gfa_apply = gfa_sub.add_parser("apply", parents=[common], help="运行 GFA 并把新增候选落库（不写车道）")
+    p_gfa_apply.add_argument("--project-id", required=True)
+    p_gfa_apply.add_argument("--scenario-id", required=True)
+    p_gfa_apply.add_argument("--payload", help="GFA 入参 JSON 文件（gfa / site_timezone / 费用等）")
+    p_gfa_apply.add_argument("--dry-run", action="store_true", help="只输出计划与待补车道清单，不写库")
+    p_gfa_apply.add_argument("--routing-mode", help="覆盖 GFA 路网模式（如 haversine 离线 / auto 真实路网）")
+    p_gfa_apply.add_argument("--site-timezone", help="候选站点 timezone（缺省按所服务客户继承）")
+    p_gfa_apply.set_defaults(func=_cmd_gfa)
 
     p_job = sub.add_parser("job", help="远端 / 本地任务管理")
     job_sub = p_job.add_subparsers(dest="action", required=True)

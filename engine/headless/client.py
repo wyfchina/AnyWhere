@@ -528,6 +528,26 @@ class AnyloHeadlessClient:
             )
         return self._json(self._request("POST", "/assumptions/evaluate-gap", json_body=body))
 
+    # ------------------------------------------------------------------ 4.2-1 GFA 一键入口
+
+    def apply_gfa(
+        self,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        project_id: str,
+        scenario_id: str,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """GFA 候选点一键写入候选站点与 ``site_facility_options``（不写车道）。
+
+        返回体含 ``plan``（新增行 / 跳过行 / timezone 来源）、``lane_gap``（待补车道显式报错
+        与清单）、``writes``（落库结果）与 ``requires_reconfirm``（落库后需重新确认输入版本）。
+        ``dry_run=True`` 只输出计划与规范校验结果，不写库。
+        """
+        body = {**dict(payload or {}), "project_id": project_id, "scenario_id": scenario_id}
+        body["dry_run"] = bool(dry_run)
+        return self._json(self._request("POST", "/gfa/apply", json_body=body))
+
     # ------------------------------------------------------------------ 任务生命周期
 
     def get_job(self, job_id: str) -> dict[str, Any]:

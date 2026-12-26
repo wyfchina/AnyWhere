@@ -1,0 +1,90 @@
+{
+  "routing_provider": "graphhopper",
+  "facilities": [
+    {
+      "facility_id": "GFA_OPT_1",
+      "label_zh": "上海重心仓 #1",
+      "source_type": "WEISZFELD_CENTROID",
+      "is_existing": false,
+      "latitude": 31.18012,
+      "longitude": 121.4197,
+      "nearest_hub_zh": "上海",
+      "nearest_hub_km": 7.59,
+      "customers_served": 1,
+      "demand_qty": 5200.0,
+      "demand_share_pct": 100.0,
+      "annual_tons": 52.0,
+      "avg_distance_km": 0.0,
+      "annual_transport_cost_cny": 0.0
+    }
+  ],
+  "notes": [],
+  "plan": {
+    "new_site_count": 1,
+    "new_facility_option_count": 1,
+    "new_sites": [
+      {
+        "site_id": "GFA_OPT_1",
+        "site_name": "上海重心仓 #1",
+        "site_type": "DC",
+        "latitude": 31.18012,
+        "longitude": 121.4197,
+        "timezone": "Asia/Shanghai"
+      }
+    ],
+    "new_facility_options": [
+      {
+        "site_id": "GFA_OPT_1",
+        "inclusion_type": "CONSIDER",
+        "initially_open": false,
+        "initial_cost": 0.0,
+        "closing_cost": 0.0,
+        "other_cost_per_day": 0.0
+      }
+    ],
+    "skipped_site_ids": [],
+    "skipped_facility_option_site_ids": [],
+    "timezone_sources": {
+      "GFA_OPT_1": "INHERITED_FROM_CUSTOMERS"
+    },
+    "timezone_missing_site_ids": [],
+    "notes": [
+      "GFA → NO-L2：现状仓 0 个按 initially_open=True 登记，新增候选站点 1 个按 initially_open=False 登记；全部设施的纳入类型默认为 CONSIDER，由 NO-L2 决定最终开闭。",
+      "新增候选站点还需在 transport_lanes 中补齐与需求站点之间的车道，本辅助函数不生成车道（避免臆造距离与费率）。",
+      "本计划只写候选站点与 site_facility_options（CONSIDER / initially_open=False），现状仓与既有行一律不改写。",
+      "待补车道 1 条：候选仓在补齐车道前不可用于 NO 运行（清单见 lane_gap.missing_lanes）。",
+      "上游（供应商 / 工厂 → 候选仓）车道不在 GFA 分配口径内，需人工另行确认。"
+    ]
+  },
+  "lane_gap": {
+    "lanes_complete": false,
+    "error_code": "GFA_LANES_MISSING",
+    "message": "ERROR[GFA_LANES_MISSING]：候选仓缺失 1 条「候选仓 → 客户」车道；本入口绝不自动生成车道与费率，请按 missing_lanes 清单人工登记后重新确认输入版本。",
+    "missing_lane_count": 1,
+    "missing_lanes": [
+      {
+        "origin_site_id": "GFA_OPT_1",
+        "dest_site_id": "CUST_01",
+        "reference_distance_km": 0.0,
+        "reference_transit_hours": 0.0,
+        "annual_tons": 52.0,
+        "fields_to_register": [
+          "lane_id",
+          "transport_mode",
+          "vehicle_type",
+          "rate_type",
+          "capacity_weight_kg",
+          "capacity_volume_m3",
+          "capacity_pallets",
+          "min_charge_cny",
+          "fixed_trip_cost_cny",
+          "rate_per_km_cny",
+          "rate_per_kg_cny",
+          "cutoff_time_hhmm"
+        ],
+        "note": "距离/时长为路网实测参考值，未写入 transport_lanes；费率、车型与截单时刻须人工登记"
+      }
+    ],
+    "blocking_for_no_run": true
+  }
+}

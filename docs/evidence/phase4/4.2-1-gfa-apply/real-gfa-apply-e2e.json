@@ -1,0 +1,170 @@
+{
+  "base": "C:\\Users\\吴一帆\\AppData\\Local\\Temp\\anylo_gfa421_oxsxkce_",
+  "project_id": "bm_t1_single_chain",
+  "scenario_id": "BM_T1_Baseline",
+  "routing_provider": "graphhopper",
+  "gfa_summary": {
+    "mode": "fixed_k",
+    "facilities_count": 1,
+    "new_facilities_count": 1,
+    "existing_facilities_kept": 0,
+    "total_annual_demand_qty": 5200.0,
+    "total_annual_tons": 52.0,
+    "weighted_avg_distance_km": 0.0,
+    "weighted_avg_transit_hours": 0.0,
+    "annual_transport_cost_cny": 0.0,
+    "annual_facility_cost_cny": 1200000.0,
+    "total_annual_cost_cny": 1200000.0,
+    "coverage_8h_pct": 100.0,
+    "candidate_pool_size": 8,
+    "solver_name": "GUROBI",
+    "routing_provider": "graphhopper"
+  },
+  "new_sites": [
+    "GFA_OPT_1"
+  ],
+  "lane_gap": {
+    "error_code": "GFA_LANES_MISSING",
+    "missing_lane_count": 1,
+    "missing_lanes": [
+      {
+        "origin_site_id": "GFA_OPT_1",
+        "dest_site_id": "CUST_01",
+        "reference_distance_km": 0.0,
+        "reference_transit_hours": 0.0,
+        "annual_tons": 52.0,
+        "fields_to_register": [
+          "lane_id",
+          "transport_mode",
+          "vehicle_type",
+          "rate_type",
+          "capacity_weight_kg",
+          "capacity_volume_m3",
+          "capacity_pallets",
+          "min_charge_cny",
+          "fixed_trip_cost_cny",
+          "rate_per_km_cny",
+          "rate_per_kg_cny",
+          "cutoff_time_hhmm"
+        ],
+        "note": "距离/时长为路网实测参考值，未写入 transport_lanes；费率、车型与截单时刻须人工登记"
+      }
+    ]
+  },
+  "requires_reconfirm": true,
+  "run_gate_after_apply": "DATA_CHANGED",
+  "upstream_lane_details": [
+    {
+      "origin_site_id": "PLT_01",
+      "dest_site_id": "GFA_OPT_1",
+      "distance_km": 88.541,
+      "transit_hours": 1.133,
+      "routing_provider": "graphhopper"
+    }
+  ],
+  "upstream_lanes_registered": 1,
+  "routing_status": {
+    "active_provider": "graphhopper",
+    "providers": [
+      {
+        "id": "graphhopper",
+        "label_zh": "GraphHopper + OSM 真实路网",
+        "available": true,
+        "base_url": "http://127.0.0.1:8989",
+        "profiles": [
+          "car",
+          "truck"
+        ],
+        "reason": "就绪"
+      },
+      {
+        "id": "osrm",
+        "label_zh": "OSRM 公路路网引擎",
+        "available": false,
+        "base_url": "http://127.0.0.1:5000",
+        "profiles": [],
+        "reason": "未连接 (ConnectTimeout)"
+      },
+      {
+        "id": "haversine",
+        "label_zh": "球面距×曲折系数（离线内置兜底）",
+        "available": true,
+        "base_url": null,
+        "profiles": [
+          "truck",
+          "van",
+          "car"
+        ],
+        "reason": "就绪（无需外部容器，按 1.25 曲折系数估算）"
+      }
+    ],
+    "cache_entries": 9,
+    "cache_db_path": "C:\\Users\\吴一帆\\AppData\\Local\\Temp\\anylo_gfa421_oxsxkce_\\routing_cache.sqlite"
+  },
+  "lanes_saved": {
+    "valid": true,
+    "row_count": 5
+  },
+  "shift_tiers": {
+    "valid": true,
+    "rows": 1
+  },
+  "confirm_after_lanes": {
+    "passed": true,
+    "reason": "OK"
+  },
+  "cli_returncode": 0,
+  "batch_progress": {
+    "total": 1,
+    "by_status": {
+      "SUCCEEDED": 1
+    },
+    "succeeded": 1
+  },
+  "items": [
+    {
+      "job_id": "JOB_f3a9cc7ad6bc416c",
+      "status": "SUCCEEDED",
+      "error_code": null,
+      "error_message": null
+    }
+  ],
+  "comparison": [
+    {
+      "job_id": "JOB_f3a9cc7ad6bc416c",
+      "solve_status": "OPTIMAL",
+      "objective_total": 51152.327999999994,
+      "service_level": 1.0
+    }
+  ],
+  "candidate_site_appears_in_tables": [
+    "tables/flows.csv",
+    "tables/inventory.csv",
+    "tables/operating_sites.csv",
+    "tables/other_costs.csv",
+    "tables/site_state.csv",
+    "tables/tight_bounds.csv"
+  ],
+  "result_tables": [
+    "tables/assets_constraints.csv",
+    "tables/capacity_tiers.csv",
+    "tables/demand.csv",
+    "tables/flows.csv",
+    "tables/inventory.csv",
+    "tables/operating_sites.csv",
+    "tables/other_costs.csv",
+    "tables/production.csv",
+    "tables/production_load.csv",
+    "tables/purchase.csv",
+    "tables/relaxations.csv",
+    "tables/site_state.csv",
+    "tables/stability.csv",
+    "tables/subcontract.csv",
+    "tables/supply.csv",
+    "tables/tight_bounds.csv",
+    "tables/tightener_notes.csv",
+    "tables/transport_load.csv",
+    "tables/warehouse_load.csv"
+  ],
+  "final_gate": "OK"
+}

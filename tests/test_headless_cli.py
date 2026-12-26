@@ -408,3 +408,43 @@ def test_cli_assumptions_validate_put_confirm_and_gap(case_dir: Path, tmp_path: 
     )
     assert stale.returncode == 3, stale.stdout + stale.stderr
     assert json.loads(stale.stderr)["detail"]["reason_code"] == "DATA_CHANGED"
+
+
+# ---------------------------------------------------------------- 7 4.2-1 GFA 一键入口
+
+
+def test_cli_gfa_apply_dry_run_then_write(case_dir: Path, tmp_path: Path) -> None:
+    """``gfa apply``：dry_run 只出计划；正式落库写两张表、车道缺失显式报错到 stderr。"""
+    cfg, project_id, scenario_id = prepare_project(case_dir, tmp_path)
+    runs = Path(cfg.runs_dir)
+    env = {
+        "ANYLO_PROJECT_DB": str(cfg.project_db),
+        "ANYLO_CASES_DIR": str(cfg.cases_dir),
+        "ANYLO_ROUTING_CACHE_DB": str(tmp_path / "routing_cache.sqlite"),
+    }
+    scope = [
+        "--project-id",
+        project_id,
+        "--scenario-id",
+        scenario_id,
+        "--routing-mode",
+        "haversine",
+    ]
+
+    dry = _run_cli(["gfa", "apply", *scope, "--dry-run", "--json"], runs_dir=runs, extra_env=env)
+    body = _json_stdout(dry)
+    assert body["applied"] is False
+    assert body["plan"]["new_site_count"] >= 1
+    assert body["lane_gap"]["error_code"] == "GFA_LANES_MISSING"
+
+    applied_proc = _run_cli(["gfa", "apply", *scope, "--json"], runs_dir=runs, extra_env=env)
+    body = _json_stdout(applied_proc)
+    assert body["applied"] is True
+    assert set(body["writes"]) == {"sites", "site_facility_options"}
+    assert body["requires_reconfirm"] is True
+    # 车道缺失：显式报错到 stderr（绝不自动生成车道）
+    assert "GFA_LANES_MISSING" in applied_proc.stderr
+
+    # 落库后输入版本变化 → 再次写入被运行门禁阻断
+    blocked = _run_cli(["gfa", "apply", *scope, "--json"], runs_dir=runs, extra_env=env)
+    assert blocked.returncode == 3, blocked.stdout + blocked.stderr

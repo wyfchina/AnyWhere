@@ -530,3 +530,37 @@ def test_sdk_batch_blocks_unconfirmed_assumption_set(server: _Server) -> None:
             )
         assert excinfo.value.status_code == 409
         assert excinfo.value.reason_code == "NOT_CONFIRMED"
+
+
+# ---------------------------------------------------------------- 8 4.2-1 GFA 一键入口
+
+
+def test_sdk_apply_gfa_dry_run_then_write(server: _Server) -> None:
+    """``apply_gfa``：dry_run 只出计划与待补车道清单；正式落库写两张表且不写车道。"""
+    gfa_payload = {"gfa": {"k_facilities": 1, "routing_mode": "haversine"}}
+    with _client(server) as client:
+        dry = client.apply_gfa(
+            gfa_payload,
+            project_id=server.project_id,
+            scenario_id=server.scenario_id,
+            dry_run=True,
+        )
+        assert dry["applied"] is False
+        assert dry["plan"]["new_site_count"] >= 1
+        assert dry["lane_gap"]["error_code"] == "GFA_LANES_MISSING"
+
+        applied = client.apply_gfa(
+            gfa_payload, project_id=server.project_id, scenario_id=server.scenario_id
+        )
+        assert applied["applied"] is True
+        assert set(applied["writes"]) == {"sites", "site_facility_options"}
+        assert applied["requires_reconfirm"] is True
+        assert applied["run_gate_after"]["reason_code"] == "DATA_CHANGED"
+        assert applied["lane_gap"]["blocking_for_no_run"] is True
+
+        # 落库后输入版本变化：再次写入被运行门禁阻断（零绕过）
+        with pytest.raises(AnyloGateBlockedError) as blocked:
+            client.apply_gfa(
+                gfa_payload, project_id=server.project_id, scenario_id=server.scenario_id
+            )
+        assert blocked.value.status_code == 409

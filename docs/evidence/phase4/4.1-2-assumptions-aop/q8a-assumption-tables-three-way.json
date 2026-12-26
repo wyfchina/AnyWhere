@@ -1,0 +1,151 @@
+{
+  "generated_at": "2026-12-26T04:10:32.142306+00:00",
+  "source_db": "output/project.sqlite",
+  "source_fingerprint_before": {
+    "sha256": "57005a9906e52374f50d37458dd9382b3cf1693638fcfb1c2910c604fa633bf4",
+    "size_bytes": 35422208,
+    "mtime": "2026-12-25T01:46:23.913292+00:00"
+  },
+  "new_tables": [
+    "business_assumption_sets",
+    "business_assumptions",
+    "aop_targets",
+    "assumption_set_confirmations"
+  ],
+  "baseline_table_count": 39,
+  "baseline_new_tables_present": [],
+  "upgrade": {
+    "added_tables": [
+      "aop_targets",
+      "assets_constraints",
+      "assumption_set_confirmations",
+      "business_assumption_sets",
+      "business_assumptions",
+      "facility_capacity_tiers",
+      "headless_batch_items",
+      "headless_batches",
+      "headless_jobs",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "assumption_tables_added": [
+      "business_assumption_sets",
+      "business_assumptions",
+      "aop_targets",
+      "assumption_set_confirmations"
+    ],
+    "other_orm_tables_added": [
+      "assets_constraints",
+      "facility_capacity_tiers",
+      "headless_batch_items",
+      "headless_batches",
+      "headless_jobs",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "existing_table_diff": {},
+    "table_count_after": 57
+  },
+  "round_trip": {
+    "saved": {
+      "project_id": "P_Q8A",
+      "scenario_id": "BASE",
+      "assumption_set_id": "AS_Q8A",
+      "assumptions": 1,
+      "aop_targets": 2
+    },
+    "loaded_assumptions": 1,
+    "loaded_aop_targets": 2,
+    "pending": {
+      "reason_code": "NOT_CONFIRMED",
+      "status_code": 409
+    },
+    "confirmed": {
+      "reason_code": "OK",
+      "status_code": 200,
+      "version_hash": "43691d0e4081aa62d5366354a7f83c42cd95c463b9a80dd370ab00663d1439c6"
+    },
+    "after_confirm": {
+      "reason_code": "OK",
+      "status_code": 200
+    },
+    "after_modify": {
+      "reason_code": "DATA_CHANGED",
+      "status_code": 409
+    },
+    "confirmation_row_present": true,
+    "existing_table_diff_after_write": {}
+  },
+  "rollback": {
+    "dropped_tables": [
+      "aop_targets",
+      "assets_constraints",
+      "assumption_set_confirmations",
+      "business_assumption_sets",
+      "business_assumptions",
+      "facility_capacity_tiers",
+      "headless_batch_items",
+      "headless_batches",
+      "headless_jobs",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "diff_vs_baseline": {},
+    "identical_to_baseline": true,
+    "table_count": 39
+  },
+  "rebuild": {
+    "added_tables": [
+      "aop_targets",
+      "assets_constraints",
+      "assumption_set_confirmations",
+      "business_assumption_sets",
+      "business_assumptions",
+      "facility_capacity_tiers",
+      "headless_batch_items",
+      "headless_batches",
+      "headless_jobs",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "existing_table_diff": {},
+    "table_count_after": 57,
+    "new_tables_empty": true
+  },
+  "source_fingerprint_after": {
+    "sha256": "57005a9906e52374f50d37458dd9382b3cf1693638fcfb1c2910c604fa633bf4",
+    "size_bytes": 35422208,
+    "mtime": "2026-12-25T01:46:23.913292+00:00"
+  },
+  "source_untouched": true,
+  "failures": [],
+  "passed": true
+}

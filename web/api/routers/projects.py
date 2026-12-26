@@ -591,6 +591,10 @@ def get_scenario_tables_summary(
             # 库存策略配置四表已在库中建表，只是尚未纳入工坊（写入接口与界面见 C3-3b）；
             # 既不计入库表清单，也不能报成「已登记但未建库表」
             continue
+        if name in registry.BUSINESS_ASSUMPTION_TABLE_NAMES:
+            # Phase 4 / 4.1-2 商业假设台账三表：已建库表，但只经 /api/v1/headless/assumptions/*
+            # 写入与确认（不纳入数据工坊），因此同样不计入「已登记但未建库表」
+            continue
         tables.append(
             {
                 "table_name": name,

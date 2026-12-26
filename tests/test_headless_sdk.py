@@ -390,3 +390,143 @@ def test_sdk_json_dump_of_manifest_is_serializable(server: _Server, case_dir: Pa
     with _client(server) as client:
         body = client.validate(case_path=case_dir)
         assert json.loads(json.dumps(body, ensure_ascii=False))["ok"] is True
+
+
+# ---------------------------------------------------------------- 7 4.1-2 假设台账
+
+_SDK_PLANS: list[dict[str, Any]] = [
+    {
+        "plan_id": "P1",
+        "label": "基准方案",
+        "revenue_cny": 1000.0,
+        "gross_profit_cny": 180.0,
+        "working_capital_cny": 300.0,
+        "otif_p10": 0.82,
+        "kpi_publishable": True,
+    },
+    {
+        "plan_id": "P2",
+        "label": "方案二",
+        "revenue_cny": 1000.0,
+        "gross_profit_cny": 150.0,
+        "working_capital_cny": 240.0,
+        "otif_p10": 0.88,
+        "kpi_publishable": True,
+    },
+]
+
+
+def _sdk_assumption_payload(server: _Server, assumption_set_id: str = "AS-1") -> dict[str, Any]:
+    return {
+        "assumption_set": {
+            "project_id": server.project_id,
+            "scenario_id": server.scenario_id,
+            "assumption_set_id": assumption_set_id,
+            "name": "SDK 假设集",
+        },
+        "assumptions": [
+            {
+                "assumption_set_id": assumption_set_id,
+                "assumption_type": "RAW_MATERIAL_PRICE",
+                "scope": "GLOBAL",
+                "target_id": "*",
+                "multiplier": 1.15,
+            }
+        ],
+        "aop_targets": [
+            {"assumption_set_id": assumption_set_id, "metric": "revenue_cny", "target_value": 1000.0},
+            {"assumption_set_id": assumption_set_id, "metric": "gross_profit_cny", "target_value": 200.0},
+        ],
+    }
+
+
+def test_sdk_assumption_set_lifecycle_and_gate(server: _Server) -> None:
+    """SDK：无状态校验 → 落库 → 未确认 409 → 确认 → 正式缺口 → 确认后修改 409。"""
+    payload = _sdk_assumption_payload(server)
+    gap_payload: dict[str, Any] = {"plans": _SDK_PLANS, "baseline_plan_id": "P1"}
+
+    with _client(server) as client:
+        validated = client.validate_assumption_set(payload)
+        assert validated["assumption_set_confirmed"] is False
+        assert validated["version_hash"]
+
+        put = client.put_assumption_set(
+            "AS-1",
+            payload,
+            project_id=server.project_id,
+            scenario_id=server.scenario_id,
+        )
+        assert put["gate"]["reason_code"] == "NOT_CONFIRMED"
+
+        with pytest.raises(AnyloGateBlockedError) as pending:
+            client.evaluate_financial_gap(
+                gap_payload,
+                project_id=server.project_id,
+                scenario_id=server.scenario_id,
+                assumption_set_id="AS-1",
+            )
+        assert pending.value.status_code == 409
+        assert pending.value.reason_code == "NOT_CONFIRMED"
+
+        confirmed = client.confirm_assumption_set(
+            "AS-1", project_id=server.project_id, scenario_id=server.scenario_id
+        )
+        assert confirmed["gate"]["passed"] is True
+
+        gap = client.evaluate_financial_gap(
+            gap_payload,
+            project_id=server.project_id,
+            scenario_id=server.scenario_id,
+            assumption_set_id="AS-1",
+        )
+        assert gap["assumption_set_confirmed"] is True
+        assert {card["plan_id"] for card in gap["cards"]} == {"P1", "P2"}
+
+        detail = client.get_assumption_set(
+            "AS-1", project_id=server.project_id, scenario_id=server.scenario_id
+        )
+        assert detail["frames"]["aop_targets"]
+
+        stateless = client.evaluate_financial_gap({**payload, **gap_payload})
+        assert stateless["assumption_set_confirmed"] is False
+
+        changed = _sdk_assumption_payload(server)
+        changed["assumptions"][0]["multiplier"] = 1.4
+        client.put_assumption_set(
+            "AS-1",
+            changed,
+            project_id=server.project_id,
+            scenario_id=server.scenario_id,
+        )
+        with pytest.raises(AnyloGateBlockedError) as stale:
+            client.evaluate_financial_gap(
+                gap_payload,
+                project_id=server.project_id,
+                scenario_id=server.scenario_id,
+                assumption_set_id="AS-1",
+            )
+        assert stale.value.status_code == 409
+        assert stale.value.reason_code == "DATA_CHANGED"
+
+
+def test_sdk_batch_blocks_unconfirmed_assumption_set(server: _Server) -> None:
+    """``create_batch`` 提供 ``assumption_set_id`` 时同样受确认门禁约束（无绕过）。"""
+    payload = _sdk_assumption_payload(server, "AS-BATCH")
+    with _client(server) as client:
+        client.put_assumption_set(
+            "AS-BATCH",
+            payload,
+            project_id=server.project_id,
+            scenario_id=server.scenario_id,
+        )
+        with pytest.raises(AnyloGateBlockedError) as excinfo:
+            client.create_batch(
+                project_id=server.project_id,
+                scenario_id=server.scenario_id,
+                level="L0",
+                config=SOLVE_CONFIG,
+                matrix={"demand_multiplier": [1.0]},
+                assumption_set_id="AS-BATCH",
+            )
+        assert excinfo.value.status_code == 409
+        assert excinfo.value.reason_code == "NOT_CONFIRMED"

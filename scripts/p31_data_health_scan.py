@@ -105,8 +105,11 @@ def check_conditional_rules(table: str, df: pd.DataFrame, source: str) -> list[d
             num = _to_float(then_val)
             if num is None:
                 continue
-            violated = (cr.then_gt is not None and num <= cr.then_gt) or (
-                cr.then_ge is not None and num < cr.then_ge
+            violated = (
+                (cr.then_gt is not None and num <= cr.then_gt)
+                or (cr.then_ge is not None and num < cr.then_ge)
+                or (cr.then_le is not None and num > cr.then_le)
+                or (cr.then_lt is not None and num >= cr.then_lt)
             )
             if not violated:
                 continue

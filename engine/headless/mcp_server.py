@@ -9,9 +9,11 @@
 
 * 协议方法：``initialize`` / ``notifications/initialized`` / ``ping`` / ``tools/list`` /
   ``tools/call``（未实现方法返回 JSON-RPC ``-32601``）；
-* **严格只暴露 4 个确定性只读 / 计算型工具**：
-  ``validate_network`` / ``run_no_scenario`` / ``diagnose_infeasibility`` / ``stress_test_des``；
-  **不暴露任何修改或删除工程库主数据的写工具**（见 :func:`assert_read_only_tools`）；
+* **严格只暴露 6 个确定性只读 / 计算型工具**：
+  ``validate_network`` / ``run_no_scenario`` / ``diagnose_infeasibility`` / ``stress_test_des``
+  （3.3）与 ``validate_assumption_set`` / ``evaluate_financial_gap``（4.1-2）；
+  **不暴露任何修改或删除工程库主数据的写工具**（见 :func:`assert_read_only_tools`）——
+  假设集的落库与确认只经 Headless REST / CLI / SDK，不经 MCP；
 * 计算全部复用 3.1/3.2 底座与硬门禁（本地直连协调器，或指向运行中的 Headless Server），
   不绕过零 ``ERROR`` 门禁 / P3.3 运行硬门禁；
 * 协议通道保护：进程内 ``stdout`` 改道 ``stderr``，仅 JSON-RPC 响应写入原始 ``stdout``。
@@ -37,7 +39,7 @@ from engine.headless.cli import (
 PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS = frozenset({"2024-11-05", "2025-03-26", "2025-06-18"})
 SERVER_NAME = "anylo-headless"
-SERVER_VERSION = "3.3.0"
+SERVER_VERSION = "4.1.2"
 
 #: 严禁暴露的写操作工具名关键字（自检用）
 WRITE_TOOL_KEYWORDS: tuple[str, ...] = (
@@ -165,6 +167,57 @@ TOOLS: list[dict[str, Any]] = [
                 },
             },
             "required": ["case_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "validate_assumption_set",
+        "title": "校验商业假设集",
+        "description": (
+            "按 schema_registry 统一规则校验商业假设集载荷（假设集头 / 假设明细 / AOP 目标），"
+            "返回单元格级 ValidationReport 与确定性版本哈希。"
+            "只读：不写工程库、不要求确认，输出显式标注 assumption_set_confirmed = false。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "payload": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "description": "假设集载荷：assumption_set / assumptions / aop_targets（记录列表）",
+                    "additionalProperties": True,
+                }
+            },
+            "required": ["payload"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "evaluate_financial_gap",
+        "title": "评估 AOP 缺口与权衡卡",
+        "description": (
+            "对 1..N 套已解方案评估 AOP 缺口，输出缺口瀑布与权衡卡（经营状态 / gap_publishable / "
+            "行动建议）。只计算：不修改工程库主数据，也不改写 NoPlanResult.kpi_publishable。"
+            "给出 assumption_set_id 时走有状态门禁（版本哈希 + 确认状态，未确认 / 确认后被改即阻断）；"
+            "缺省为无状态沙盘，输出标注 assumption_set_confirmed = false。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "payload": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "description": (
+                        "缺口评估入参：plans（方案财务口径列表）+ 可选 baseline_plan_id / "
+                        "on_track_tolerance / at_risk_tolerance；无状态模式还需带假设集载荷（含 aop_targets）"
+                    ),
+                    "additionalProperties": True,
+                },
+                "project_id": {"type": "string", "description": "有状态模式：工程 ID"},
+                "scenario_id": {"type": "string", "description": "有状态模式：情景 ID"},
+                "assumption_set_id": {"type": "string", "description": "有状态模式：假设集 ID"},
+            },
+            "required": ["payload"],
             "additionalProperties": False,
         },
     },
@@ -347,11 +400,55 @@ def _tool_stress_test_des(arguments: Mapping[str, Any], backend: Any) -> dict[st
     }
 
 
+def _require_payload(arguments: Mapping[str, Any]) -> dict[str, Any]:
+    value = arguments.get("payload")
+    if not isinstance(value, Mapping) or not value:
+        raise JsonRpcError(-32602, "payload 必须是非空对象")
+    return dict(value)
+
+
+def _optional_text(arguments: Mapping[str, Any], key: str) -> str | None:
+    value = arguments.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise JsonRpcError(-32602, f"{key} 必须是非空字符串")
+    return value.strip()
+
+
+def _tool_validate_assumption_set(arguments: Mapping[str, Any], backend: Any) -> dict[str, Any]:
+    _reject_unknown(arguments, "validate_assumption_set")
+    body = backend.assumptions_validate(_require_payload(arguments))
+    report = body.get("report") or {}
+    return {
+        "ok": True,
+        "counts": report.get("counts"),
+        "blocking": report.get("blocking"),
+        "issues": report.get("issues") or [],
+        "version_hash": body.get("version_hash"),
+        "assumption_set_confirmed": body.get("assumption_set_confirmed"),
+        "note": body.get("note"),
+    }
+
+
+def _tool_evaluate_financial_gap(arguments: Mapping[str, Any], backend: Any) -> dict[str, Any]:
+    _reject_unknown(arguments, "evaluate_financial_gap")
+    body = backend.assumptions_evaluate_gap(
+        _require_payload(arguments),
+        project_id=_optional_text(arguments, "project_id"),
+        scenario_id=_optional_text(arguments, "scenario_id"),
+        assumption_set_id=_optional_text(arguments, "assumption_set_id"),
+    )
+    return {"ok": True, **dict(body)}
+
+
 TOOL_HANDLERS = {
     "validate_network": _tool_validate_network,
     "run_no_scenario": _tool_run_no_scenario,
     "diagnose_infeasibility": _tool_diagnose_infeasibility,
     "stress_test_des": _tool_stress_test_des,
+    "validate_assumption_set": _tool_validate_assumption_set,
+    "evaluate_financial_gap": _tool_evaluate_financial_gap,
 }
 
 
@@ -426,8 +523,9 @@ def handle_message(message: Mapping[str, Any], backend_factory: Any) -> dict[str
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                     "instructions": (
-                        "Anylo Headless MCP：只提供 4 个只读 / 计算型工具"
-                        "（validate_network / run_no_scenario / diagnose_infeasibility / stress_test_des），"
+                        "Anylo Headless MCP：只提供 6 个只读 / 计算型工具"
+                        "（validate_network / run_no_scenario / diagnose_infeasibility / stress_test_des"
+                        " / validate_assumption_set / evaluate_financial_gap），"
                         "不提供任何修改工程库主数据的工具。"
                     ),
                 },

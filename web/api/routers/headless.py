@@ -17,7 +17,11 @@
 * **``/batches`` 前置 P3.3 运行硬门禁**：基准情景必须先通过 ``enforce_run_gate``；
 * **有状态批跑**：变体（需求乘子 / 关税乘子 / 候选站点三态）逐个展开为独立子任务，
   由协调器按并发上限调度独立子进程执行；
-* **Webhook**：终态回调地址在提交时登记，投递结果独立留痕，**失败绝不改写任务状态**。
+* **Webhook**：终态回调地址在提交时登记，投递结果独立留痕，**失败绝不改写任务状态**；
+* **Phase 4 / 4.1-2 假设台账**：``/assumptions/*`` 提供假设集校验 / 落库 / 确认 / 缺口评估；
+  字段规则唯一来源是 ``engine/schema_registry.py``（经 ``engine.validation_service`` 执行），
+  有状态正式使用强制「版本哈希 + 确认状态」（``409 NOT_CONFIRMED`` / ``409 DATA_CHANGED``，
+  无绕过开关），无状态沙盘输出显式标注 ``assumption_set_confirmed = false``。
 """
 
 from __future__ import annotations
@@ -33,6 +37,15 @@ import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
+from engine.assumption_gate import (
+    AssumptionPayloadError,
+    aop_target_from_frame,
+    compute_assumption_set_hash,
+    confirm_assumption_set,
+    evaluate_assumption_gate,
+    load_assumption_frames,
+    normalize_assumption_frames,
+)
 from engine.des.contracts import DesConfig
 from engine.headless.auth import ApiTokenPolicy, AuthDecision
 from engine.headless.coordinator import HeadlessJobCoordinator
@@ -49,8 +62,13 @@ from engine.headless.jobs import NO_LEVELS
 from engine.headless.manifest import MANIFEST_FILENAME, RESULT_FILENAME
 from engine.headless.validation import report_payload, validate_case_inputs
 from engine.headless.webhook import WebhookNotifier, validate_webhook_url
+from engine.no.postprocess.financial_gap import PlanFinancials, evaluate_financial_gap
 from engine.scenario_loader import load_case_scenario
-from engine.storage.repository import HEADLESS_TERMINAL_STATUSES, list_headless_batch_items
+from engine.storage.repository import (
+    HEADLESS_TERMINAL_STATUSES,
+    list_headless_batch_items,
+    save_business_assumption_set,
+)
 from web.api.config import AppConfig
 from web.api.deps import get_app_config
 from web.api.run_gate import enforce_run_gate
@@ -623,6 +641,18 @@ async def create_batch(
     # P3.3 运行硬门禁：ERROR / csv_sync_pending / 未确认 / DATA_CHANGED 一律 409/422 拒绝
     enforce_run_gate(cfg, project_id, scenario_id)
 
+    # 4.1-2 假设集门禁（可选）：一旦提供 assumption_set_id 即强制校验版本哈希 + 确认状态，
+    # 无任何绕过开关；缺省时行为与既有契约完全一致。
+    assumption_set_id = str(payload.get("assumption_set_id") or "").strip()
+    if assumption_set_id:
+        try:
+            decision = evaluate_assumption_gate(
+                cfg.project_db, project_id, scenario_id, assumption_set_id
+            )
+        except KeyError as exc:
+            raise _not_found(project_id, scenario_id, assumption_set_id) from exc
+        _raise_assumption_gate(decision)
+
     timeout_seconds = payload.get("timeout_seconds")
     max_threads = payload.get("max_threads")
     include_paths = _as_bool(payload.get("include_paths"))
@@ -987,3 +1017,406 @@ async def des_stress_test(
     if str(final["status"]) != "SUCCEEDED":
         return JSONResponse(status_code=409, content={"error": f"JOB_{final['status']}", **body})
     return body
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 / 4.1-2：商业假设台账 + AOP 目标 + 确认门禁
+# ---------------------------------------------------------------------------
+
+#: 方案财务字段（无状态缺口评估的显式入参；未知字段 fail-closed）
+_PLAN_NUMERIC_FIELDS: tuple[str, ...] = (
+    "revenue_cny",
+    "gross_profit_cny",
+    "working_capital_cny",
+    "working_capital_cost_cny",
+    "otif_p10",
+    "otif_p50",
+    "otif_p90",
+    "ttr_p90_days",
+)
+_PLAN_FIELDS: tuple[str, ...] = (
+    "plan_id",
+    "label",
+    *_PLAN_NUMERIC_FIELDS,
+    "cost_structure",
+    "caliber_gaps",
+    "kpi_publishable",
+    "kpi_gate_reason",
+    "notes",
+)
+
+
+async def _read_optional_json(request: Request) -> dict[str, Any]:
+    """读取「JSON 体（可缺省）+ 查询串」合并后的载荷。"""
+    params = {key: value for key, value in request.query_params.items()}
+    content_type = (request.headers.get("content-type") or "").lower()
+    if not content_type.startswith("application/json"):
+        return params
+    raw = await request.body()
+    if not raw.strip():
+        return params
+    try:
+        body = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=400, detail={"error": "BAD_JSON", "message": str(exc)}
+        ) from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail={"error": "BAD_JSON", "message": "请求体必须是 JSON 对象"})
+    return {**params, **body}
+
+
+def _assumption_scope(payload: Mapping[str, Any]) -> tuple[str, str]:
+    project_id = str(payload.get("project_id") or "").strip()
+    scenario_id = str(payload.get("scenario_id") or "").strip()
+    if not project_id or not scenario_id:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "BAD_REQUEST", "message": "需提供 project_id 与 scenario_id"},
+        )
+    return project_id, scenario_id
+
+
+def _normalize_or_422(payload: Mapping[str, Any]) -> tuple[dict[str, pd.DataFrame], Any]:
+    """按 registry 统一校验假设集载荷；存在 ``ERROR`` 一律 ``422``（无绕过参数）。"""
+    try:
+        frames, report = normalize_assumption_frames(payload)
+    except AssumptionPayloadError as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": "ASSUMPTION_PAYLOAD_INVALID", "message": str(exc)}
+        ) from exc
+    if report.blocking:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "VALIDATION_ERROR",
+                "message": (
+                    f"假设集存在 {len(report.errors)} 个 ERROR，按零 ERROR 硬门禁拒绝"
+                    "（请求体中的任何额外字段都不参与判定）"
+                ),
+                "report": report_payload(report),
+            },
+        )
+    return frames, report
+
+
+def _frames_payload(frames: Mapping[str, pd.DataFrame]) -> dict[str, list[dict[str, Any]]]:
+    return {
+        "assumption_set": frames["business_assumption_sets"].to_dict(orient="records"),
+        "assumptions": frames["business_assumptions"].to_dict(orient="records"),
+        "aop_targets": frames["aop_targets"].to_dict(orient="records"),
+    }
+
+
+def _raise_assumption_gate(decision: Any) -> None:
+    """把门禁判定转成 HTTP 错误（``409 NOT_CONFIRMED`` / ``409 DATA_CHANGED`` / ``422``）。"""
+    if not decision.passed:
+        raise HTTPException(status_code=decision.status_code, detail=decision.to_dict())
+
+
+def _not_found(project_id: str, scenario_id: str, assumption_set_id: str) -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail={
+            "error": "ASSUMPTION_SET_NOT_FOUND",
+            "project_id": project_id,
+            "scenario_id": scenario_id,
+            "assumption_set_id": assumption_set_id,
+        },
+    )
+
+
+def _plan_from_payload(item: Any, index: int) -> PlanFinancials:
+    if not isinstance(item, Mapping):
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "PLAN_INVALID", "message": f"plans[{index}] 必须是对象"},
+        )
+    unknown = sorted(set(item) - set(_PLAN_FIELDS))
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "PLAN_INVALID",
+                "message": f"plans[{index}] 含未知字段：{unknown}（可选 {list(_PLAN_FIELDS)}）",
+            },
+        )
+    if not str(item.get("plan_id") or "").strip():
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "PLAN_INVALID", "message": f"plans[{index}] 缺少 plan_id"},
+        )
+
+    numeric: dict[str, float | None] = {}
+    for name in _PLAN_NUMERIC_FIELDS:
+        value = item.get(name)
+        if value is None:
+            numeric[name] = None
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "PLAN_INVALID", "message": f"plans[{index}].{name} 必须是有限数：{value!r}"},
+            )
+        numeric[name] = float(value)
+
+    cost_structure = item.get("cost_structure") or {}
+    caliber_gaps = item.get("caliber_gaps") or {}
+    if not isinstance(cost_structure, Mapping) or not isinstance(caliber_gaps, Mapping):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "PLAN_INVALID",
+                "message": f"plans[{index}] 的 cost_structure / caliber_gaps 必须是对象",
+            },
+        )
+    notes = item.get("notes") or ()
+    if isinstance(notes, str) or not isinstance(notes, (list, tuple)):
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "PLAN_INVALID", "message": f"plans[{index}].notes 必须是字符串列表"},
+        )
+    kpi_publishable = item.get("kpi_publishable")
+    if kpi_publishable is not None and not isinstance(kpi_publishable, bool):
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "PLAN_INVALID", "message": f"plans[{index}].kpi_publishable 必须是布尔或 null"},
+        )
+
+    try:
+        return PlanFinancials(
+            plan_id=str(item["plan_id"]),
+            label=str(item.get("label") or ""),
+            cost_structure={str(k): float(v) for k, v in cost_structure.items()},
+            caliber_gaps={str(k): str(v) for k, v in caliber_gaps.items()},
+            kpi_publishable=kpi_publishable,
+            kpi_gate_reason=str(item.get("kpi_gate_reason") or ""),
+            notes=tuple(str(note) for note in notes),
+            **numeric,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "PLAN_INVALID", "message": f"plans[{index}] 构造失败：{exc}"},
+        ) from exc
+
+
+def _evaluate_gap_payload(payload: Mapping[str, Any], target: Any, *, confirmed: bool) -> dict[str, Any]:
+    plans_raw = payload.get("plans")
+    if not isinstance(plans_raw, (list, tuple)) or not plans_raw:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "PLAN_INVALID", "message": "需提供非空 plans（1..N 套已解方案）"},
+        )
+    plans = [_plan_from_payload(item, index) for index, item in enumerate(plans_raw)]
+    try:
+        report = evaluate_financial_gap(
+            target,
+            plans,
+            baseline_plan_id=payload.get("baseline_plan_id"),
+            on_track_tolerance=float(payload.get("on_track_tolerance") or 0.0),
+            at_risk_tolerance=(
+                float(payload["at_risk_tolerance"]) if payload.get("at_risk_tolerance") is not None else 0.05
+            ),
+            assumption_set_confirmed=confirmed,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": "GAP_EVALUATION_INVALID", "message": str(exc)}
+        ) from exc
+    return report.as_dict()
+
+
+# ---------------------------------------------------------------------------
+# 同步业务体（HTTP 端点与 CLI 本地后端共用，避免第二套口径）
+# ---------------------------------------------------------------------------
+
+
+def assumption_validate_body(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """无状态沙盘校验：统一 registry 校验 + 版本哈希；不写库、不要求确认。"""
+    frames, report = _normalize_or_422(payload)
+    return {
+        "ok": True,
+        "report": report_payload(report),
+        "version_hash": compute_assumption_set_hash(frames),
+        "frames": _frames_payload(frames),
+        "assumption_set_confirmed": False,
+        "note": "无状态沙盘校验：未写入工程库、未要求确认",
+    }
+
+
+def assumption_put_body(
+    cfg: AppConfig,
+    payload: Mapping[str, Any],
+    *,
+    project_id: str,
+    scenario_id: str,
+    assumption_set_id: str,
+) -> dict[str, Any]:
+    """整集覆盖写入假设集（只写 4.1-2 新增的独立表，不触碰任何既有表列）。"""
+    frames, report = _normalize_or_422(payload)
+    header = frames["business_assumption_sets"].to_dict(orient="records")[0]
+    if str(header["assumption_set_id"]) != assumption_set_id:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "ASSUMPTION_SET_ID_MISMATCH",
+                "message": (
+                    f"路径 assumption_set_id={assumption_set_id} 与载荷 "
+                    f"{header['assumption_set_id']} 不一致"
+                ),
+            },
+        )
+    try:
+        saved = save_business_assumption_set(
+            cfg.project_db, project_id, scenario_id, assumption_set_id, frames=frames
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": "ASSUMPTION_SCOPE_MISMATCH", "message": str(exc)}
+        ) from exc
+    decision = evaluate_assumption_gate(cfg.project_db, project_id, scenario_id, assumption_set_id)
+    return {
+        "ok": True,
+        "saved": saved,
+        "report": report_payload(report),
+        "gate": decision.to_dict(),
+    }
+
+
+def assumption_get_body(
+    cfg: AppConfig, *, project_id: str, scenario_id: str, assumption_set_id: str
+) -> dict[str, Any]:
+    """读取假设集三张表 + 当前版本哈希与门禁判定（不写库）。"""
+    try:
+        frames = load_assumption_frames(cfg.project_db, project_id, scenario_id, assumption_set_id)
+    except KeyError as exc:
+        raise _not_found(project_id, scenario_id, assumption_set_id) from exc
+    decision = evaluate_assumption_gate(cfg.project_db, project_id, scenario_id, assumption_set_id)
+    return {
+        "frames": _frames_payload(frames),
+        "version_hash": decision.version_hash,
+        "gate": decision.to_dict(),
+    }
+
+
+def assumption_confirm_body(
+    cfg: AppConfig, *, project_id: str, scenario_id: str, assumption_set_id: str
+) -> dict[str, Any]:
+    """确认假设集当前版本（存在 ``ERROR`` 时 ``422`` 拒绝，不写确认记录）。"""
+    try:
+        decision = confirm_assumption_set(cfg.project_db, project_id, scenario_id, assumption_set_id)
+    except KeyError as exc:
+        raise _not_found(project_id, scenario_id, assumption_set_id) from exc
+    _raise_assumption_gate(decision)
+    return {"ok": True, "gate": decision.to_dict()}
+
+
+def assumption_gap_body_stateless(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """无状态沙盘 AOP 缺口评估：载荷自带 AOP 目标，零 ``ERROR`` 校验后直接计算。
+
+    输出显式标注 ``assumption_set_confirmed = false``；经营缺口不改写
+    ``NoPlanResult.kpi_publishable``，口径残缺只通过 ``gap_publishable`` / ``gap_gate_reason`` 阻断。
+    """
+    frames, _report = _normalize_or_422(payload)
+    target = aop_target_from_frame(frames["aop_targets"])
+    body = _evaluate_gap_payload(payload, target, confirmed=False)
+    body["version_hash"] = compute_assumption_set_hash(frames)
+    return body
+
+
+def assumption_gap_body_stateful(
+    cfg: AppConfig,
+    payload: Mapping[str, Any],
+    *,
+    project_id: str,
+    scenario_id: str,
+    assumption_set_id: str,
+) -> dict[str, Any]:
+    """有状态正式缺口评估：强制校验「版本哈希 + 确认状态」（未确认 / 确认后被改一律 ``409``）。"""
+    try:
+        frames = load_assumption_frames(cfg.project_db, project_id, scenario_id, assumption_set_id)
+    except KeyError as exc:
+        raise _not_found(project_id, scenario_id, assumption_set_id) from exc
+    decision = evaluate_assumption_gate(cfg.project_db, project_id, scenario_id, assumption_set_id)
+    _raise_assumption_gate(decision)
+    target = aop_target_from_frame(frames["aop_targets"])
+    body = _evaluate_gap_payload(payload, target, confirmed=True)
+    body["version_hash"] = decision.version_hash
+    body["gate"] = decision.to_dict()
+    return body
+
+
+# ---------------------------------------------------------------------------
+# 端点
+# ---------------------------------------------------------------------------
+
+
+@router.post("/assumptions/validate")
+async def validate_assumption_set(request: Request) -> dict[str, Any]:
+    """无状态沙盘校验假设集载荷（统一 registry 校验 + 版本哈希；不写库、不要求确认）。"""
+    payload = await _read_optional_json(request)
+    return assumption_validate_body(payload)
+
+
+@router.post("/assumptions/evaluate-gap")
+async def evaluate_gap_stateless(request: Request) -> dict[str, Any]:
+    """无状态沙盘 AOP 缺口评估（载荷自带 AOP 目标；输出标注 ``assumption_set_confirmed = false``）。"""
+    payload = await _read_optional_json(request)
+    return assumption_gap_body_stateless(payload)
+
+
+@router.put("/assumptions/{assumption_set_id}")
+async def put_assumption_set(
+    assumption_set_id: str,
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """整集覆盖写入假设集（只写 4.1-2 新增的独立表，不触碰任何既有表列）。"""
+    payload = await _read_optional_json(request)
+    project_id, scenario_id = _assumption_scope(payload)
+    return assumption_put_body(
+        cfg, payload, project_id=project_id, scenario_id=scenario_id, assumption_set_id=assumption_set_id
+    )
+
+
+@router.get("/assumptions/{assumption_set_id}")
+async def get_assumption_set(
+    assumption_set_id: str,
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """读取假设集三张表 + 当前版本哈希与门禁判定（不写库）。"""
+    payload = await _read_optional_json(request)
+    project_id, scenario_id = _assumption_scope(payload)
+    return assumption_get_body(
+        cfg, project_id=project_id, scenario_id=scenario_id, assumption_set_id=assumption_set_id
+    )
+
+
+@router.post("/assumptions/{assumption_set_id}/confirm")
+async def confirm_assumption_set_endpoint(
+    assumption_set_id: str,
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """确认假设集当前版本（存在 ``ERROR`` 时 ``422`` 拒绝，不写确认记录）。"""
+    payload = await _read_optional_json(request)
+    project_id, scenario_id = _assumption_scope(payload)
+    return assumption_confirm_body(
+        cfg, project_id=project_id, scenario_id=scenario_id, assumption_set_id=assumption_set_id
+    )
+
+
+@router.post("/assumptions/{assumption_set_id}/evaluate-gap")
+async def evaluate_gap_stateful(
+    assumption_set_id: str,
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """有状态正式缺口评估：强制校验「版本哈希 + 确认状态」（未确认 / 确认后被改一律 ``409``）。"""
+    payload = await _read_optional_json(request)
+    project_id, scenario_id = _assumption_scope(payload)
+    return assumption_gap_body_stateful(
+        cfg, payload, project_id=project_id, scenario_id=scenario_id, assumption_set_id=assumption_set_id
+    )

@@ -476,8 +476,11 @@ def _validate_record(
             num_then = float(then_val)
         except (TypeError, ValueError):
             continue
-        violated = (cr.then_gt is not None and num_then <= cr.then_gt) or (
-            cr.then_ge is not None and num_then < cr.then_ge
+        violated = (
+            (cr.then_gt is not None and num_then <= cr.then_gt)
+            or (cr.then_ge is not None and num_then < cr.then_ge)
+            or (cr.then_le is not None and num_then > cr.then_le)
+            or (cr.then_lt is not None and num_then >= cr.then_lt)
         )
         if violated:
             add(cr.then_field, cr.code, f"{cr.message}（{cr.then_field}={num_then}）", cr.severity, cr.hint)

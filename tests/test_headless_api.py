@@ -1,4 +1,4 @@
-"""Phase 3 / 3.2：``/api/v1/headless/*`` 真实接口端到端验收（6 组）。
+"""Phase 3 / 3.2：``/api/v1/headless/*`` 真实接口端到端验收（6 组）+ 4.1-2 假设台账（1 组）。
 
 覆盖 3.2 验收门槛：
 
@@ -822,6 +822,12 @@ def test_existing_api_routes_untouched(api: _Api) -> None:
         f"{HEADLESS_PREFIX}/jobs/{{job_id}}/manifest",
         f"{HEADLESS_PREFIX}/jobs/{{job_id}}/result",
         f"{HEADLESS_PREFIX}/des/stress-test",  # 3.3 新增：DES 多 Replication 压测端点
+        # 4.1-2 新增 6 条路由（5 个路径；PUT 与 GET 共用 /assumptions/{assumption_set_id}）
+        f"{HEADLESS_PREFIX}/assumptions/validate",
+        f"{HEADLESS_PREFIX}/assumptions/evaluate-gap",
+        f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}",
+        f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}/confirm",
+        f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}/evaluate-gap",
     }
     assert all(path.startswith(HEADLESS_PREFIX) for path in headless_paths)
 
@@ -831,3 +837,194 @@ def test_existing_api_routes_untouched(api: _Api) -> None:
 
     projects = api.client.get("/api/projects")
     assert projects.status_code == 200, projects.text
+
+
+# ---------------------------------------------------------------- 7 4.1-2 假设台账与缺口评估
+
+
+def _assumption_payload(project_id: str, scenario_id: str, **overrides: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "assumption_set": {
+            "project_id": project_id,
+            "scenario_id": scenario_id,
+            "assumption_set_id": "AS-1",
+            "name": "2027 基准假设集",
+        },
+        "assumptions": [
+            {
+                "assumption_set_id": "AS-1",
+                "assumption_type": "RAW_MATERIAL_PRICE",
+                "scope": "GLOBAL",
+                "target_id": "*",
+                "multiplier": 1.15,
+            }
+        ],
+        "aop_targets": [
+            {"assumption_set_id": "AS-1", "metric": "revenue_cny", "target_value": 1000.0},
+            {"assumption_set_id": "AS-1", "metric": "gross_profit_cny", "target_value": 200.0},
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
+_GAP_PLANS: list[dict[str, Any]] = [
+    {
+        "plan_id": "P1",
+        "label": "基准方案",
+        "revenue_cny": 1000.0,
+        "gross_profit_cny": 180.0,
+        "working_capital_cny": 300.0,
+        "otif_p10": 0.82,
+        "kpi_publishable": True,
+    },
+    {
+        "plan_id": "P2",
+        "label": "方案二",
+        "revenue_cny": 1000.0,
+        "gross_profit_cny": 150.0,
+        "working_capital_cny": 240.0,
+        "otif_p10": 0.88,
+        "kpi_publishable": True,
+    },
+]
+
+
+def test_assumption_validate_is_stateless_and_zero_error(api: _Api) -> None:
+    """无状态沙盘校验：零 ERROR 放行并标注未确认；含 ERROR 一律 ``422``（带 ``skip_gate`` 仍阻断）。"""
+    payload = _assumption_payload(api.project_id, api.scenario_id)
+    ok = api.client.post(f"{HEADLESS_PREFIX}/assumptions/validate", json=payload)
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert body["assumption_set_confirmed"] is False
+    assert body["version_hash"]
+    assert body["report"]["counts"]["ERROR"] == 0
+    assert body["frames"]["assumptions"][0]["multiplier"] == 1.15
+
+    bad_payload = _assumption_payload(
+        api.project_id,
+        api.scenario_id,
+        aop_targets=[
+            {"assumption_set_id": "AS-1", "metric": "otif_ratio", "target_value": 1.5},
+        ],
+    )
+    for extra in ({}, {"skip_gate": True}, {"force": True}):
+        blocked = api.client.post(
+            f"{HEADLESS_PREFIX}/assumptions/validate", json={**bad_payload, **extra}
+        )
+        assert blocked.status_code == 422, blocked.text
+        detail = blocked.json()["detail"]
+        assert detail["error"] == "VALIDATION_ERROR"
+        assert any(issue["code"] == "E_CONDITIONAL" for issue in detail["report"]["issues"])
+
+
+def test_assumption_stateless_gap_marks_unconfirmed(api: _Api) -> None:
+    """无状态缺口评估：显式标注 ``assumption_set_confirmed=false``，经营缺口不改写 ``kpi_publishable``。"""
+    payload = _assumption_payload(api.project_id, api.scenario_id)
+    response = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/evaluate-gap",
+        json={**payload, "plans": _GAP_PLANS, "baseline_plan_id": "P1"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["assumption_set_confirmed"] is False
+    assert any("assumption_set_confirmed=false" in note for note in body["notes"])
+    cards = {card["plan_id"]: card for card in body["cards"]}
+    assert cards["P1"]["gap_publishable"] is True
+    assert cards["P1"]["kpi_publishable"] is True
+    assert cards["P1"]["gross_profit_shortfall_cny"] == 20.0
+    assert cards["P2"]["profit_delta_vs_baseline_cny"] == -30.0
+
+    caliber = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/evaluate-gap",
+        json={
+            **payload,
+            "plans": [
+                {
+                    **_GAP_PLANS[0],
+                    "revenue_cny": 0.0,
+                    "caliber_gaps": {"revenue_cny": "产品未配售价，收入归零"},
+                }
+            ],
+        },
+    )
+    assert caliber.status_code == 200, caliber.text
+    card = caliber.json()["cards"][0]
+    assert card["gap_publishable"] is False
+    assert "收入" in card["gap_gate_reason"]
+    assert card["kpi_publishable"] is True
+
+
+def test_assumption_put_confirm_and_stateful_gate(api: _Api) -> None:
+    """有状态假设集：未确认 ``409 NOT_CONFIRMED`` → 确认放行 → 确认后修改 ``409 DATA_CHANGED``。"""
+    payload = _assumption_payload(api.project_id, api.scenario_id)
+    scope = {"project_id": api.project_id, "scenario_id": api.scenario_id}
+
+    put = api.client.put(f"{HEADLESS_PREFIX}/assumptions/AS-1", json={**payload, **scope})
+    assert put.status_code == 200, put.text
+    assert put.json()["gate"]["reason_code"] == "NOT_CONFIRMED"
+    assert put.json()["gate"]["status_code"] == 409
+
+    gap_body = {**scope, "plans": _GAP_PLANS, "baseline_plan_id": "P1"}
+    blocked = api.client.post(f"{HEADLESS_PREFIX}/assumptions/AS-1/evaluate-gap", json=gap_body)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["detail"]["reason_code"] == "NOT_CONFIRMED"
+
+    # 无任何强制绕过开关
+    bypass = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/AS-1/evaluate-gap",
+        json={**gap_body, "skip_gate": True, "force": True, "assumption_set_confirmed": True},
+    )
+    assert bypass.status_code == 409, bypass.text
+
+    confirm = api.client.post(f"{HEADLESS_PREFIX}/assumptions/AS-1/confirm", json=scope)
+    assert confirm.status_code == 200, confirm.text
+    assert confirm.json()["gate"]["passed"] is True
+
+    evaluated = api.client.post(f"{HEADLESS_PREFIX}/assumptions/AS-1/evaluate-gap", json=gap_body)
+    assert evaluated.status_code == 200, evaluated.text
+    assert evaluated.json()["assumption_set_confirmed"] is True
+
+    detail = api.client.get(f"{HEADLESS_PREFIX}/assumptions/AS-1", params=scope)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["gate"]["passed"] is True
+    assert detail.json()["frames"]["aop_targets"]
+
+    changed = _assumption_payload(api.project_id, api.scenario_id)
+    changed["assumptions"][0]["multiplier"] = 1.4
+    assert (
+        api.client.put(f"{HEADLESS_PREFIX}/assumptions/AS-1", json={**changed, **scope}).status_code
+        == 200
+    )
+
+    stale = api.client.post(f"{HEADLESS_PREFIX}/assumptions/AS-1/evaluate-gap", json=gap_body)
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["reason_code"] == "DATA_CHANGED"
+
+    missing = api.client.get(f"{HEADLESS_PREFIX}/assumptions/AS-404", params=scope)
+    assert missing.status_code == 404
+    assert missing.json()["detail"]["error"] == "ASSUMPTION_SET_NOT_FOUND"
+
+
+def test_batches_enforce_assumption_gate_when_provided(api: _Api) -> None:
+    """``/batches`` 给出 ``assumption_set_id`` 即强制假设集门禁（缺省时既有契约不变）。"""
+    payload = _assumption_payload(api.project_id, api.scenario_id)
+    scope = {"project_id": api.project_id, "scenario_id": api.scenario_id}
+    assert (
+        api.client.put(f"{HEADLESS_PREFIX}/assumptions/AS-1", json={**payload, **scope}).status_code
+        == 200
+    )
+
+    body = {
+        "project_id": api.project_id,
+        "scenario_id": api.scenario_id,
+        "level": "L0",
+        "variants": [{"variant_id": "v1"}],
+        "assumption_set_id": "AS-1",
+    }
+    blocked = api.client.post(f"{HEADLESS_PREFIX}/batches", json=body)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["detail"]["reason_code"] == "NOT_CONFIRMED"
+
+    unknown = api.client.post(f"{HEADLESS_PREFIX}/batches", json={**body, "assumption_set_id": "AS-404"})
+    assert unknown.status_code == 404

@@ -255,3 +255,156 @@ def test_cli_console_script_declared() -> None:
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "[project.scripts]" in text
     assert 'anylo = "engine.headless.cli:main"' in text
+
+
+# ---------------------------------------------------------------- 6 4.1-2 假设台账
+
+_CLI_PLANS: list[dict[str, Any]] = [
+    {
+        "plan_id": "P1",
+        "label": "基准方案",
+        "revenue_cny": 1000.0,
+        "gross_profit_cny": 180.0,
+        "working_capital_cny": 300.0,
+        "otif_p10": 0.82,
+        "kpi_publishable": True,
+    },
+    {
+        "plan_id": "P2",
+        "label": "方案二",
+        "revenue_cny": 1000.0,
+        "gross_profit_cny": 150.0,
+        "working_capital_cny": 240.0,
+        "otif_p10": 0.88,
+        "kpi_publishable": True,
+    },
+]
+
+
+def _cli_assumption_payload(project_id: str, scenario_id: str) -> dict[str, Any]:
+    return {
+        "assumption_set": {
+            "project_id": project_id,
+            "scenario_id": scenario_id,
+            "assumption_set_id": "AS-1",
+            "name": "CLI 假设集",
+        },
+        "assumptions": [
+            {
+                "assumption_set_id": "AS-1",
+                "assumption_type": "RAW_MATERIAL_PRICE",
+                "scope": "GLOBAL",
+                "target_id": "*",
+                "multiplier": 1.15,
+            }
+        ],
+        "aop_targets": [
+            {"assumption_set_id": "AS-1", "metric": "revenue_cny", "target_value": 1000.0},
+            {"assumption_set_id": "AS-1", "metric": "gross_profit_cny", "target_value": 200.0},
+        ],
+    }
+
+
+def test_cli_assumptions_validate_put_confirm_and_gap(case_dir: Path, tmp_path: Path) -> None:
+    """``assumptions`` 子命令：无状态校验 → 落库（未确认）→ 门禁阻断 → 确认 → 正式缺口评估。"""
+    cfg, project_id, scenario_id = prepare_project(case_dir, tmp_path)
+    runs = Path(cfg.runs_dir)
+    env = {
+        "ANYLO_PROJECT_DB": str(cfg.project_db),
+        "ANYLO_CASES_DIR": str(cfg.cases_dir),
+    }
+    payload = _cli_assumption_payload(project_id, scenario_id)
+    payload_path = tmp_path / "assumption.json"
+    payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    validated = _json_stdout(
+        _run_cli(
+            ["assumptions", "validate", "--payload", str(payload_path), "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    assert validated["assumption_set_confirmed"] is False
+    assert validated["version_hash"]
+
+    scope = [
+        "--project-id",
+        project_id,
+        "--scenario-id",
+        scenario_id,
+        "--assumption-set-id",
+        "AS-1",
+    ]
+    put = _json_stdout(
+        _run_cli(
+            ["assumptions", "put", "--payload", str(payload_path), *scope, "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    assert put["gate"]["reason_code"] == "NOT_CONFIRMED"
+
+    gap_payload = {"plans": _CLI_PLANS, "baseline_plan_id": "P1"}
+    gap_path = tmp_path / "gap.json"
+    gap_path.write_text(json.dumps(gap_payload, ensure_ascii=False), encoding="utf-8")
+
+    blocked = _run_cli(
+        ["assumptions", "evaluate-gap", "--payload", str(gap_path), *scope, "--json"],
+        runs_dir=runs,
+        extra_env=env,
+    )
+    assert blocked.returncode == 3, blocked.stdout + blocked.stderr
+    assert json.loads(blocked.stderr)["detail"]["reason_code"] == "NOT_CONFIRMED"
+
+    confirmed = _json_stdout(
+        _run_cli(["assumptions", "confirm", *scope, "--json"], runs_dir=runs, extra_env=env)
+    )
+    assert confirmed["gate"]["passed"] is True
+
+    gap = _json_stdout(
+        _run_cli(
+            ["assumptions", "evaluate-gap", "--payload", str(gap_path), *scope, "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    assert gap["assumption_set_confirmed"] is True
+    cards = {card["plan_id"]: card for card in gap["cards"]}
+    assert cards["P1"]["kpi_publishable"] is True
+
+    detail = _json_stdout(_run_cli(["assumptions", "get", *scope, "--json"], runs_dir=runs, extra_env=env))
+    assert detail["frames"]["aop_targets"]
+
+    stateless_path = tmp_path / "gap_stateless.json"
+    stateless_path.write_text(
+        json.dumps({**payload, **gap_payload}, ensure_ascii=False), encoding="utf-8"
+    )
+    stateless = _json_stdout(
+        _run_cli(
+            ["assumptions", "evaluate-gap", "--payload", str(stateless_path), "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    assert stateless["assumption_set_confirmed"] is False
+
+    changed = _cli_assumption_payload(project_id, scenario_id)
+    changed["assumptions"][0]["multiplier"] = 1.4
+    changed_path = tmp_path / "assumption_changed.json"
+    changed_path.write_text(json.dumps(changed, ensure_ascii=False), encoding="utf-8")
+    assert (
+        _run_cli(
+            ["assumptions", "put", "--payload", str(changed_path), *scope, "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        ).returncode
+        == 0
+    )
+
+    stale = _run_cli(
+        ["assumptions", "evaluate-gap", "--payload", str(gap_path), *scope, "--json"],
+        runs_dir=runs,
+        extra_env=env,
+    )
+    assert stale.returncode == 3, stale.stdout + stale.stderr
+    assert json.loads(stale.stderr)["detail"]["reason_code"] == "DATA_CHANGED"

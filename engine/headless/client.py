@@ -407,14 +407,20 @@ class AnyloHeadlessClient:
         max_threads: int | None = None,
         idempotency_key: str | None = None,
         webhook_url: str | None = None,
+        assumption_set_id: str | None = None,
     ) -> dict[str, Any]:
-        """提交情景参数矩阵批跑（前置运行硬门禁，零绕过）。"""
+        """提交情景参数矩阵批跑（前置运行硬门禁，零绕过）。
+
+        给出 ``assumption_set_id`` 时额外强制 4.1-2 假设集门禁（版本哈希 + 确认状态）。
+        """
         body: dict[str, Any] = {
             "project_id": project_id,
             "scenario_id": scenario_id,
             "level": level,
             "include_paths": include_paths,
         }
+        if assumption_set_id is not None:
+            body["assumption_set_id"] = assumption_set_id
         if config is not None:
             body["config"] = dict(config)
         if variants:
@@ -449,6 +455,78 @@ class AnyloHeadlessClient:
                 return detail
             time.sleep(interval)
         raise AnyloError(f"批次未在 {timeout}s 内全部终态：{detail.get('progress')}")
+
+    # ------------------------------------------------------------------ 4.1-2 假设台账
+
+    def validate_assumption_set(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """无状态沙盘校验假设集载荷（统一 registry 校验 + 版本哈希；不写库、不要求确认）。"""
+        return self._json(
+            self._request("POST", "/assumptions/validate", json_body=dict(payload))
+        )
+
+    def put_assumption_set(
+        self,
+        assumption_set_id: str,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str,
+        scenario_id: str,
+    ) -> dict[str, Any]:
+        """整集覆盖写入假设集（只写 4.1-2 新增的独立表）。"""
+        body = {**dict(payload), "project_id": project_id, "scenario_id": scenario_id}
+        return self._json(
+            self._request("PUT", f"/assumptions/{assumption_set_id}", json_body=body)
+        )
+
+    def get_assumption_set(
+        self, assumption_set_id: str, *, project_id: str, scenario_id: str
+    ) -> dict[str, Any]:
+        """读取假设集三张表 + 版本哈希 + 门禁判定。"""
+        return self._json(
+            self._request(
+                "GET",
+                f"/assumptions/{assumption_set_id}",
+                params={"project_id": project_id, "scenario_id": scenario_id},
+            )
+        )
+
+    def confirm_assumption_set(
+        self, assumption_set_id: str, *, project_id: str, scenario_id: str
+    ) -> dict[str, Any]:
+        """确认假设集当前版本（存在 ``ERROR`` 时抛 :class:`AnyloGateBlockedError`）。"""
+        return self._json(
+            self._request(
+                "POST",
+                f"/assumptions/{assumption_set_id}/confirm",
+                json_body={"project_id": project_id, "scenario_id": scenario_id},
+            )
+        )
+
+    def evaluate_financial_gap(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        """AOP 缺口评估。
+
+        * 给出 ``assumption_set_id`` → 有状态正式评估（强制版本哈希 + 确认状态，
+          未确认 / 确认后被改抛 :class:`AnyloGateBlockedError`，``reason_code`` 为
+          ``NOT_CONFIRMED`` / ``DATA_CHANGED``）；
+        * 缺省 → 无状态沙盘评估（载荷自带 AOP 目标，输出 ``assumption_set_confirmed = false``）。
+        """
+        body = dict(payload)
+        if assumption_set_id:
+            body["project_id"] = project_id
+            body["scenario_id"] = scenario_id
+            return self._json(
+                self._request(
+                    "POST", f"/assumptions/{assumption_set_id}/evaluate-gap", json_body=body
+                )
+            )
+        return self._json(self._request("POST", "/assumptions/evaluate-gap", json_body=body))
 
     # ------------------------------------------------------------------ 任务生命周期
 

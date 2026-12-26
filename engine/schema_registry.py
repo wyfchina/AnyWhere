@@ -139,6 +139,8 @@ class ConditionalRule:
     hint: str = ""
     then_gt: float | None = None
     then_ge: float | None = None
+    then_le: float | None = None
+    then_lt: float | None = None
     severity: str = WARNING
 
 
@@ -1977,6 +1979,170 @@ TABLES.update(
 
 
 # ---------------------------------------------------------------------------
+# Phase 4 / 4.1-2：商业假设台账与 AOP 目标（Q8-A 新增独立表，不改任何既有表列）
+# 规则唯一来源仍是本模块；执行统一在 engine/validation_service.py，API / CLI / SDK / MCP
+# 一律不得另写第二套校验。
+# ---------------------------------------------------------------------------
+
+#: 假设集状态
+ASSUMPTION_SET_STATUSES: tuple[str, ...] = ("DRAFT", "ACTIVE", "ARCHIVED")
+
+#: 假设类型：本切片只登记原料价格波动（拍板 1）。需求 / 关税 / 候选站点 / WACC / 目标模式
+#: 仍走既有变体字段与 config 旋钮；后续切片如需入台账，必须先在本模块登记新类型。
+ASSUMPTION_TYPES: tuple[str, ...] = ("RAW_MATERIAL_PRICE",)
+
+#: 假设作用域：``GLOBAL``（``target_id`` 填 ``*``）/ ``BY_RAW_SKU``（``target_id`` 填 ``raw_sku_id``）
+ASSUMPTION_SCOPES: tuple[str, ...] = ("GLOBAL", "BY_RAW_SKU")
+
+#: AOP 目标指标（与 ``engine/no/postprocess/financial_gap.py`` 的 ``METRIC_*`` 常量一一对应；
+#: 一致性由 tests/test_assumption_ledger.py 守护）
+AOP_METRICS: tuple[str, ...] = (
+    "revenue_cny",
+    "gross_profit_cny",
+    "working_capital_cny",
+    "otif_ratio",
+)
+
+BUSINESS_ASSUMPTION_SETS = TableRule(
+    name="business_assumption_sets",
+    display_name="商业假设集",
+    entity="商业假设集",
+    key_fields=("project_id", "scenario_id", "assumption_set_id"),
+    source="docs/no-first-phase4-design.md ADR-P4-06（4.1-2 契约勘查定稿）",
+    description="一次正式批跑 / 正式简报所依据的假设集头信息；版本哈希与确认记录见 assumption_set_confirmations",
+    fields=(
+        FieldRule("project_id", "工程编码", description="所属工程（与情景一起构成假设集作用域）"),
+        FieldRule("scenario_id", "情景编码", description="所属情景"),
+        FieldRule("assumption_set_id", "假设集编码", key=True, description="假设集业务主键"),
+        FieldRule("name", "假设集名称", description="业务可读名称"),
+        FieldRule("description", "口径说明", required=False, description="假设集口径与来源备注"),
+        FieldRule(
+            "version",
+            "版本号",
+            dtype="int",
+            ge=1.0,
+            required=False,
+            default=1,
+            has_default=True,
+            description="人工版本号（≥1，缺省 1）；内容变化必须递增",
+        ),
+        FieldRule(
+            "status",
+            "状态",
+            enum=ASSUMPTION_SET_STATUSES,
+            required=False,
+            default="DRAFT",
+            has_default=True,
+            description="DRAFT 草稿 / ACTIVE 生效 / ARCHIVED 归档（缺省 DRAFT）",
+        ),
+    ),
+)
+
+BUSINESS_ASSUMPTIONS = TableRule(
+    name="business_assumptions",
+    display_name="商业假设明细",
+    entity="商业假设",
+    key_fields=("assumption_set_id", "assumption_type", "scope", "target_id"),
+    source="docs/no-first-phase4-design.md ADR-P4-01 / ADR-P4-06",
+    description="假设集内的逐条假设；同一假设集内（类型, 作用域, 作用目标）唯一",
+    fields=(
+        FieldRule(
+            "assumption_set_id",
+            "假设集编码",
+            references="business_assumption_sets.assumption_set_id",
+            description="所属假设集（外键）",
+        ),
+        FieldRule(
+            "assumption_type",
+            "假设类型",
+            enum=ASSUMPTION_TYPES,
+            description="本切片仅登记 RAW_MATERIAL_PRICE（原料价格波动）",
+        ),
+        FieldRule(
+            "scope",
+            "作用域",
+            enum=ASSUMPTION_SCOPES,
+            description="GLOBAL 全局 / BY_RAW_SKU 按原材料物料",
+        ),
+        FieldRule(
+            "target_id",
+            "作用目标",
+            pattern=r"^(\*|[A-Za-z0-9_.\-]+)$",
+            pattern_hint="GLOBAL 填 *；BY_RAW_SKU 填 raw_sku_id",
+            description="作用目标编码（GLOBAL 用 * 占位，避免可空字段带来的口径歧义）",
+        ),
+        FieldRule(
+            "multiplier",
+            "乘子",
+            dtype="float",
+            gt=0.0,
+            required=False,
+            default=1.0,
+            has_default=True,
+            description="价格乘子（>0，缺省 1.0；1.0 表示零变更）",
+        ),
+        FieldRule("note", "备注", required=False, description="假设口径备注"),
+        FieldRule("source", "依据来源", required=False, description="假设依据（如行情编号 / 会议纪要）"),
+    ),
+)
+
+AOP_TARGETS = TableRule(
+    name="aop_targets",
+    display_name="AOP 目标",
+    entity="AOP 目标",
+    key_fields=("assumption_set_id", "metric"),
+    source="docs/no-first-phase4-design.md ADR-P4-05 / ADR-P4-06",
+    description="假设集对应的 AOP 经营目标；同一假设集内每个指标至多一条",
+    fields=(
+        FieldRule(
+            "assumption_set_id",
+            "假设集编码",
+            references="business_assumption_sets.assumption_set_id",
+            description="所属假设集（外键）",
+        ),
+        FieldRule(
+            "metric",
+            "指标",
+            enum=AOP_METRICS,
+            description="AOP 指标（与 financial_gap 的 METRIC_* 常量一致）",
+        ),
+        FieldRule(
+            "target_value",
+            "目标值",
+            dtype="float",
+            ge=0.0,
+            description="目标值（非负；收入 / 毛利 / OTIF 为下限目标，库存资金占用为上限目标）",
+        ),
+        FieldRule("period", "目标期间", required=False, description="目标期间标签（如 FY2027 / 2027Q1）"),
+        FieldRule("note", "备注", required=False, description="目标口径备注"),
+    ),
+    conditional_rules=(
+        ConditionalRule(
+            code="E_CONDITIONAL",
+            when_field="metric",
+            when_equals="otif_ratio",
+            then_field="target_value",
+            then_le=1.0,
+            message="OTIF 目标值必须 ≤ 1.0（比率口径）",
+            hint="OTIF 为比率指标，目标值取值范围 [0, 1]",
+            severity=ERROR,
+        ),
+    ),
+)
+
+#: Phase 4 商业假设台账三张规范表（头 / 明细 / AOP 目标）
+BUSINESS_ASSUMPTION_TABLE_NAMES: tuple[str, ...] = (
+    "business_assumption_sets",
+    "business_assumptions",
+    "aop_targets",
+)
+
+TABLES.update(
+    {t.name: t for t in (BUSINESS_ASSUMPTION_SETS, BUSINESS_ASSUMPTIONS, AOP_TARGETS)}
+)
+
+
+# ---------------------------------------------------------------------------
 # 只读访问接口（供校验服务、仓储层、API 与前端元数据使用）
 # ---------------------------------------------------------------------------
 def has_table(name: str) -> bool:
@@ -2078,6 +2244,8 @@ def describe_table_meta(name: str) -> dict[str, Any]:
                 "then_field": r.then_field,
                 "then_gt": r.then_gt,
                 "then_ge": r.then_ge,
+                "then_le": r.then_le,
+                "then_lt": r.then_lt,
                 "message": r.message,
                 "hint": r.hint,
                 "severity": r.severity,
@@ -2184,4 +2352,12 @@ __all__ = [
     "NO_PLANNING_BUCKETS",
     "NO_CARBON_FACTORS",
     "NO_L3_TABLE_NAMES",
+    "ASSUMPTION_SET_STATUSES",
+    "ASSUMPTION_TYPES",
+    "ASSUMPTION_SCOPES",
+    "AOP_METRICS",
+    "BUSINESS_ASSUMPTION_SETS",
+    "BUSINESS_ASSUMPTIONS",
+    "AOP_TARGETS",
+    "BUSINESS_ASSUMPTION_TABLE_NAMES",
 ]

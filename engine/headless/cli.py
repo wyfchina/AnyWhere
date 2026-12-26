@@ -197,6 +197,20 @@ def _load_sweep_spec(path: str | Path) -> dict[str, Any]:
     return dict(payload)
 
 
+def _load_json_object(path: str | Path, *, what: str) -> dict[str, Any]:
+    """读取 JSON 对象文件（假设集载荷 / 缺口评估入参）。"""
+    file_path = Path(path)
+    if not file_path.is_file():
+        raise CliError(f"{what}文件不存在：{file_path}", exit_code=EXIT_USAGE)
+    try:
+        payload = json.loads(file_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise CliError(f"{what}不是合法 JSON：{exc}", exit_code=EXIT_USAGE) from exc
+    if not isinstance(payload, Mapping):
+        raise CliError(f"{what}必须是 JSON 对象", exit_code=EXIT_USAGE)
+    return dict(payload)
+
+
 # ---------------------------------------------------------------------------
 # 本地直连后端
 # ---------------------------------------------------------------------------
@@ -316,6 +330,10 @@ class LocalBackend:
         include_paths = router._as_bool(payload.get("include_paths"))
         # P3.3 运行硬门禁（零绕过）
         self._guard(router.enforce_run_gate, self._cfg, project_id, scenario_id)
+        # 4.1-2 假设集门禁（可选；一旦提供即强制，无绕过开关）
+        assumption_set_id = str(payload.get("assumption_set_id") or "").strip()
+        if assumption_set_id:
+            self._enforce_assumption_gate(project_id, scenario_id, assumption_set_id)
         requests = router._build_batch_requests(
             self._cfg,
             payload,
@@ -387,6 +405,85 @@ class LocalBackend:
                 detail={"error": f"JOB_{final['status']}", **body},
             )
         return body
+
+    # ------------------------------------------------------------------ 4.1-2 假设台账
+
+    def _enforce_assumption_gate(self, project_id: str, scenario_id: str, assumption_set_id: str) -> Any:
+        """假设集门禁（版本哈希 + 确认状态）；未确认 / 确认后被改 → ``EXIT_GATE``。"""
+        router = self._router
+        try:
+            decision = router.evaluate_assumption_gate(
+                self._cfg.project_db, project_id, scenario_id, assumption_set_id
+            )
+        except KeyError as exc:
+            raise CliError(
+                str(exc),
+                exit_code=EXIT_ERROR,
+                detail={"error": "ASSUMPTION_SET_NOT_FOUND", "assumption_set_id": assumption_set_id},
+            ) from exc
+        self._guard(router._raise_assumption_gate, decision)
+        return decision
+
+    def assumptions_validate(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return self._guard(self._router.assumption_validate_body, payload)
+
+    def assumptions_put(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str,
+        scenario_id: str,
+        assumption_set_id: str,
+    ) -> dict[str, Any]:
+        return self._guard(
+            self._router.assumption_put_body,
+            self._cfg,
+            payload,
+            project_id=project_id,
+            scenario_id=scenario_id,
+            assumption_set_id=assumption_set_id,
+        )
+
+    def assumptions_get(
+        self, *, project_id: str, scenario_id: str, assumption_set_id: str
+    ) -> dict[str, Any]:
+        return self._guard(
+            self._router.assumption_get_body,
+            self._cfg,
+            project_id=project_id,
+            scenario_id=scenario_id,
+            assumption_set_id=assumption_set_id,
+        )
+
+    def assumptions_confirm(
+        self, *, project_id: str, scenario_id: str, assumption_set_id: str
+    ) -> dict[str, Any]:
+        return self._guard(
+            self._router.assumption_confirm_body,
+            self._cfg,
+            project_id=project_id,
+            scenario_id=scenario_id,
+            assumption_set_id=assumption_set_id,
+        )
+
+    def assumptions_evaluate_gap(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        if assumption_set_id:
+            return self._guard(
+                self._router.assumption_gap_body_stateful,
+                self._cfg,
+                payload,
+                project_id=str(project_id or ""),
+                scenario_id=str(scenario_id or ""),
+                assumption_set_id=assumption_set_id,
+            )
+        return self._guard(self._router.assumption_gap_body_stateless, payload)
 
     # ------------------------------------------------------------------ 任务管理
 
@@ -490,6 +587,7 @@ class RemoteBackend:
             include_paths=bool(payload.get("include_paths")),
             timeout_seconds=timeout_seconds,
             max_threads=payload.get("max_threads"),
+            assumption_set_id=payload.get("assumption_set_id"),
         )
         return self._guard(self._client.wait_batch, str(created["batch_id"]))
 
@@ -521,6 +619,63 @@ class RemoteBackend:
             sync=True,
             timeout_seconds=timeout_seconds,
             max_threads=max_threads,
+        )
+
+    # ------------------------------------------------------------------ 4.1-2 假设台账
+
+    def assumptions_validate(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return self._guard(self._client.validate_assumption_set, payload)
+
+    def assumptions_put(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str,
+        scenario_id: str,
+        assumption_set_id: str,
+    ) -> dict[str, Any]:
+        return self._guard(
+            self._client.put_assumption_set,
+            assumption_set_id,
+            payload,
+            project_id=project_id,
+            scenario_id=scenario_id,
+        )
+
+    def assumptions_get(
+        self, *, project_id: str, scenario_id: str, assumption_set_id: str
+    ) -> dict[str, Any]:
+        return self._guard(
+            self._client.get_assumption_set,
+            assumption_set_id,
+            project_id=project_id,
+            scenario_id=scenario_id,
+        )
+
+    def assumptions_confirm(
+        self, *, project_id: str, scenario_id: str, assumption_set_id: str
+    ) -> dict[str, Any]:
+        return self._guard(
+            self._client.confirm_assumption_set,
+            assumption_set_id,
+            project_id=project_id,
+            scenario_id=scenario_id,
+        )
+
+    def assumptions_evaluate_gap(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._guard(
+            self._client.evaluate_financial_gap,
+            payload,
+            project_id=project_id,
+            scenario_id=scenario_id,
+            assumption_set_id=assumption_set_id,
         )
 
     def job_status(self, job_id: str) -> dict[str, Any]:
@@ -723,6 +878,70 @@ def _cmd_stress_des(args: argparse.Namespace, backend: Any) -> int:
     return EXIT_OK
 
 
+def _cmd_assumptions(args: argparse.Namespace, backend: Any) -> int:
+    action = args.action
+    payload = _load_json_object(args.payload, what="假设集 / 缺口评估入参") if args.payload else {}
+
+    if action == "validate":
+        body = backend.assumptions_validate(payload)
+        report = body.get("report") or {}
+        counts = report.get("counts") or {}
+        lines = [
+            f"[anylo] 假设集校验通过：ERROR={counts.get('ERROR', 0)} WARNING={counts.get('WARNING', 0)}"
+            f" version_hash={body.get('version_hash')}"
+            f" assumption_set_confirmed={body.get('assumption_set_confirmed')}"
+        ]
+    elif action in {"put", "get", "confirm"}:
+        if not (args.project_id and args.scenario_id and args.assumption_set_id):
+            raise CliError(
+                f"assumptions {action} 需同时提供 --project-id / --scenario-id / --assumption-set-id",
+                exit_code=EXIT_USAGE,
+            )
+        scope = {
+            "project_id": args.project_id,
+            "scenario_id": args.scenario_id,
+            "assumption_set_id": args.assumption_set_id,
+        }
+        if action == "put":
+            body = backend.assumptions_put(payload, **scope)
+        elif action == "get":
+            body = backend.assumptions_get(**scope)
+        else:
+            body = backend.assumptions_confirm(**scope)
+        gate = body.get("gate") or {}
+        lines = [
+            f"[anylo] assumptions {action}：{args.assumption_set_id}"
+            f" passed={gate.get('passed')} reason={gate.get('reason_code')}"
+            f" version_hash={gate.get('version_hash')}"
+        ]
+    else:  # evaluate-gap
+        if args.assumption_set_id and not (args.project_id and args.scenario_id):
+            raise CliError(
+                "有状态缺口评估需同时提供 --project-id / --scenario-id / --assumption-set-id",
+                exit_code=EXIT_USAGE,
+            )
+        body = backend.assumptions_evaluate_gap(
+            payload,
+            project_id=args.project_id,
+            scenario_id=args.scenario_id,
+            assumption_set_id=args.assumption_set_id,
+        )
+        lines = [
+            f"[anylo] 缺口评估：assumption_set_confirmed={body.get('assumption_set_confirmed')}"
+            f" baseline={body.get('baseline_plan_id')}"
+        ]
+        for card in body.get("cards") or ():
+            lines.append(
+                f"  - {card.get('plan_id')} status={card.get('business_status')}"
+                f" gap_publishable={card.get('gap_publishable')}"
+                f" kpi_publishable={card.get('kpi_publishable')}"
+                f" reason={card.get('gap_gate_reason')}"
+            )
+
+    _emit(body, as_json=args.json, lines=lines)
+    return EXIT_OK
+
+
 def _cmd_job(args: argparse.Namespace, backend: Any) -> int:
     action = args.action
     if action == "status":
@@ -816,6 +1035,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_stress_des.add_argument("--timeout-seconds", type=float)
     p_stress_des.add_argument("--max-threads", type=int)
     p_stress_des.set_defaults(func=_cmd_stress_des)
+
+    p_assumptions = sub.add_parser("assumptions", help="商业假设台账 / AOP 目标 / 缺口评估（4.1-2）")
+    assumptions_sub = p_assumptions.add_subparsers(dest="action", required=True)
+    for action, help_text in (
+        ("validate", "无状态沙盘校验假设集载荷（不写库、不要求确认）"),
+        ("put", "整集覆盖写入假设集（需 --project-id / --scenario-id / --assumption-set-id）"),
+        ("get", "读取假设集 + 版本哈希 + 门禁判定"),
+        ("confirm", "确认假设集当前版本"),
+        ("evaluate-gap", "AOP 缺口评估（给出 --assumption-set-id 时走有状态门禁）"),
+    ):
+        p_action = assumptions_sub.add_parser(action, parents=[common], help=help_text)
+        p_action.add_argument("--payload", help="假设集 / 缺口评估入参 JSON 文件")
+        p_action.add_argument("--project-id")
+        p_action.add_argument("--scenario-id")
+        p_action.add_argument("--assumption-set-id")
+        p_action.set_defaults(func=_cmd_assumptions)
 
     p_job = sub.add_parser("job", help="远端 / 本地任务管理")
     job_sub = p_job.add_subparsers(dest="action", required=True)

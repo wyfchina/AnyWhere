@@ -44,6 +44,17 @@
   ``assumption_set_id`` / ``assumption_version_hash`` / ``applied_assumptions``；无状态
   ``/no/solve`` 支持可选内联 ``assumption_ledger``（标注 ``assumption_set_confirmed=false``）；
   ``/assumptions/compile`` 与 ``/assumptions/tradeoff-presets`` 为无状态计算型端点。
+* **Phase 4 / 4.3 分权式 AI 质询 + 高管决策简报**（零 DDL：纯计算 + 产物导出）：
+  ``engine/ai_governance/executive.py`` 复用既有四角色契约与隔离审计口径，围绕「商业假设台账 +
+  AOP 缺口报告 + NO/DES 压测结果 + 双门禁」构建确定性分权质询管线（AI 仅强制质询、无硬否决权、
+  不修改输入表 / 台账 / 求解数值、不含任何大模型估算）；``engine/no/postprocess/executive_brief.py``
+  产出的简报含台账摘要与版本哈希、AOP 缺口瀑布（可加 / 非可加分列）、1..N 套方案权衡卡（库存资金
+  占用与营运资金成本分列）、双门禁醒目标识（``kpi_*`` 与 ``gap_*`` 严格分离）与质询清单。
+  新增 4 条路由：``POST /governance/executive-review``（无状态，强制草稿态）、
+  ``POST /assumptions/{id}/executive-review``（有状态，过确认门禁）、
+  ``POST /briefs/executive``（无状态，``fmt=json|html|xlsx``）、
+  ``POST /assumptions/{id}/briefs/executive``（有状态，job 闭环）。既有 ``/api/governance/*`` 与
+  ``POST /api/reports/export`` 零改动。
 """
 
 from __future__ import annotations
@@ -60,6 +71,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from engine.ai_governance.executive import (
+    ExecutiveGovernanceError,
+    run_executive_governance_review,
+)
 from engine.assumption_compiler import (
     AssumptionCompilation,
     AssumptionCompileError,
@@ -109,6 +124,16 @@ from engine.no.des_bridge import (
     prepare_des_with_overlay,
 )
 from engine.no.gfa_apply import build_gfa_apply_plan
+from engine.no.postprocess.executive_brief import (
+    ExecutiveBriefError,
+    build_executive_brief,
+    render_executive_brief_html,
+    write_executive_brief_xlsx,
+)
+from engine.no.postprocess.executive_evidence import (
+    build_plan_evidence_from_jobs,
+    merge_assumption_evidence,
+)
 from engine.no.postprocess.financial_gap import PlanFinancials, evaluate_financial_gap
 from engine.no.postprocess.job_financials import (
     JobFinancialsError,
@@ -2484,6 +2509,334 @@ async def evaluate_gap_from_jobs_stateful(
     payload = await _read_optional_json(request)
     project_id, scenario_id = _assumption_scope(payload)
     return assumption_gap_from_jobs_body_stateful(
+        cfg,
+        payload,
+        project_id=project_id,
+        scenario_id=scenario_id,
+        assumption_set_id=assumption_set_id,
+        coordinator=coordinator,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 / 4.3：分权式 AI 质询 + 高管决策简报（零 DDL：纯计算 + 产物导出）
+# ---------------------------------------------------------------------------
+
+#: 简报导出格式白名单
+BRIEF_FORMATS: tuple[str, ...] = ("json", "html", "xlsx")
+
+
+def _executive_gap_report(payload: Mapping[str, Any]) -> dict[str, Any]:
+    gap_report = payload.get("gap_report")
+    if not isinstance(gap_report, Mapping):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "EXECUTIVE_GAP_REPORT_REQUIRED",
+                "message": (
+                    "需提供 gap_report（显式缺口报告，可取自 /assumptions/evaluate-gap-from-jobs 的返回体）"
+                ),
+            },
+        )
+    return dict(gap_report)
+
+
+def _executive_optional_mapping(payload: Mapping[str, Any], key: str) -> dict[str, Any] | None:
+    value = payload.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "EXECUTIVE_PAYLOAD_INVALID", "message": f"{key} 必须是对象"},
+        )
+    return dict(value)
+
+
+def _executive_plans(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
+    value = payload.get("plans")
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)):
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "EXECUTIVE_PAYLOAD_INVALID", "message": "plans 必须是数组"},
+        )
+    plans: list[dict[str, Any]] = []
+    for index, item in enumerate(value):
+        if not isinstance(item, Mapping):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "EXECUTIVE_PAYLOAD_INVALID",
+                    "message": f"plans[{index}] 必须是对象",
+                },
+            )
+        plans.append(dict(item))
+    return plans
+
+
+def _executive_review_or_422(evidence: Mapping[str, Any], thresholds: Any) -> Any:
+    try:
+        return run_executive_governance_review(evidence, thresholds=thresholds)
+    except ExecutiveGovernanceError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_dict()) from exc
+
+
+def _stateless_executive_evidence(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """无状态沙盘证据：显式缺口报告 + 可选台账 / 方案证据；假设确认态一律强制为未确认。"""
+    assumption = _executive_optional_mapping(payload, "assumption")
+    if assumption is not None:
+        assumption["confirmed"] = False
+    return {
+        "gap_report": _executive_gap_report(payload),
+        "plans": _executive_plans(payload),
+        "assumption": assumption,
+        "plan_evidence": _executive_optional_mapping(payload, "plan_evidence"),
+    }
+
+
+def _stateful_executive_inputs(
+    cfg: AppConfig,
+    payload: Mapping[str, Any],
+    *,
+    project_id: str,
+    scenario_id: str,
+    assumption_set_id: str,
+    coordinator: HeadlessJobCoordinator,
+) -> tuple[dict[str, Any], dict[str, Any], Any, dict[str, Any], dict[str, Any]]:
+    """有状态正式口径：过假设集确认门禁 → job 闭环缺口 → 方案级证据（含 DES 压测与台账留痕）。"""
+    try:
+        frames = load_assumption_frames(cfg.project_db, project_id, scenario_id, assumption_set_id)
+    except KeyError as exc:
+        raise _not_found(project_id, scenario_id, assumption_set_id) from exc
+    decision = evaluate_assumption_gate(cfg.project_db, project_id, scenario_id, assumption_set_id)
+    _raise_assumption_gate(decision)
+    _ensure_gap_plan_scope(
+        payload.get("plans"), project_id=project_id, scenario_id=scenario_id, coordinator=coordinator
+    )
+    target = aop_target_from_frame(frames["aop_targets"])
+    gap_body = _gap_from_jobs_payload(payload, target, confirmed=True, coordinator=coordinator)
+    try:
+        plan_evidence = build_plan_evidence_from_jobs(
+            gap_body["plan_sources"], resolve_job_dir=_gap_job_resolver(coordinator)
+        )
+    except JobFinancialsError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_dict()) from exc
+    header = frames["business_assumption_sets"].to_dict(orient="records")[0]
+    compilation = _compile_or_422(frames)
+    ledger_block = {
+        "assumption_set_id": assumption_set_id,
+        "name": str(header.get("name") or ""),
+        "version_hash": decision.version_hash,
+        "confirmed": True,
+        "applied_assumptions": [dict(item) for item in compilation.applied_assumptions],
+        "merge_conflicts": [],
+    }
+    assumption = merge_assumption_evidence(ledger_block, plan_evidence) or ledger_block
+    evidence = {
+        "gap_report": gap_body,
+        "plans": list(gap_body.get("plans") or []),
+        "assumption": assumption,
+        "plan_evidence": plan_evidence,
+    }
+    return evidence, gap_body, decision, plan_evidence, assumption
+
+
+def executive_review_body_stateless(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """无状态沙盘高管质询：显式缺口报告 → 四角色分权质询（强制草稿态）。"""
+    evidence = _stateless_executive_evidence(payload)
+    packet = _executive_review_or_422(evidence, payload.get("thresholds"))
+    body = packet.model_dump()
+    body["draft"] = True
+    body["assumption_set_confirmed"] = False
+    body["source_assumption_confirmed"] = bool(evidence["gap_report"].get("assumption_set_confirmed"))
+    return body
+
+
+def executive_review_body_stateful(
+    cfg: AppConfig,
+    payload: Mapping[str, Any],
+    *,
+    project_id: str,
+    scenario_id: str,
+    assumption_set_id: str,
+    coordinator: HeadlessJobCoordinator,
+) -> dict[str, Any]:
+    """有状态正式高管质询：假设集确认门禁 + job 闭环证据 → 四角色分权质询。"""
+    evidence, _gap_body, decision, _plan_evidence, _assumption = _stateful_executive_inputs(
+        cfg,
+        payload,
+        project_id=project_id,
+        scenario_id=scenario_id,
+        assumption_set_id=assumption_set_id,
+        coordinator=coordinator,
+    )
+    packet = _executive_review_or_422(evidence, payload.get("thresholds"))
+    body = packet.model_dump()
+    body["assumption_set_id"] = assumption_set_id
+    body["version_hash"] = decision.version_hash
+    body["gate"] = decision.to_dict()
+    return body
+
+
+def _brief_format(payload: Mapping[str, Any]) -> str:
+    fmt = str(payload.get("fmt") or "json").strip().lower()
+    if fmt not in BRIEF_FORMATS:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "BRIEF_FORMAT_INVALID",
+                "message": f"fmt 必须是 {list(BRIEF_FORMATS)} 之一：{fmt}",
+            },
+        )
+    return fmt
+
+
+def _brief_or_422(gap_report: Mapping[str, Any], **kwargs: Any) -> Any:
+    try:
+        return build_executive_brief(gap_report, **kwargs)
+    except ExecutiveBriefError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_dict()) from exc
+
+
+def _brief_response(cfg: AppConfig, brief: Any, *, fmt: str, extra: Mapping[str, Any]) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "brief": brief.as_dict(),
+        "draft": brief.draft,
+        "assumption_set_confirmed": brief.assumption_set_confirmed,
+        "fmt": fmt,
+        "artifacts": [],
+    }
+    body.update(dict(extra))
+    if fmt == "json":
+        return body
+    out_dir = Path(cfg.exports_dir) / "briefs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"executive_brief_{uuid.uuid4().hex[:8]}"
+    if fmt == "html":
+        html_text = render_executive_brief_html(brief)
+        path = out_dir / f"{stem}.html"
+        path.write_text(html_text, encoding="utf-8")
+        body["html"] = html_text
+        body["artifacts"].append(
+            {"format": "html", "path": str(path), "bytes": len(html_text.encode("utf-8"))}
+        )
+    else:
+        path = write_executive_brief_xlsx(brief, out_dir / f"{stem}.xlsx")
+        body["artifacts"].append(
+            {"format": "xlsx", "path": str(path), "bytes": path.stat().st_size}
+        )
+    return body
+
+
+def executive_brief_body_stateless(cfg: AppConfig, payload: Mapping[str, Any]) -> dict[str, Any]:
+    """无状态沙盘高管决策简报：显式缺口报告 → 质询 → 简报（强制草稿态）。"""
+    fmt = _brief_format(payload)
+    evidence = _stateless_executive_evidence(payload)
+    packet = _executive_review_or_422(evidence, payload.get("thresholds"))
+    brief = _brief_or_422(
+        evidence["gap_report"],
+        plans=evidence["plans"],
+        assumption=evidence["assumption"],
+        plan_evidence=evidence["plan_evidence"],
+        governance=packet.model_dump(),
+        title=str(payload.get("title") or "高管决策简报（沙盘草稿）"),
+        forced_draft=True,
+    )
+    return _brief_response(cfg, brief, fmt=fmt, extra={"governance_review_id": packet.review_id})
+
+
+def executive_brief_body_stateful(
+    cfg: AppConfig,
+    payload: Mapping[str, Any],
+    *,
+    project_id: str,
+    scenario_id: str,
+    assumption_set_id: str,
+    coordinator: HeadlessJobCoordinator,
+) -> dict[str, Any]:
+    """有状态正式高管决策简报：假设集确认门禁 + job 闭环 → 质询 → 简报（可导出 HTML / Excel）。"""
+    fmt = _brief_format(payload)
+    evidence, gap_body, decision, plan_evidence, assumption = _stateful_executive_inputs(
+        cfg,
+        payload,
+        project_id=project_id,
+        scenario_id=scenario_id,
+        assumption_set_id=assumption_set_id,
+        coordinator=coordinator,
+    )
+    packet = _executive_review_or_422(evidence, payload.get("thresholds"))
+    brief = _brief_or_422(
+        gap_body,
+        plans=list(gap_body.get("plans") or []),
+        assumption=assumption,
+        plan_evidence=plan_evidence,
+        governance=packet.model_dump(),
+        title=str(payload.get("title") or "高管决策简报"),
+        plan_sources=list(gap_body.get("plan_sources") or []),
+    )
+    return _brief_response(
+        cfg,
+        brief,
+        fmt=fmt,
+        extra={
+            "assumption_set_id": assumption_set_id,
+            "version_hash": decision.version_hash,
+            "gate": decision.to_dict(),
+            "governance_review_id": packet.review_id,
+        },
+    )
+
+
+@router.post("/governance/executive-review")
+async def executive_review_stateless(request: Request) -> dict[str, Any]:
+    """无状态沙盘高管分权质询（显式缺口报告；输出强制 ``assumption_set_confirmed = false``）。"""
+    payload = await _read_optional_json(request)
+    return executive_review_body_stateless(payload)
+
+
+@router.post("/assumptions/{assumption_set_id}/executive-review")
+async def executive_review_stateful(
+    assumption_set_id: str,
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+) -> dict[str, Any]:
+    """有状态正式高管分权质询（job 闭环）：未确认 / 确认后被改一律 ``409``。"""
+    payload = await _read_optional_json(request)
+    project_id, scenario_id = _assumption_scope(payload)
+    return executive_review_body_stateful(
+        cfg,
+        payload,
+        project_id=project_id,
+        scenario_id=scenario_id,
+        assumption_set_id=assumption_set_id,
+        coordinator=coordinator,
+    )
+
+
+@router.post("/briefs/executive")
+async def executive_brief_stateless(
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """无状态沙盘高管决策简报（``fmt=json|html|xlsx``；输出强制草稿态）。"""
+    payload = await _read_optional_json(request)
+    return executive_brief_body_stateless(cfg, payload)
+
+
+@router.post("/assumptions/{assumption_set_id}/briefs/executive")
+async def executive_brief_stateful(
+    assumption_set_id: str,
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+) -> dict[str, Any]:
+    """有状态正式高管决策简报（job 闭环；``fmt=json|html|xlsx``；强制假设集确认门禁）。"""
+    payload = await _read_optional_json(request)
+    project_id, scenario_id = _assumption_scope(payload)
+    return executive_brief_body_stateful(
         cfg,
         payload,
         project_id=project_id,

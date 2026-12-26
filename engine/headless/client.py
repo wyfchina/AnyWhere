@@ -649,6 +649,62 @@ class AnyloHeadlessClient:
             self._request("POST", "/assumptions/evaluate-gap-from-jobs", json_body=body)
         )
 
+    # ------------------------------------------------------------------ 4.3 分权质询与高管简报
+
+    def executive_governance_review(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        """4.3 分权式 AI 质询（只读计算型：仅强制质询、无商业决策硬否决权、不改输入与求解数值）。
+
+        * 给出 ``assumption_set_id`` → 有状态正式质询（job 闭环；未确认 / 确认后被改抛
+          :class:`AnyloGateBlockedError`）；
+        * 缺省 → 无状态沙盘质询（需显式 ``gap_report``；输出 ``draft=true`` 且
+          ``assumption_set_confirmed=false``）。
+        """
+        body = dict(payload)
+        if assumption_set_id:
+            body["project_id"] = project_id
+            body["scenario_id"] = scenario_id
+            return self._json(
+                self._request(
+                    "POST",
+                    f"/assumptions/{assumption_set_id}/executive-review",
+                    json_body=body,
+                )
+            )
+        return self._json(self._request("POST", "/governance/executive-review", json_body=body))
+
+    def export_executive_brief(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        """4.3 高管决策简报（``payload["fmt"]`` 取 ``json`` / ``html`` / ``xlsx``）。
+
+        HTML / Excel 产物落服务端 ``exports/briefs/`` 并在 ``artifacts`` 中回传路径；
+        有状态入口沿用假设集确认门禁，无状态入口强制草稿态。
+        """
+        body = dict(payload)
+        if assumption_set_id:
+            body["project_id"] = project_id
+            body["scenario_id"] = scenario_id
+            return self._json(
+                self._request(
+                    "POST",
+                    f"/assumptions/{assumption_set_id}/briefs/executive",
+                    json_body=body,
+                )
+            )
+        return self._json(self._request("POST", "/briefs/executive", json_body=body))
+
     # ------------------------------------------------------------------ 任务生命周期
 
     def get_job(self, job_id: str) -> dict[str, Any]:

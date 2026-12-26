@@ -732,3 +732,49 @@ def test_sdk_solve_no_with_inline_assumption_ledger(server: _Server, case_dir: P
         assert result["assumption_version_hash"]
         assert result["variant"]["demand_multiplier"] == 1.5
         assert result["objective_total"] != plain["result"]["objective_total"]
+
+
+# ---------------------------------------------------------------- 11 4.3 分权质询与高管决策简报
+
+
+def test_sdk_executive_review_and_brief(server: _Server, case_dir: Path) -> None:
+    """SDK：``executive_governance_review`` + ``export_executive_brief``（无状态沙盘草稿态）。"""
+    with _client(server) as client:
+        solved = client.solve_no(
+            case_path=case_dir, level="L0", config=SOLVE_CONFIG, sync=True
+        )
+        no_job_id = str(solved["job"]["job_id"])
+        stressed = client.stress_test_des_from_no(
+            no_job_id, replications=2, seed=42, des_config=DES_CONFIG, sync=True
+        )
+        des_job_id = str(stressed["job"]["job_id"])
+
+        gap = client.evaluate_financial_gap_from_jobs(
+            {
+                **_sdk_assumption_payload(server),
+                "plans": [{"no_job_id": no_job_id, "des_job_id": des_job_id}],
+            }
+        )
+        payload = {"gap_report": gap, "plans": gap["plans"]}
+
+        review = client.executive_governance_review(payload)
+        assert review["draft"] is True
+        assert review["assumption_set_confirmed"] is False
+        assert review["gate_summary"]["gate_status"] == "CHALLENGE_REQUIRED"
+        assert len(review["isolation_audits"]) == 4
+        assert "硬否决" in review["gate_summary"]["non_veto_statement"]
+        rule_ids = {item["rule_id"] for item in review["compliance_checks"]}
+        assert {"COMP_ASSUMPTION_CONFIRMED", "COMP_GAP_PUBLISHABLE"} <= rule_ids
+
+        brief = client.export_executive_brief({**payload, "fmt": "xlsx"})
+        assert brief["draft"] is True
+        assert brief["assumption_set_confirmed"] is False
+        artifact = brief["artifacts"][0]
+        assert artifact["format"] == "xlsx"
+        assert Path(artifact["path"]).is_file()
+
+        with pytest.raises(AnyloGateBlockedError) as missing:
+            client.executive_governance_review({"plans": []})
+        assert missing.value.status_code == 422
+        assert missing.value.error_code == "EXECUTIVE_GAP_REPORT_REQUIRED"
+

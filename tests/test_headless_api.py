@@ -838,6 +838,11 @@ def test_existing_api_routes_untouched(api: _Api) -> None:
         # 4.2-3 新增 2 条路由：无状态台账编译预览 + 三向经营权衡预设（均为计算型，无写库能力）
         f"{HEADLESS_PREFIX}/assumptions/compile",
         f"{HEADLESS_PREFIX}/assumptions/tradeoff-presets",
+        # 4.3 新增 4 条路由：分权式 AI 质询（无状态 / 有状态）+ 高管决策简报（无状态 / 有状态）
+        f"{HEADLESS_PREFIX}/governance/executive-review",
+        f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}/executive-review",
+        f"{HEADLESS_PREFIX}/briefs/executive",
+        f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}/briefs/executive",
     }
     assert all(path.startswith(HEADLESS_PREFIX) for path in headless_paths)
 
@@ -1610,3 +1615,212 @@ def test_no_solve_accepts_inline_ledger_and_marks_unconfirmed(
     )
     assert not_object.status_code == 422, not_object.text
     assert not_object.json()["detail"]["error"] == "ASSUMPTION_PAYLOAD_INVALID"
+
+
+# ---------------------------------------------------------------- 11 4.3 分权质询与高管决策简报
+
+
+def _executive_gap_from_jobs(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> tuple[dict[str, Any], str, str]:
+    """真实跑 NO job + NO→DES 压测 job，再走 4.2-2 缺口评估得到显式缺口报告。"""
+    no_job_id = _solved_no_job(api, json_tables)
+    stressed = _stress_des_from_no(api, no_job_id)
+    assert stressed.status_code == 200, stressed.text
+    des_job_id = str(stressed.json()["job"]["job_id"])
+    payload = _assumption_payload(api.project_id, api.scenario_id)
+    response = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/evaluate-gap-from-jobs",
+        json={**payload, "plans": [{"no_job_id": no_job_id, "des_job_id": des_job_id}]},
+    )
+    assert response.status_code == 200, response.text
+    return response.json(), no_job_id, des_job_id
+
+
+def test_executive_review_stateless_is_draft_and_challenges_unpublishable(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """无状态高管质询：强制草稿态 + 不可发布门禁醒目 + 四角色隔离审计 + 只质询不硬否决。"""
+    gap_body, _no_job_id, _des_job_id = _executive_gap_from_jobs(api, json_tables)
+    plan_id = str(gap_body["plans"][0]["plan_id"])
+
+    review = api.client.post(
+        f"{HEADLESS_PREFIX}/governance/executive-review",
+        json={
+            "gap_report": gap_body,
+            "plans": gap_body["plans"],
+            "assumption": {
+                "assumption_set_id": "AS-SANDBOX",
+                "name": "沙盘假设集",
+                "version_hash": "sandbox-v1",
+                "confirmed": True,  # 输入声称已确认，无状态入口仍强制草稿态
+                "applied_assumptions": [
+                    {
+                        "assumption_type": "DEMAND_CHANGE",
+                        "scope": "GLOBAL",
+                        "target_id": "*",
+                        "field": "demand_multiplier",
+                        "value": 1.6,
+                        "effect": "APPLIED",
+                        "source_table": "business_assumptions",
+                        "note": "",
+                    }
+                ],
+                "merge_conflicts": [],
+            },
+            "plan_evidence": {
+                plan_id: {
+                    "des_attached": True,
+                    "no_service_level": 0.99,
+                    "des_overlay": {
+                        "included_site_ids": ["DC_01"],
+                        "excluded_site_ids": ["DC_02"],
+                    },
+                }
+            },
+        },
+    )
+    assert review.status_code == 200, review.text
+    body = review.json()
+    assert body["draft"] is True
+    assert body["assumption_set_confirmed"] is False
+    assert body["source_assumption_confirmed"] is False
+    assert body["gate_summary"]["gate_status"] == "CHALLENGE_REQUIRED"
+    assert body["mandatory_challenges"]
+    assert {audit["role_id"] for audit in body["isolation_audits"]} == {
+        "knowledge_expander",
+        "anomaly_diagnoser",
+        "compliance_auditor",
+        "premise_falsifier",
+    }
+    assert all(audit["slice_sha256"] for audit in body["isolation_audits"])
+
+    checks = {item["rule_id"]: item for item in body["compliance_checks"]}
+    assert checks["COMP_ASSUMPTION_CONFIRMED"]["status"] == "CHALLENGE"
+    # bm_t1 无 revenue 明细 → 缺口结论不可发布，必须醒目质询
+    assert checks["COMP_GAP_PUBLISHABLE"]["status"] == "CHALLENGE"
+    assert checks["COMP_DES_EVIDENCE"]["status"] == "PASS"
+    premise_ids = {item["challenge_id"] for item in body["premise_challenges"]}
+    assert {"PREM_DRAFT_LEDGER", "PREM_EXTREME_MULTIPLIER", "PREM_SINGLE_POINT_CLOSURE"} <= premise_ids
+    assert "硬否决" in body["gate_summary"]["non_veto_statement"]
+    assert "不修改" in body["no_mutation_statement"]
+
+    missing = api.client.post(f"{HEADLESS_PREFIX}/governance/executive-review", json={})
+    assert missing.status_code == 422, missing.text
+    assert missing.json()["detail"]["error"] == "EXECUTIVE_GAP_REPORT_REQUIRED"
+
+    bad_thresholds = api.client.post(
+        f"{HEADLESS_PREFIX}/governance/executive-review",
+        json={"gap_report": gap_body, "thresholds": {"min_otif_p10": 1.5}},
+    )
+    assert bad_thresholds.status_code == 422, bad_thresholds.text
+    assert bad_thresholds.json()["detail"]["error"] == "EXECUTIVE_THRESHOLDS_INVALID"
+
+
+def test_executive_brief_stateless_exports_json_html_and_xlsx(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """无状态高管简报：三种格式均可导出，草稿态与双门禁醒目呈现。"""
+    gap_body, _no_job_id, _des_job_id = _executive_gap_from_jobs(api, json_tables)
+    base = {"gap_report": gap_body, "plans": gap_body["plans"]}
+
+    for fmt in ("json", "html", "xlsx"):
+        response = api.client.post(f"{HEADLESS_PREFIX}/briefs/executive", json={**base, "fmt": fmt})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["draft"] is True
+        assert body["assumption_set_confirmed"] is False
+        assert body["brief"]["plan_cards"]
+        assert body["brief"]["dual_gates"]["separation_statement"]
+        if fmt == "json":
+            assert body["artifacts"] == []
+        else:
+            artifact = body["artifacts"][0]
+            assert artifact["format"] == fmt
+            path = Path(artifact["path"])
+            assert path.is_file()
+            assert path.suffix == f".{fmt}"
+            assert artifact["bytes"] > 0
+        if fmt == "html":
+            assert body["html"].startswith("<!DOCTYPE html>")
+            assert "草稿态" in body["html"]
+            assert "双门禁" in body["html"]
+            assert "不可发布" in body["html"]
+            assert "分权式 AI 质询" in body["html"]
+
+    bad = api.client.post(f"{HEADLESS_PREFIX}/briefs/executive", json={**base, "fmt": "pdf"})
+    assert bad.status_code == 422, bad.text
+    assert bad.json()["detail"]["error"] == "BRIEF_FORMAT_INVALID"
+
+
+def test_executive_review_and_brief_stateful_enforce_confirmation_gate(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """有状态正式口径：未确认 409；确认后 job 闭环出质询与简报（带版本哈希留痕）。"""
+    payload = _assumption_payload(api.project_id, api.scenario_id)
+    scope = {"project_id": api.project_id, "scenario_id": api.scenario_id}
+    put = api.client.put(f"{HEADLESS_PREFIX}/assumptions/AS-1", json={**payload, **scope})
+    assert put.status_code == 200, put.text
+
+    blocked = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/AS-1/executive-review",
+        json={**scope, "plans": [{"no_job_id": "JOB-NOT-EXIST"}]},
+    )
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["detail"]["reason_code"] == "NOT_CONFIRMED"
+
+    confirm = api.client.post(f"{HEADLESS_PREFIX}/assumptions/AS-1/confirm", json=scope)
+    assert confirm.status_code == 200, confirm.text
+
+    batch = api.client.post(
+        f"{HEADLESS_PREFIX}/batches",
+        json={
+            **scope,
+            "level": "L0",
+            "config": _SOLVE_CONFIG,
+            "variants": [{"variant_id": "v1"}],
+            "include_paths": True,
+        },
+    )
+    assert batch.status_code == 202, batch.text
+    job_id = str(batch.json()["jobs"][0])
+    final = _wait_job_terminal(api.client, job_id)
+    assert final["status"] == "SUCCEEDED", final
+
+    review = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/AS-1/executive-review",
+        json={**scope, "plans": [{"no_job_id": job_id}]},
+    )
+    assert review.status_code == 200, review.text
+    body = review.json()
+    assert body["assumption_set_confirmed"] is True
+    assert body["draft"] is False
+    assert body["version_hash"]
+    assert body["gate"]["passed"] is True
+    checks = {item["rule_id"]: item for item in body["compliance_checks"]}
+    # 未附带 DES 压测 → 仅 NO 服务率代理，必须列为必答质询
+    assert checks["COMP_DES_EVIDENCE"]["status"] == "CHALLENGE"
+    assert "PREM_PROXY_OTIF" in {item["challenge_id"] for item in body["premise_challenges"]}
+
+    brief = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/AS-1/briefs/executive",
+        json={**scope, "plans": [{"no_job_id": job_id}], "fmt": "html"},
+    )
+    assert brief.status_code == 200, brief.text
+    brief_body = brief.json()
+    assert brief_body["draft"] is False
+    assert brief_body["assumption_set_confirmed"] is True
+    assert brief_body["version_hash"] == body["version_hash"]
+    assert brief_body["brief"]["assumption_summary"]["version_hash"] == body["version_hash"]
+    assert brief_body["html"].startswith("<!DOCTYPE html>")
+    assert "双门禁" in brief_body["html"]
+    assert Path(brief_body["artifacts"][0]["path"]).is_file()
+
+    # 引用无状态输入的 job 一律 422（防张冠李戴）
+    no_job_id = _solved_no_job(api, json_tables)
+    mismatch = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/AS-1/executive-review",
+        json={**scope, "plans": [{"no_job_id": no_job_id}]},
+    )
+    assert mismatch.status_code == 422, mismatch.text
+    assert mismatch.json()["detail"]["error"] == "PLAN_SCOPE_MISMATCH"

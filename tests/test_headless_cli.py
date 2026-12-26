@@ -10,7 +10,8 @@ CLI 子进程（本地直连模式：进程内协调器 + 与 API 端点同一�
 5. ``pyproject.toml`` 的 ``[project.scripts]`` 入口声明；
 6. 4.1-2 ``assumptions`` 台账与缺口评估；4.2-1 ``gfa apply``；
 7. 4.2-2 ``stress-test from-no`` 一键压测 + ``assumptions evaluate-gap-from-jobs`` 缺口闭环；
-8. 4.2-3 ``assumptions compile`` / ``tradeoff-presets`` 台账编译与三向预设 + ``solve no --assumption-ledger``。
+8. 4.2-3 ``assumptions compile`` / ``tradeoff-presets`` 台账编译与三向预设 + ``solve no --assumption-ledger``；
+9. 4.3 ``governance executive-review`` 分权式 AI 质询 + ``briefs executive`` 高管决策简报导出。
 
 夹具见 :mod:`headless_support`（真实案例临时副本；``cases/`` 与 ``output/project.sqlite`` 均不被改动）。
 """
@@ -718,3 +719,117 @@ def test_cli_solve_no_with_inline_assumption_ledger(case_dir: Path, tmp_path: Pa
     assert result["assumption_version_hash"]
     assert result["variant"]["demand_multiplier"] == 1.5
     assert result["objective_total"] != plain["result"]["objective_total"]
+
+
+# ---------------------------------------------------------------- 10 4.3 分权质询与高管决策简报
+
+
+def test_cli_governance_executive_review_and_briefs(case_dir: Path, tmp_path: Path) -> None:
+    """``governance executive-review`` + ``briefs executive``：无状态沙盘草稿态 + 双门禁醒目呈现。"""
+    cfg, project_id, scenario_id = prepare_project(case_dir, tmp_path)
+    runs = Path(cfg.runs_dir)
+    env = {
+        "ANYLO_PROJECT_DB": str(cfg.project_db),
+        "ANYLO_CASES_DIR": str(cfg.cases_dir),
+        "ANYLO_EXPORTS_DIR": str(tmp_path / "exports"),
+    }
+
+    solved = _json_stdout(
+        _run_cli(
+            [
+                "solve",
+                "no",
+                str(case_dir),
+                "--level",
+                "L0",
+                "--config",
+                json.dumps(SOLVE_CONFIG),
+                "--json",
+            ],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    no_job_id = str(solved["job"]["job_id"])
+
+    out_dir = tmp_path / "des_from_no_43"
+    stressed = _json_stdout(
+        _run_cli(
+            [
+                "stress-test",
+                "from-no",
+                no_job_id,
+                "--replications",
+                "2",
+                "--seed",
+                "42",
+                "--des-config",
+                json.dumps(DES_CONFIG),
+                "--out-dir",
+                str(out_dir),
+                "--json",
+            ],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    des_job_id = str(stressed["job"]["job_id"])
+
+    gap_payload = {
+        **_cli_assumption_payload(project_id, scenario_id),
+        "plans": [{"no_job_id": no_job_id, "des_job_id": des_job_id}],
+    }
+    gap_path = tmp_path / "gap_from_jobs_43.json"
+    gap_path.write_text(json.dumps(gap_payload, ensure_ascii=False), encoding="utf-8")
+    gap = _json_stdout(
+        _run_cli(
+            ["assumptions", "evaluate-gap-from-jobs", "--payload", str(gap_path), "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+
+    review_payload = {"gap_report": gap, "plans": gap["plans"]}
+    review_path = tmp_path / "executive_review.json"
+    review_path.write_text(json.dumps(review_payload, ensure_ascii=False), encoding="utf-8")
+
+    review = _json_stdout(
+        _run_cli(
+            ["governance", "executive-review", "--payload", str(review_path), "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    assert review["draft"] is True
+    assert review["assumption_set_confirmed"] is False
+    assert review["gate_summary"]["gate_status"] == "CHALLENGE_REQUIRED"
+    assert len(review["isolation_audits"]) == 4
+    rule_ids = {item["rule_id"] for item in review["compliance_checks"]}
+    assert {"COMP_ASSUMPTION_CONFIRMED", "COMP_GAP_PUBLISHABLE"} <= rule_ids
+    assert "硬否决" in review["gate_summary"]["non_veto_statement"]
+
+    brief = _json_stdout(
+        _run_cli(
+            ["briefs", "executive", "--payload", str(review_path), "--fmt", "html", "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    assert brief["draft"] is True
+    assert brief["assumption_set_confirmed"] is False
+    assert brief["html"].startswith("<!DOCTYPE html>")
+    assert "双门禁" in brief["html"]
+    artifact = brief["artifacts"][0]
+    assert artifact["format"] == "html"
+    assert Path(artifact["path"]).is_file()
+
+    bad_path = tmp_path / "executive_review_bad.json"
+    bad_path.write_text(json.dumps({"plans": []}, ensure_ascii=False), encoding="utf-8")
+    blocked = _run_cli(
+        ["governance", "executive-review", "--payload", str(bad_path), "--json"],
+        runs_dir=runs,
+        extra_env=env,
+    )
+    assert blocked.returncode != 0, blocked.stdout + blocked.stderr
+    assert "EXECUTIVE_GAP_REPORT_REQUIRED" in blocked.stderr + blocked.stdout
+

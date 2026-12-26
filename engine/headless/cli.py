@@ -514,6 +514,50 @@ class LocalBackend:
             self._router.tradeoff_presets_body, {} if params is None else {"params": dict(params)}
         )
 
+    # ------------------------------------------------------------------ 4.3 分权质询与高管简报
+
+    def governance_executive_review(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        """分权式 AI 质询；给出 ``assumption_set_id`` 走有状态确认门禁，否则无状态沙盘（强制草稿态）。"""
+        if assumption_set_id:
+            return self._guard(
+                self._router.executive_review_body_stateful,
+                self._cfg,
+                payload,
+                project_id=str(project_id or ""),
+                scenario_id=str(scenario_id or ""),
+                assumption_set_id=assumption_set_id,
+                coordinator=self.coordinator,
+            )
+        return self._guard(self._router.executive_review_body_stateless, payload)
+
+    def briefs_executive(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        """高管决策简报（``payload["fmt"]`` = json / html / xlsx）。"""
+        if assumption_set_id:
+            return self._guard(
+                self._router.executive_brief_body_stateful,
+                self._cfg,
+                payload,
+                project_id=str(project_id or ""),
+                scenario_id=str(scenario_id or ""),
+                assumption_set_id=assumption_set_id,
+                coordinator=self.coordinator,
+            )
+        return self._guard(self._router.executive_brief_body_stateless, self._cfg, payload)
+
     # ------------------------------------------------------------------ 4.2-2 NO → DES 桥接
 
     def stress_test_des_from_no(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -810,6 +854,40 @@ class RemoteBackend:
         self, params: Mapping[str, Any] | None = None
     ) -> dict[str, Any]:
         return self._guard(self._client.get_tradeoff_presets, params)
+
+    # ------------------------------------------------------------------ 4.3 分权质询与高管简报
+
+    def governance_executive_review(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._guard(
+            self._client.executive_governance_review,
+            payload,
+            project_id=project_id,
+            scenario_id=scenario_id,
+            assumption_set_id=assumption_set_id,
+        )
+
+    def briefs_executive(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._guard(
+            self._client.export_executive_brief,
+            payload,
+            project_id=project_id,
+            scenario_id=scenario_id,
+            assumption_set_id=assumption_set_id,
+        )
 
     # ------------------------------------------------------------------ 4.2-1 GFA 一键入口
 
@@ -1191,6 +1269,93 @@ def _cmd_assumptions(args: argparse.Namespace, backend: Any) -> int:
     return EXIT_OK
 
 
+def _cmd_governance(args: argparse.Namespace, backend: Any) -> int:
+    """4.3 分权式 AI 质询（只读计算型：仅强制质询，无商业决策硬否决权）。"""
+    payload = _load_json_object(args.payload, what="高管质询入参") if args.payload else {}
+    if args.assumption_set_id and not (args.project_id and args.scenario_id):
+        raise CliError(
+            "有状态高管质询需同时提供 --project-id / --scenario-id / --assumption-set-id",
+            exit_code=EXIT_USAGE,
+        )
+    body = backend.governance_executive_review(
+        payload,
+        project_id=args.project_id,
+        scenario_id=args.scenario_id,
+        assumption_set_id=args.assumption_set_id,
+    )
+    gate = body.get("gate_summary") or {}
+    lines = [
+        f"[anylo] 分权式 AI 质询：gate_status={gate.get('gate_status')}"
+        f" draft={body.get('draft')}"
+        f" assumption_set_confirmed={body.get('assumption_set_confirmed')}"
+    ]
+    if body.get("version_hash"):
+        lines.append(f"  · 假设版本哈希={body['version_hash']}")
+    for item in body.get("compliance_checks") or ():
+        lines.append(
+            f"  - 合规 {item.get('rule_id')} status={item.get('status')}"
+            f" 必答={item.get('mandatory_challenge')}：{item.get('observed_value_text')}"
+        )
+    for item in body.get("premise_challenges") or ():
+        lines.append(
+            f"  ! 前提挑战 {item.get('challenge_id')}（{item.get('severity')}）"
+            f" {item.get('title')}：{item.get('question_for_owner')}"
+        )
+    for item in body.get("anomaly_findings") or ():
+        lines.append(
+            f"  · 异常 {item.get('anomaly_id')}（{item.get('severity')}）"
+            f" {item.get('title')}：{item.get('impact_summary')}"
+        )
+    for item in body.get("mandatory_challenges") or ():
+        lines.append(f"  ? 必答质询 {item.get('challenge_id')}（来源 {item.get('source_role')}）")
+    _emit(body, as_json=args.json, lines=lines)
+    return EXIT_OK
+
+
+def _cmd_briefs(args: argparse.Namespace, backend: Any) -> int:
+    """4.3 高管决策简报（json / html / xlsx）。"""
+    payload = _load_json_object(args.payload, what="高管简报入参") if args.payload else {}
+    if args.fmt:
+        payload["fmt"] = args.fmt
+    if args.assumption_set_id and not (args.project_id and args.scenario_id):
+        raise CliError(
+            "有状态高管简报需同时提供 --project-id / --scenario-id / --assumption-set-id",
+            exit_code=EXIT_USAGE,
+        )
+    body = backend.briefs_executive(
+        payload,
+        project_id=args.project_id,
+        scenario_id=args.scenario_id,
+        assumption_set_id=args.assumption_set_id,
+    )
+    brief = body.get("brief") or {}
+    lines = [
+        f"[anylo] 高管决策简报：fmt={body.get('fmt')} draft={body.get('draft')}"
+        f" assumption_set_confirmed={body.get('assumption_set_confirmed')}"
+    ]
+    if body.get("version_hash"):
+        lines.append(f"  · 假设版本哈希={body['version_hash']}")
+    gates = brief.get("dual_gates") or {}
+    lines.append(f"  · KPI 门禁：{(gates.get('kpi') or {}).get('headline')}")
+    lines.append(f"  · 经营缺口门禁：{(gates.get('gap') or {}).get('headline')}")
+    for card in brief.get("plan_cards") or ():
+        card_gates = card.get("gates") or {}
+        lines.append(
+            f"  - {card.get('plan_id')} kpi={(card_gates.get('kpi') or {}).get('badge')}"
+            f" gap={(card_gates.get('gap') or {}).get('badge')}"
+        )
+    recommendation = brief.get("recommendation") or {}
+    if recommendation:
+        lines.append(
+            f"  → 建议方案：{recommendation.get('recommended_plan_id') or '无'}"
+            f"（{recommendation.get('basis')}）"
+        )
+    for artifact in body.get("artifacts") or ():
+        lines.append(f"  · 产物 {artifact.get('format')}：{artifact.get('path')}")
+    _emit(body, as_json=args.json, lines=lines)
+    return EXIT_OK
+
+
 def _cmd_gfa(args: argparse.Namespace, backend: Any) -> int:
     payload = _load_json_object(args.payload, what="GFA 入参") if args.payload else {}
     if args.dry_run:
@@ -1359,6 +1524,33 @@ def build_parser() -> argparse.ArgumentParser:
         p_action.add_argument("--scenario-id")
         p_action.add_argument("--assumption-set-id")
         p_action.set_defaults(func=_cmd_assumptions)
+
+    p_governance = sub.add_parser("governance", help="分权式 AI 质询（4.3，只读计算型）")
+    governance_sub = p_governance.add_subparsers(dest="action", required=True)
+    p_exec_review = governance_sub.add_parser(
+        "executive-review",
+        parents=[common],
+        help="高管分权质询（给出 --assumption-set-id 走有状态确认门禁；缺省为无状态沙盘草稿态）",
+    )
+    p_exec_review.add_argument("--payload", help="质询入参 JSON 文件（gap_report / plans / plan_evidence）")
+    p_exec_review.add_argument("--project-id")
+    p_exec_review.add_argument("--scenario-id")
+    p_exec_review.add_argument("--assumption-set-id")
+    p_exec_review.set_defaults(func=_cmd_governance)
+
+    p_briefs = sub.add_parser("briefs", help="高管决策简报（4.3）")
+    briefs_sub = p_briefs.add_subparsers(dest="action", required=True)
+    p_exec_brief = briefs_sub.add_parser(
+        "executive",
+        parents=[common],
+        help="高管决策简报导出（--fmt json|html|xlsx；给出 --assumption-set-id 走有状态确认门禁）",
+    )
+    p_exec_brief.add_argument("--payload", help="简报入参 JSON 文件（gap_report / plans / plan_evidence / title）")
+    p_exec_brief.add_argument("--fmt", choices=["json", "html", "xlsx"], help="导出格式（缺省 json）")
+    p_exec_brief.add_argument("--project-id")
+    p_exec_brief.add_argument("--scenario-id")
+    p_exec_brief.add_argument("--assumption-set-id")
+    p_exec_brief.set_defaults(func=_cmd_briefs)
 
     p_gfa = sub.add_parser("gfa", help="GFA 候选点一键写入 NO 候选站点与选址属性（4.2-1）")
     gfa_sub = p_gfa.add_subparsers(dest="action", required=True)

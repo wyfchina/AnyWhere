@@ -55,11 +55,17 @@
   ``POST /briefs/executive``（无状态，``fmt=json|html|xlsx``）、
   ``POST /assumptions/{id}/briefs/executive``（有状态，job 闭环）。既有 ``/api/governance/*`` 与
   ``POST /api/reports/export`` 零改动。
+* **Phase 4 / 4.4 前端高管闭环支撑**：新增**唯一**一条只读下载路由
+  ``GET /briefs/download?file=``（仅服务 ``exports_dir/briefs`` 下白名单文件名
+  ``executive_brief_<8位hex>.html|xlsx``，零写库、不列目录）；``/no/solve`` 与 ``/des/from-no``
+  的非成功分支统一走 ``jsonable_encoder``（job 行含 datetime 列，原先直接 ``JSONResponse``
+  会报 500）。其余 4.1–4.3 端点契约零改动。
 """
 
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections import Counter
 from collections.abc import Mapping
@@ -68,7 +74,8 @@ from typing import Any
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import ValidationError
 
 from engine.ai_governance.executive import (
@@ -607,9 +614,10 @@ async def solve_no(
     final = coordinator.wait_for(job_id, timeout_seconds=wait_seconds)
     body = _result_response(final, include_tables=include_paths)
     if str(final["status"]) != "SUCCEEDED":
+        # 4.4 卫生修复：job 行含 datetime 列，必须走 jsonable_encoder，否则 JSONResponse 报 500
         return JSONResponse(
             status_code=409,
-            content={"error": f"JOB_{final['status']}", **body},
+            content=jsonable_encoder({"error": f"JOB_{final['status']}", **body}),
         )
     return body
 
@@ -2315,7 +2323,8 @@ def des_from_no_submit(
     final = coordinator.wait_for(job_id, timeout_seconds=wait_seconds)
     body = _result_response(final, include_tables=False)
     if str(final["status"]) != "SUCCEEDED":
-        return 409, {"error": f"JOB_{final['status']}", **body}
+        # 4.4 卫生修复：与 /no/solve 同因（job 行含 datetime 列），统一走 jsonable_encoder
+        return 409, jsonable_encoder({"error": f"JOB_{final['status']}", **body})
     return 200, body
 
 
@@ -2844,3 +2853,38 @@ async def executive_brief_stateful(
         assumption_set_id=assumption_set_id,
         coordinator=coordinator,
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 / 4.4：已导出简报文件只读下载（白名单文件名；不写库、不列目录）
+# ---------------------------------------------------------------------------
+
+#: 简报产物文件名白名单（与 ``_brief_response`` 的命名口径一致）
+BRIEF_FILE_PATTERN = re.compile(r"^executive_brief_[0-9a-f]{8}\.(?:html|xlsx)$")
+
+
+@router.get("/briefs/download")
+def download_executive_brief(
+    file: str = Query(..., description="已导出简报文件名（executive_brief_<8位hex>.html|xlsx）"),
+    cfg: AppConfig = Depends(get_app_config),
+) -> Any:
+    """只读下载 ``exports_dir/briefs`` 下已导出的高管决策简报（白名单文件名，零写库）。"""
+    name = str(file or "").strip()
+    if not BRIEF_FILE_PATTERN.match(name):
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "BRIEF_FILE_INVALID", "message": "文件名不在简报白名单内"},
+        )
+    base = (Path(cfg.exports_dir) / "briefs").resolve()
+    path = (base / name).resolve()
+    if path.parent != base or not path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "BRIEF_FILE_NOT_FOUND", "message": "未找到已导出的简报文件"},
+        )
+    media_type = (
+        "text/html; charset=utf-8"
+        if name.endswith(".html")
+        else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    return FileResponse(path, media_type=media_type, filename=name)

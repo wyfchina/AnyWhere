@@ -1,0 +1,88 @@
+== 4.4 红线核验（2026-12-26 22:05:48）==
+
+-- git status --porcelain --
+ M tests/test_headless_api.py
+ M web/api/routers/headless.py
+ M web/ui/src/api/client.ts
+ M web/ui/src/api/types.ts
+ M web/ui/src/pages/OverviewPage.tsx
+ M web/ui/tsconfig.app.tsbuildinfo
+?? docs/evidence/phase4/4.4-executive-ui/
+?? web/ui/src/components/executive/
+
+-- git log --oneline -3 --
+be2d679 feat(phase4): 4.3 分权式 AI 质询接入 + 高管决策简报扩展
+b6ccdb1 feat(phase4): 4.2-3 商业假设台账全类型补齐 + 台账自动驱动求解（Q8-A 两张新表、确定性编译器、台账驱动 /batches 与无状态沙盘、三向权衡预设）
+a41d229 feat(phase4): 4.2-2 NO→DES 显式桥接 + 一键压测 + job 结果转缺口评估
+
+-- engine/no/kernel.py 行数 --
+250
+（口径说明：`Get-Content` 逐行计数 = 250；早前记录的 225 是 `Measure-Object -Line` 的口径误差（不计末行/空行统计差异），已按 250 修正。文件本身自 4.3 起未改动。）
+-- git diff HEAD -- engine/no/kernel.py（应为空）--
+
+-- output/project.sqlite sha256 / 字节 --
+57005A9906E52374F50D37458DD9382B3CF1693638FCFB1C2910C604FA633BF4  35422208
+
+-- MCP 只读工具自检（源码中工具清单）--
+
+-- git diff HEAD --stat（4.4 全部改动）--
+ tests/test_headless_api.py        |  53 ++++++
+ web/api/routers/headless.py       |  50 +++++-
+ web/ui/src/api/client.ts          | 172 ++++++++++++++++++
+ web/ui/src/api/types.ts           | 366 +++++++++++++++++++++++++++++++++++++-
+ web/ui/src/pages/OverviewPage.tsx |  11 ++
+ web/ui/tsconfig.app.tsbuildinfo   |   2 +-
+ 6 files changed, 648 insertions(+), 6 deletions(-)
+
+-- 未跟踪文件 --
+docs/evidence/phase4/4.4-executive-ui/dump_headless_routes.py
+docs/evidence/phase4/4.4-executive-ui/e2e-4.4-api-pytest.log
+docs/evidence/phase4/4.4-executive-ui/executive-unit-pytest.log
+docs/evidence/phase4/4.4-executive-ui/headless-routes.json
+docs/evidence/phase4/4.4-executive-ui/pytest-new-4.4.log
+docs/evidence/phase4/4.4-executive-ui/regression-governance-report-mcp.log
+docs/evidence/phase4/4.4-executive-ui/regression-no-des-core.log
+docs/evidence/phase4/4.4-executive-ui/serve_4_4_e2e.py
+web/ui/src/components/executive/AssumptionLedgerPanel.tsx
+web/ui/src/components/executive/DualGatePanel.tsx
+web/ui/src/components/executive/ExecutiveWorkspace.tsx
+web/ui/src/components/executive/GapTradeoffPanel.tsx
+web/ui/src/components/executive/GovernanceBriefPanel.tsx
+web/ui/src/components/executive/PlanRunPanel.tsx
+web/ui/src/components/executive/TechDetails.tsx
+web/ui/src/components/executive/executiveLabels.ts
+web/ui/src/components/executive/executiveState.ts
+
+== 4.4 红线复验（2026-12-26 22:37:21，最终构建 + 干净会话 E2E 之后）==
+
+-- engine/no/kernel.py 行数（Get-Content 逐行）--
+250
+-- git diff HEAD -- engine/no/kernel.py engine/headless/mcp_server.py output/project.sqlite（应为空）--
+(空)
+-- output/project.sqlite sha256 / 字节 --
+57005A9906E52374F50D37458DD9382B3CF1693638FCFB1C2910C604FA633BF4  35422208
+-- ruff check . --
+All checks passed!
+-- npm run build（最终一次，见 npm-build-5-friendly-error.log）--
+exit 0；产物 dist/assets/index-C6MIvqa5.js 705.85 kB
+-- headless 路由快照（headless-routes.json）--
+28 routes / 27 paths（4.4 仅新增 1 条只读 GET /api/v1/headless/briefs/download）
+-- git diff HEAD --stat（4.4 全部改动，含最终前端修正）--
+ tests/test_headless_api.py        |  53 ++++++
+ web/api/routers/headless.py       |  50 +++++-
+ web/ui/src/api/client.ts          | 172 ++++++++++++++++++
+ web/ui/src/api/types.ts           | 366 +++++++++++++++++++++++++++++++++++++-
+ web/ui/src/pages/OverviewPage.tsx |  16 ++
+ web/ui/tsconfig.app.tsbuildinfo   |   2 +-
+ 6 files changed, 653 insertions(+), 6 deletions(-)
+-- git status --porcelain --
+ M tests/test_headless_api.py
+ M web/api/routers/headless.py
+ M web/ui/src/api/client.ts
+ M web/ui/src/api/types.ts
+ M web/ui/src/pages/OverviewPage.tsx
+ M web/ui/tsconfig.app.tsbuildinfo
+?? docs/evidence/phase4/4.4-executive-ui/
+?? web/ui/src/components/executive/
+-- 零 DDL --
+4.4 未新增任何持久化表；仅 1 条只读下载路由 + 前端组件。

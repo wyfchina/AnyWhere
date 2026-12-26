@@ -843,6 +843,8 @@ def test_existing_api_routes_untouched(api: _Api) -> None:
         f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}/executive-review",
         f"{HEADLESS_PREFIX}/briefs/executive",
         f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}/briefs/executive",
+        # 4.4 新增 1 条只读路由：已导出简报文件下载（白名单文件名，零写库）
+        f"{HEADLESS_PREFIX}/briefs/download",
     }
     assert all(path.startswith(HEADLESS_PREFIX) for path in headless_paths)
 
@@ -1824,3 +1826,54 @@ def test_executive_review_and_brief_stateful_enforce_confirmation_gate(
     )
     assert mismatch.status_code == 422, mismatch.text
     assert mismatch.json()["detail"]["error"] == "PLAN_SCOPE_MISMATCH"
+
+
+# ---------------------------------------------------------------- 12 4.4 前端闭环支撑
+
+
+def test_solve_no_non_success_branch_returns_409_not_500(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """4.4 卫生修复：``/no/solve`` 同步等到非成功终态必须 ``409``（job 行含 datetime 列，原先报 500）。"""
+    payload = _solve_payload(
+        json_tables,
+        sync=True,
+        include_paths=False,
+        timeout_seconds=0.05,  # 极小超时 → 子进程被强杀并置 TIMED_OUT
+    )
+    response = api.client.post(f"{HEADLESS_PREFIX}/no/solve", json=payload)
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["error"].startswith("JOB_")
+    assert body["job"]["status"] in {"TIMED_OUT", "FAILED", "CANCELLED"}
+    # datetime 列必须已序列化为字符串（jsonable_encoder 生效）
+    assert isinstance(body["job"]["created_at"], str)
+
+
+def test_brief_download_serves_only_whitelisted_exported_files(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """4.4 只读下载路由：白名单外 ``422``、不存在 ``404``、已导出简报可下载且零写库。"""
+    bad = api.client.get(f"{HEADLESS_PREFIX}/briefs/download", params={"file": "../../project.sqlite"})
+    assert bad.status_code == 422, bad.text
+    assert bad.json()["detail"]["error"] == "BRIEF_FILE_INVALID"
+
+    missing = api.client.get(
+        f"{HEADLESS_PREFIX}/briefs/download", params={"file": "executive_brief_deadbeef.html"}
+    )
+    assert missing.status_code == 404, missing.text
+    assert missing.json()["detail"]["error"] == "BRIEF_FILE_NOT_FOUND"
+
+    gap_body, _no_job_id, _des_job_id = _executive_gap_from_jobs(api, json_tables)
+    brief = api.client.post(
+        f"{HEADLESS_PREFIX}/briefs/executive",
+        json={"gap_report": gap_body, "plans": gap_body["plans"], "fmt": "xlsx"},
+    )
+    assert brief.status_code == 200, brief.text
+    name = Path(brief.json()["artifacts"][0]["path"]).name
+
+    download = api.client.get(f"{HEADLESS_PREFIX}/briefs/download", params={"file": name})
+    assert download.status_code == 200, download.text
+    assert download.content[:2] == b"PK"  # xlsx 为 ZIP 容器
+    assert len(download.content) > 0
+

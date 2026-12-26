@@ -14,7 +14,10 @@
 * **重启恢复**：协调器启动时把残留的 ``RUNNING`` / ``QUEUED`` 脏任务显式标为 ``FAILED``
   （``error_code=PROCESS_INTERRUPTED``），不静默悬挂；
 * **审计兜底**：子进程被强杀 / 崩溃而未落盘 ``run_manifest.json`` 时，由协调器补写一份
-  ``CANCELLED`` / ``TIMED_OUT`` / ``FAILED`` 清单（清单本身不可改写，worker 已写则不动）。
+  ``CANCELLED`` / ``TIMED_OUT`` / ``FAILED`` 清单（清单本身不可改写，worker 已写则不动）；
+* **可选终态回调**（3.2）：构造参数 ``notifier`` 需实现 ``notify_job_terminal`` /
+  ``notify_batch_terminal``（见 :class:`engine.headless.webhook.WebhookNotifier`）；
+  回调异常只留痕，**绝不改写任务 / 批次状态**。
 
 调度由 :meth:`HeadlessJobCoordinator.poll` 驱动（可由 3.2 的事件循环或
 :meth:`start` 的后台线程周期调用），便于确定性测试。
@@ -112,6 +115,7 @@ class HeadlessJobCoordinator:
         repo_root: str | Path | None = None,
         recover_on_start: bool = True,
         default_timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        notifier: Any | None = None,
     ) -> None:
         self._db = db_url_or_path
         self._runs_dir = Path(runs_dir)
@@ -124,6 +128,8 @@ class HeadlessJobCoordinator:
             Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[2]
         )
         self._default_timeout = float(default_timeout_seconds)
+        #: 可选终态回调（3.2 Webhook）；异常全吞，绝不影响任务状态
+        self._notifier = notifier
 
         self._procs: dict[str, subprocess.Popen[bytes]] = {}
         self._batch_ids: set[str] = set()
@@ -267,6 +273,27 @@ class HeadlessJobCoordinator:
     def running_job_ids(self) -> list[str]:
         with self._lock:
             return sorted(self._procs)
+
+    # ------------------------------------------------------------------ 终态回调
+
+    def _notify_job(self, job: Mapping[str, Any] | None) -> None:
+        """任务进入终态时触发可选回调（Webhook）；任何异常只留痕，不改写任务状态。"""
+        notifier = self._notifier
+        if notifier is None or not job:
+            return
+        try:
+            notifier.notify_job_terminal(job)
+        except Exception:  # noqa: BLE001 - 回调失败绝不把任务改写为 FAILED
+            LOGGER.exception("任务终态回调失败 job_id=%s", job.get("job_id"))
+
+    def _notify_batch(self, batch: Mapping[str, Any] | None) -> None:
+        notifier = self._notifier
+        if notifier is None or not batch:
+            return
+        try:
+            notifier.notify_batch_terminal(batch)
+        except Exception:  # noqa: BLE001 - 回调失败绝不改写批次状态
+            LOGGER.exception("批次终态回调失败 batch_id=%s", batch.get("batch_id"))
 
     # ------------------------------------------------------------------ 重启恢复
 
@@ -419,7 +446,7 @@ class HeadlessJobCoordinator:
     def _fail_job(self, job: Mapping[str, Any], *, error_code: str, error_message: str) -> None:
         job_id = str(job["job_id"])
         now = datetime.now(timezone.utc)
-        update_headless_job(
+        updated = update_headless_job(
             self._db,
             job_id,
             status="FAILED",
@@ -437,6 +464,7 @@ class HeadlessJobCoordinator:
             finished_at=now,
         )
         self._note_batch(str(job.get("batch_id") or ""))
+        self._notify_job(updated or job)
 
     def _reap_finished(self) -> None:
         for job_id, proc in list(self._procs.items()):
@@ -495,7 +523,7 @@ class HeadlessJobCoordinator:
             error_message = f"子进程退出码 {returncode}，未落盘 {MANIFEST_FILENAME}"
 
         finished_at = datetime.now(timezone.utc)
-        update_headless_job(
+        updated = update_headless_job(
             self._db,
             job_id,
             status=status,
@@ -515,6 +543,7 @@ class HeadlessJobCoordinator:
             )
         LOGGER.info("回收任务 job_id=%s status=%s exit=%s", job_id, status, returncode)
         self._note_batch(str(job.get("batch_id") or ""))
+        self._notify_job(updated or job)
 
     def _enforce_timeouts(self) -> None:
         now = datetime.now(timezone.utc)
@@ -533,7 +562,7 @@ class HeadlessJobCoordinator:
             error_message = (
                 f"任务超时（{float(timeout)}s）已被强杀，退出码 {exit_code}"
             )
-            update_headless_job(
+            updated = update_headless_job(
                 self._db,
                 job_id,
                 status="TIMED_OUT",
@@ -552,6 +581,7 @@ class HeadlessJobCoordinator:
             )
             LOGGER.warning("任务超时强杀 job_id=%s pid=%s", job_id, proc.pid)
             self._note_batch(str(job.get("batch_id") or ""))
+            self._notify_job(updated or job)
 
     # ------------------------------------------------------------------ 取消
 
@@ -599,6 +629,7 @@ class HeadlessJobCoordinator:
                 finished_at=now,
             )
             self._note_batch(str(job.get("batch_id") or ""))
+            self._notify_job(updated or job)
             return {**(updated or job), "cancelled": True, "exit_code": exit_code}
 
     def _terminate(self, proc: subprocess.Popen[bytes]) -> int | None:
@@ -730,7 +761,7 @@ class HeadlessJobCoordinator:
                 status = next(
                     (name for name in _BATCH_FAILURE_PRIORITY if name in statuses), "FAILED"
                 )
-            update_headless_batch(
+            updated = update_headless_batch(
                 self._db,
                 batch_id,
                 status=status,
@@ -738,6 +769,7 @@ class HeadlessJobCoordinator:
                 started_at=min(started) if started else None,
                 finished_at=max(finished) if finished else datetime.now(timezone.utc),
             )
+            self._notify_batch(updated or {**batch, "status": status})
             return
 
         status = "RUNNING" if any(item in ("RUNNING",) for item in statuses) else "QUEUED"

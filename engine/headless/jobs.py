@@ -20,6 +20,14 @@
 诊断性钩子（仅用于取消 / 超时验收，**不参与任何业务口径**）：
 ``hold_seconds``（执行前阻塞秒数）与 ``hold_child``（额外派生一个同样阻塞的子进程，
 用于验证「杀任务 = 杀进程树」）。
+
+3.2 新增（均为可选、默认关闭，不影响 3.1 既有行为）：
+
+* ``input.no_tables_path`` —— 旁路 NO 规范表（``.json`` 或 CSV 目录）；DB 来源自动补齐
+  班次阶梯与 11 张 NO 规范表（``load_bundle_from_db`` 不装这些表）；
+* ``variant`` —— 批跑变体 overlay（需求乘子 / 关税乘子 / 候选站点三态）；
+* ``include_paths`` —— 求解后落盘 :func:`engine.no.postprocess.path_reconstructor.reconstruct_paths`
+  的 4 张标准视图（``tables/paths/*.csv``）并在 ``summary.paths`` 给出行数。
 """
 
 from __future__ import annotations
@@ -35,8 +43,15 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 from sqlalchemy.exc import OperationalError
 
+from engine.headless.inputs import (
+    BundleView,
+    InputMaterializeError,
+    apply_variant_overlay,
+    read_no_tables,
+)
 from engine.headless.manifest import TABLES_DIRNAME
 from engine.no.compiler import compile_no_model_input
 from engine.no.compiler_l1 import attach_no_l1
@@ -46,9 +61,15 @@ from engine.no.contracts import NoRunConfig
 from engine.no.ir import canonical_sha256
 from engine.no.kernel import run_no_plan
 from engine.no.module_registry import default_modules_for
+from engine.no.postprocess.path_reconstructor import reconstruct_paths
 from engine.scenario_loader import load_case_scenario
 from engine.sop.solver_backend import probe_available_solvers
-from engine.storage.repository import load_bundle_from_db
+from engine.storage.repository import (
+    NO_SCENARIO_TABLE_NAMES,
+    load_bundle_from_db,
+    load_no_scenario_tables,
+    load_production_shift_tiers,
+)
 
 #: 允许的 NO 层级
 NO_LEVELS: tuple[str, ...] = ("L0", "L1", "L2", "L3")
@@ -140,6 +161,64 @@ def load_input_bundle(spec: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
     )
 
 
+def _load_db_extra_with_retry(
+    db_path: str,
+    project_id: str,
+    scenario_id: str,
+    *,
+    attempts: int = 5,
+    backoff_seconds: float = 0.5,
+) -> dict[str, Any]:
+    """从规范工程库读取班次阶梯与 11 张 NO 规范表（与案例包读取同样做锁冲突重试）。"""
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            extra: dict[str, Any] = {
+                "production_shift_tiers": load_production_shift_tiers(
+                    db_path, project_id, scenario_id
+                )
+            }
+            tables = load_no_scenario_tables(db_path, project_id, scenario_id)
+            for name in NO_SCENARIO_TABLE_NAMES:
+                extra[name] = tables[name]
+            return extra
+        except (OperationalError, sqlite3.OperationalError) as exc:  # noqa: PERF203
+            text = str(exc).lower()
+            if "locked" not in text and "busy" not in text:
+                raise
+            last_error = exc
+            time.sleep(backoff_seconds * (attempt + 1))
+    raise JobExecutionError(
+        "INPUT_DB_LOCKED",
+        f"读取输入库 NO 规范表持续被锁（{attempts} 次重试后仍失败）：{last_error}",
+    )
+
+
+def resolve_extra_frames(spec: Mapping[str, Any], source: Mapping[str, Any]) -> dict[str, Any]:
+    """装配覆盖帧：旁路 NO 规范表 + DB 来源的班次阶梯与 NO 规范表。
+
+    * ``input.no_tables_path``（``.json`` 文件或 CSV 目录）优先级最高；
+    * DB 来源自动补齐 ``production_shift_tiers`` 与 11 张 NO 规范表
+      （``load_bundle_from_db`` 不装这些表，缺了 L1/L2/L3 会 fail-closed）；
+    * 案例目录来源不补齐（缺表按既有契约处理）。
+    """
+    extra: dict[str, Any] = {}
+    no_tables_path = spec.get("no_tables_path")
+    if no_tables_path:
+        try:
+            extra.update(read_no_tables(no_tables_path))
+        except InputMaterializeError as exc:
+            raise JobExecutionError("INPUT_INVALID", str(exc)) from exc
+
+    if source.get("source") == "db":
+        db_extra = _load_db_extra_with_retry(
+            str(source["db_path"]), str(source["project_id"]), str(source["scenario_id"])
+        )
+        for name, frame in db_extra.items():
+            extra.setdefault(name, frame)
+    return extra
+
+
 def build_no_config(overrides: Mapping[str, Any] | None) -> NoRunConfig:
     """由请求里的 ``config`` 覆盖构造 ``NoRunConfig``（未知字段 fail-closed）。"""
     fields = dict(overrides or {})
@@ -158,23 +237,29 @@ def build_no_config(overrides: Mapping[str, Any] | None) -> NoRunConfig:
         raise JobExecutionError("CONFIG_INVALID", f"NoRunConfig 构造失败：{exc}") from exc
 
 
-def compile_no_ir(bundle: Any, config: NoRunConfig, level: str, source: Mapping[str, Any]) -> Any:
-    """按层级编译 IR（L3 的 11 张 NO 规范表：DB 来源从库读，案例目录来源按全空编译）。"""
+def compile_no_ir(
+    bundle: Any,
+    config: NoRunConfig,
+    level: str,
+    source: Mapping[str, Any],
+    *,
+    extra: Mapping[str, Any] | None = None,
+) -> Any:
+    """按层级编译 IR。
+
+    覆盖帧（``extra``）通过 :class:`engine.headless.inputs.BundleView` 挂到 bundle 视图上，
+    不改动 CaseBundle 本身；L3 统一走显式 ``no_tables=``（不再二选一读库），
+    避免二次读库与变体覆盖丢失。
+    """
+    view: Any = BundleView(bundle, extra) if extra else bundle
     if level == "L0":
-        return compile_no_model_input(bundle, config)
+        return compile_no_model_input(view, config)
     if level == "L1":
-        return attach_no_l1(compile_no_model_input(bundle, config), bundle)
+        return attach_no_l1(compile_no_model_input(view, config), view)
     if level == "L2":
-        return attach_no_l2(attach_no_l1(compile_no_model_input(bundle, config), bundle), bundle)
-    if source.get("source") == "db":
-        return compile_no_l3_model_input(
-            bundle,
-            config,
-            db_url_or_path=source["db_path"],
-            project_id=source["project_id"],
-            scenario_id=source["scenario_id"],
-        )
-    return compile_no_l3_model_input(bundle, config)
+        return attach_no_l2(attach_no_l1(compile_no_model_input(view, config), view), view)
+    resolved = {name: (extra or {}).get(name) for name in NO_SCENARIO_TABLE_NAMES}
+    return compile_no_l3_model_input(view, config, no_tables=resolved)
 
 
 def solver_version_of(solver_name: str | None) -> str | None:
@@ -295,9 +380,15 @@ def run_no_job(
 
     bundle, source = load_input_bundle(request.get("input") or {})
     config = build_no_config(request.get("config"))
+    extra = resolve_extra_frames(request.get("input") or {}, source)
+    try:
+        extra, applied = apply_variant_overlay(bundle, extra, request.get("variant"), config=config)
+    except InputMaterializeError as exc:
+        raise JobExecutionError("VARIANT_INVALID", str(exc)) from exc
     payload = _base_payload("NO_SOLVE" if solve else "NO_VALIDATE", level, source)
+    payload["variant"] = applied or None
 
-    ir = compile_no_ir(bundle, config, level, source)
+    ir = compile_no_ir(bundle, config, level, source, extra=extra)
     payload["input_sha256"] = ir.fingerprint()
     payload["config_sha256"] = config.fingerprint()
 
@@ -317,6 +408,43 @@ def run_no_job(
     rel_paths: list[str] = []
     if bool(request.get("write_tables", True)):
         rel_paths = write_result_tables(result.tables, job_dir, subdir=tables_subdir)
+
+    paths_summary: dict[str, Any] | None = None
+    paths_notes: list[str] = []
+    if bool(request.get("include_paths")):
+        try:
+            reconstruction = reconstruct_paths(ir, result)
+        except Exception as exc:  # noqa: BLE001 - 还原失败按可归类错误上报
+            raise JobExecutionError("PATH_RECONSTRUCT_FAILED", f"全路径还原失败：{exc}") from exc
+        path_tables = {
+            "path_detail": reconstruction.path_detail,
+            "gross_margin": reconstruction.gross_margin,
+            "product_profitability": reconstruction.product_profitability,
+            "destination_profitability": reconstruction.destination_profitability,
+        }
+        if bool(request.get("write_tables", True)):
+            rel_paths.extend(
+                write_result_tables(path_tables, job_dir, subdir=f"{tables_subdir}/paths")
+            )
+        paths_summary = {name: int(len(frame)) for name, frame in sorted(path_tables.items())}
+        paths_notes = [str(item) for item in reconstruction.notes]
+
+    service_summary: dict[str, Any] | None = None
+    demand_table = result.tables.get("demand")
+    if isinstance(demand_table, pd.DataFrame) and not demand_table.empty:
+        demand_qty = float(demand_table["demand_qty"].sum())
+        delivered_qty = float(demand_table["delivered_qty"].sum())
+        unmet_qty = (
+            float(demand_table["unmet_qty"].sum())
+            if "unmet_qty" in demand_table.columns
+            else max(0.0, demand_qty - delivered_qty)
+        )
+        service_summary = {
+            "demand_qty": demand_qty,
+            "delivered_qty": delivered_qty,
+            "unmet_qty": unmet_qty,
+            "service_level": (delivered_qty / demand_qty) if demand_qty > 0 else 1.0,
+        }
 
     payload.update(
         {
@@ -355,6 +483,18 @@ def run_no_job(
                 "kpi_gate_reason": str(result.kpi_gate_reason),
                 "iis": result.iis,
                 "max_threads": max_threads,
+                "paths": paths_summary,
+                "paths_notes": paths_notes,
+                "service": service_summary,
+                "solution_pool": [
+                    {
+                        "iteration": int(candidate.iteration),
+                        "status": str(candidate.status),
+                        "objective_total": float(candidate.objective_total),
+                    }
+                    for candidate in result.solution_pool
+                ],
+                "variant": applied or None,
             },
         }
     )

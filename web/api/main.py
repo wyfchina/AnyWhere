@@ -5,20 +5,24 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from engine.headless.coordinator import HeadlessJobCoordinator
+from engine.headless.webhook import WebhookNotifier
 from engine.storage.repository import migrate_inventory_policy_extensions
 from web.api.bootstrap import sync_workspace_to_db
-from web.api.config import AppConfig, get_config
+from web.api.config import AppConfig, get_config, resolve_headless_state_db
 from web.api.jobs import JobManager
 from web.api.routers import (
     analytics,
     des,
     governance,
+    headless,
     jobs,
     projects,
     reports,
@@ -47,9 +51,37 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             migrate_inventory_policy_extensions(cfg.project_db)
         except Exception:  # noqa: BLE001 - 迁移失败不阻断启动，缺口由后续接口如实暴露
             _LOGGER.warning("库存策略扩展迁移失败（不影响既有功能）", exc_info=True)
+
+        # 3.2：headless 协调器（启动即清扫残留 RUNNING/QUEUED 脏任务）
+        app_instance.state.headless_coordinator = None
+        app_instance.state.headless_notifier = None
+        if cfg.headless_enabled:
+            try:
+                notifier = WebhookNotifier(
+                    registry_dir=Path(cfg.runs_dir) / "headless" / "_webhooks"
+                )
+                coordinator = HeadlessJobCoordinator(
+                    db_url_or_path=resolve_headless_state_db(cfg),
+                    runs_dir=cfg.runs_dir,
+                    max_concurrency=cfg.headless_max_concurrency,
+                    repo_root=cfg.root_dir,
+                    notifier=notifier,
+                )
+                coordinator.start()
+                app_instance.state.headless_coordinator = coordinator
+                app_instance.state.headless_notifier = notifier
+            except Exception:  # noqa: BLE001 - headless 不可用不得影响既有 /api/*
+                _LOGGER.warning("headless 协调器初始化失败（/api/v1/headless/* 返回 503）", exc_info=True)
         try:
             yield
         finally:
+            coordinator = getattr(app_instance.state, "headless_coordinator", None)
+            if coordinator is not None:
+                try:
+                    # 优雅回收：停止调度线程并强杀在跑子进程树（不留僵尸）
+                    coordinator.stop(cancel_running=True)
+                except Exception:  # noqa: BLE001 - 收尾失败不掩盖主流程
+                    _LOGGER.warning("headless 协调器关闭失败", exc_info=True)
             jm.shutdown()
 
     app = FastAPI(
@@ -88,6 +120,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     api_router.include_router(routing.router)
     api_router.include_router(des.router)
     api_router.include_router(governance.router)
+    # 3.2：版本化 headless API（/api/v1/headless/*，与既有 /api/* 互不冲突）
+    api_router.include_router(headless.router)
 
     app.include_router(api_router)
 

@@ -1,0 +1,832 @@
+"""Phase 3 / 3.2：``/api/v1/headless/*`` 真实接口端到端验收（6 组）。
+
+覆盖 3.2 验收门槛：
+
+1. **鉴权矩阵**：未配置 ``ANYLO_API_TOKENS`` 时回环放行、非回环 ``403``；
+   配置后缺头 / 错头 ``401``、正确 Bearer 放行；
+2. **无状态** ``/validate`` 与 ``/no/solve``：JSON 与 ZIP 均跑通并产出全路径 4 视图 +
+   ``run_manifest``；含 ERROR 输入被 ``422`` 硬阻断（带 ``skip_gate=true`` 仍阻断）；
+   不可行案例返回结构化中文 IIS；
+3. **幂等**：相同 ``Idempotency-Key`` 重复 ``POST /no/solve`` 与 ``POST /batches``
+   返回原 ID、不重复求解；
+4. **批跑与取消**：8 组情景矩阵并发跑通 + 帕累托对比表；运行中
+   ``POST /jobs/{id}/cancel`` 与 ``POST /batches/{id}/cancel`` 真实终止子进程树；
+5. **Webhook**：本地临时 HTTP 接收器验证成功投递、3 次重试、目标不可达不影响任务 ``SUCCEEDED``；
+6. **既有** ``/api/*`` **零破坏**：路由清单与前缀隔离、``/api/health`` 正常。
+
+夹具说明：
+
+* 真实案例 ``cases/benchmarks/bm_t1_single_chain`` 的 ``base/`` 缺 ``production_shift_tiers.csv``，
+  因此在**临时副本**中补一份 DEFAULT 阶梯行；``cases/`` 只读目录本身不被改动；
+* ``/batches`` 需要通过 P3.3 运行硬门禁的工程情景：夹具用**临时 project DB** +
+  临时 ``cases_dir``（``sync_workspace_to_db`` 导入）后调用 ``confirm_scenario_inputs``
+  确认输入版本；**绝不指向** ``output/project.sqlite``（lifespan 会写库）；
+* 取消用例的长耗时任务通过协调器直接登记（3.1 诊断性 ``hold_seconds`` 钩子），
+  被测对象是 HTTP 取消端点本身——必须真实终止子进程树。
+"""
+
+from __future__ import annotations
+
+import copy
+import csv
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import zipfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+from engine.headless.inputs import CASE_TABLE_CSV_FILES
+from engine.run_gate import confirm_scenario_inputs
+from web.api.bootstrap import sync_workspace_to_db
+from web.api.config import AppConfig
+from web.api.main import create_app
+
+ROOT = Path(__file__).resolve().parents[1]
+CASE_SOURCE = ROOT / "cases" / "benchmarks" / "bm_t1_single_chain"
+HEADLESS_PREFIX = "/api/v1/headless"
+TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT"}
+
+TIER_COLUMNS = (
+    "line_id",
+    "base_shifts",
+    "max_shifts",
+    "hours_per_shift_month",
+    "calibrated_effective_cap_ratio",
+    "extra_shift_fixed_cost_cny_per_month",
+    "max_overtime_hours_per_month",
+    "overtime_cost_cny_per_hour",
+    "subcontract_allowed",
+    "subcontract_max_units_per_month",
+    "subcontract_premium_cny_per_unit",
+)
+
+HOLD_CHILD_PATTERN = re.compile(r"hold_child_pid=(\d+)")
+
+
+# ---------------------------------------------------------------- 夹具与工具
+
+
+@pytest.fixture(scope="module")
+def case_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """真实案例的临时副本 + 班次阶梯夹具（不改动 ``cases/``）。"""
+    target = tmp_path_factory.mktemp("headless_api_case") / "bm_t1_single_chain"
+    shutil.copytree(CASE_SOURCE, target)
+    lines_csv = target / "base" / "production_lines.csv"
+    line_ids = [
+        row.split(",")[0].strip()
+        for row in lines_csv.read_text(encoding="utf-8").splitlines()[1:]
+        if row.strip()
+    ]
+    rows = [",".join(TIER_COLUMNS)]
+    for line_id in line_ids:
+        rows.append(
+            ",".join(
+                [
+                    line_id,
+                    "1",
+                    "3",
+                    "160.0",
+                    "1.0",
+                    "1000.0",
+                    "40.0",
+                    "50.0",
+                    "True",
+                    "0.0",
+                    "0.0",
+                ]
+            )
+        )
+    (target / "base" / "production_shift_tiers.csv").write_text(
+        "\n".join(rows) + "\n", encoding="utf-8"
+    )
+    return target
+
+
+@pytest.fixture(scope="module")
+def json_tables(case_dir: Path) -> dict[str, list[dict[str, Any]]]:
+    """案例目录 → JSON 表字典（表名 → 记录列表），供无状态接口使用。"""
+    inverse = {filename: name for name, filename in CASE_TABLE_CSV_FILES.items()}
+    tables: dict[str, list[dict[str, Any]]] = {}
+    for csv_path in sorted((case_dir / "base").glob("*.csv")):
+        name = inverse.get(csv_path.name)
+        if not name:
+            continue
+        frame = pd.read_csv(csv_path, keep_default_na=True)
+        tables[name] = json.loads(frame.to_json(orient="records"))
+    return tables
+
+
+@pytest.fixture(scope="module")
+def zip_package(case_dir: Path) -> bytes:
+    """案例目录 → ZIP 案例包字节。"""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(case_dir.rglob("*")):
+            if path.is_file():
+                archive.write(path, arcname=path.relative_to(case_dir).as_posix())
+    return buffer.getvalue()
+
+
+@dataclass
+class _Api:
+    """已启动 lifespan 的测试应用上下文。"""
+
+    client: TestClient
+    app: Any
+    cfg: AppConfig
+    project_id: str
+    scenario_id: str
+    coordinator: Any
+    notifier: Any
+
+
+@pytest.fixture()
+def api(tmp_path: Path, case_dir: Path) -> Any:
+    """临时工程库 + 临时案例目录 + 已确认输入版本的 headless 应用。"""
+    cases_dir = tmp_path / "cases"
+    cases_dir.mkdir()
+    shutil.copytree(case_dir, cases_dir / case_dir.name)
+
+    cfg = AppConfig(
+        root_dir=ROOT,
+        project_db=tmp_path / "project.sqlite",
+        cases_dir=cases_dir,
+        runs_dir=tmp_path / "runs",
+        exports_dir=tmp_path / "exports",
+        ui_dist_dir=tmp_path / "ui_dist",
+        auto_bootstrap=True,
+        routing_cache_db=tmp_path / "routing_cache.sqlite",
+        headless_state_db=tmp_path / "headless_state.sqlite",
+        headless_max_concurrency=2,
+        headless_enabled=True,
+    )
+    app = create_app(cfg)
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        synced = sync_workspace_to_db(cfg)
+        assert synced["synced_projects"], "临时案例未导入工程库"
+        project = synced["synced_projects"][0]
+        project_id = str(project["project_id"])
+        scenario_id = str(project["scenarios"][0])
+        decision = confirm_scenario_inputs(cfg.project_db, project_id, scenario_id)
+        assert decision.passed, f"夹具输入版本确认失败：{decision.to_dict()}"
+        yield _Api(
+            client=client,
+            app=app,
+            cfg=cfg,
+            project_id=project_id,
+            scenario_id=scenario_id,
+            coordinator=app.state.headless_coordinator,
+            notifier=app.state.headless_notifier,
+        )
+
+
+def _solve_payload(tables: dict[str, list[dict[str, Any]]], **overrides: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "case_id": "headless_api_case",
+        "tables": tables,
+        "level": "L0",
+        "config": {"period_days": 30, "num_periods": 6, "time_limit_seconds": 60.0},
+        "include_paths": True,
+        "sync": True,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _pid_alive(pid: int) -> bool:
+    """进程是否仍存活（Windows 走 ``tasklist``，POSIX 走 ``/proc``）。"""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        completed = subprocess.run(  # noqa: S603
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        rows = [row for row in csv.reader((completed.stdout or "").splitlines()) if row]
+        return any(len(row) > 1 and row[1].strip() == str(pid) for row in rows)
+    return Path(f"/proc/{pid}").exists()
+
+
+def _wait_until(predicate: Callable[[], bool], *, timeout: float = 60.0, interval: float = 0.2) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(interval)
+    raise AssertionError(f"等待条件超时（{timeout}s）")
+
+
+def _wait_pid_gone(pid: int, *, timeout: float = 30.0) -> None:
+    _wait_until(lambda: not _pid_alive(pid), timeout=timeout)
+
+
+def _hold_request(case_dir: Path, *, hold_seconds: float = 120.0, hold_child: bool = True) -> dict[str, Any]:
+    """诊断性长耗时任务（3.1 钩子），仅用于取消端点验收。"""
+    return {
+        "job_type": "NO_SOLVE",
+        "level": "L0",
+        "input": {"case_dir": str(case_dir), "scenario": "baseline"},
+        "config": {"period_days": 30, "num_periods": 6, "time_limit_seconds": 30.0},
+        "hold_seconds": hold_seconds,
+        "hold_child": hold_child,
+    }
+
+
+def _wait_job_terminal(client: TestClient, job_id: str, *, timeout: float = 600.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    last: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        response = client.get(f"{HEADLESS_PREFIX}/jobs/{job_id}")
+        assert response.status_code == 200, response.text
+        last = response.json()["job"]
+        if str(last["status"]) in TERMINAL_STATUSES:
+            return last
+        time.sleep(0.5)
+    raise AssertionError(f"任务未在 {timeout}s 内进入终态：{last}")
+
+
+class _WebhookReceiver:
+    """本地临时 HTTP 接收器（前 ``fail_first`` 次返回 500，之后 200）。"""
+
+    def __init__(self, *, fail_first: int = 0) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self._fail_first = int(fail_first)
+        self._lock = threading.Lock()
+        outer = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler 约定
+                length = int(self.headers.get("content-length") or 0)
+                body = self.rfile.read(length) if length else b""
+                try:
+                    payload = json.loads(body.decode("utf-8") or "{}")
+                except json.JSONDecodeError:
+                    payload = {"_raw": body.decode("utf-8", "replace")}
+                with outer._lock:
+                    outer.requests.append(payload if isinstance(payload, dict) else {"_raw": payload})
+                    attempt = len(outer.requests)
+                status = 500 if attempt <= outer._fail_first else 200
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args: Any) -> None:  # noqa: D102 - 静默测试接收器
+                return
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    @property
+    def url(self) -> str:
+        host, port = self._server.server_address[:2]
+        return f"http://{host}:{port}/hook"
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=5)
+
+
+# ---------------------------------------------------------------- 1 鉴权矩阵
+
+
+def test_auth_matrix_loopback_token_and_remote(api: _Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """未配置 token：回环放行、非回环 403；配置后：无头 / 错头 401、正确 Bearer 放行。"""
+    monkeypatch.delenv("ANYLO_API_TOKENS", raising=False)
+
+    allowed = api.client.get(f"{HEADLESS_PREFIX}/jobs")
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["count"] == 0
+
+    remote = TestClient(api.app, client=("10.1.2.3", 50000))
+    forbidden = remote.get(f"{HEADLESS_PREFIX}/jobs")
+    assert forbidden.status_code == 403, forbidden.text
+    assert forbidden.json()["detail"]["error"] == "FORBIDDEN"
+
+    monkeypatch.setenv("ANYLO_API_TOKENS", "s3cret-token,another-token")
+    missing = api.client.get(f"{HEADLESS_PREFIX}/jobs")
+    assert missing.status_code == 401, missing.text
+    assert missing.headers.get("WWW-Authenticate") == "Bearer"
+
+    wrong = api.client.get(
+        f"{HEADLESS_PREFIX}/jobs", headers={"Authorization": "Bearer nope"}
+    )
+    assert wrong.status_code == 401, wrong.text
+
+    good = api.client.get(
+        f"{HEADLESS_PREFIX}/jobs", headers={"Authorization": "Bearer s3cret-token"}
+    )
+    assert good.status_code == 200, good.text
+
+    # 配置 token 后回环不再豁免
+    assert remote.get(f"{HEADLESS_PREFIX}/jobs").status_code == 401
+
+
+# ---------------------------------------------------------------- 2 无状态校验与求解
+
+
+def test_validate_json_ok_and_error_input_blocked(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """``/validate``：合法输入 200；含 ERROR 输入 422（带 ``skip_gate`` 仍阻断）。"""
+    ok = api.client.post(
+        f"{HEADLESS_PREFIX}/validate",
+        json={"case_id": "headless_api_case", "tables": json_tables},
+    )
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert body["ok"] is True
+    assert body["report"]["counts"].get("ERROR", 0) == 0
+
+    broken = copy.deepcopy(json_tables)
+    broken["demand_orders"][0]["order_qty"] = -5.0
+    blocked = api.client.post(
+        f"{HEADLESS_PREFIX}/validate",
+        json={"case_id": "headless_api_case", "tables": broken, "skip_gate": True},
+    )
+    assert blocked.status_code == 422, blocked.text
+    detail = blocked.json()["detail"]
+    assert detail["error"] == "VALIDATION_ERROR"
+    assert detail["report"]["counts"]["ERROR"] >= 1
+    assert any(issue["table"] == "demand_orders" for issue in detail["report"]["issues"])
+    assert detail["report"]["error_messages"]
+
+
+def test_solve_json_sync_returns_paths_and_manifest(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """JSON 同步求解：全路径 4 视图 + ``run_manifest`` 摘要 + 目标分解 + 服务水平。"""
+    response = api.client.post(f"{HEADLESS_PREFIX}/no/solve", json=_solve_payload(json_tables))
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    assert body["job"]["status"] == "SUCCEEDED"
+    assert body["result"]["solve_status"] in {"OPTIMAL", "FEASIBLE"}
+    assert body["result"]["summary"]["cost_breakdown"]
+    assert body["result"]["summary"]["service"]["service_level"] >= 0.0
+
+    paths = body["result"]["summary"]["paths"]
+    assert set(paths) == {
+        "path_detail",
+        "gross_margin",
+        "product_profitability",
+        "destination_profitability",
+    }
+    assert "tables/paths/path_detail.csv" in body["tables"]
+    assert "tables/paths/gross_margin.csv" in body["tables"]
+
+    manifest = body["manifest_summary"]
+    assert manifest["status"] == "SUCCEEDED"
+    assert manifest["input_sha256"] and manifest["output_sha256"]
+    assert manifest["kpi_publishable"] is not None
+
+    # 生命周期查询与产物端点
+    job_id = body["job"]["job_id"]
+    assert api.client.get(f"{HEADLESS_PREFIX}/jobs/{job_id}").status_code == 200
+    manifest_raw = api.client.get(f"{HEADLESS_PREFIX}/jobs/{job_id}/manifest")
+    assert manifest_raw.status_code == 200
+    assert json.loads(manifest_raw.text)["job_id"] == job_id
+    result = api.client.get(f"{HEADLESS_PREFIX}/jobs/{job_id}/result?include_tables=true")
+    assert result.status_code == 200
+    assert "tables/paths/path_detail.csv" in result.json()["tables"]
+    assert api.client.get(f"{HEADLESS_PREFIX}/jobs/{job_id}/manifest").status_code == 200
+    assert api.client.get(f"{HEADLESS_PREFIX}/jobs/does-not-exist").status_code == 404
+
+
+def test_solve_zip_package_sync(api: _Api, zip_package: bytes) -> None:
+    """ZIP 案例包同步求解：跑通并产出全路径 4 视图 + ``run_manifest``。"""
+    response = api.client.post(
+        f"{HEADLESS_PREFIX}/no/solve",
+        params={
+            "level": "L0",
+            "sync": "true",
+            "include_paths": "true",
+            "config": json.dumps(
+                {"period_days": 30, "num_periods": 6, "time_limit_seconds": 60.0}
+            ),
+        },
+        content=zip_package,
+        headers={"Content-Type": "application/zip"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["job"]["status"] == "SUCCEEDED"
+    assert body["manifest_summary"]["input_sha256"]
+    assert set(body["result"]["summary"]["paths"]) == {
+        "path_detail",
+        "gross_margin",
+        "product_profitability",
+        "destination_profitability",
+    }
+
+
+def test_solve_blocks_error_input_even_with_skip_gate(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """零 ERROR 硬门禁：含 ERROR 输入一律 422，且**不创建任何任务**。"""
+    broken = copy.deepcopy(json_tables)
+    broken["demand_orders"][0]["order_qty"] = -5.0
+    payload = _solve_payload(broken, skip_gate=True, force=True, allow_errors=True)
+    response = api.client.post(f"{HEADLESS_PREFIX}/no/solve", json=payload)
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["error"] == "VALIDATION_ERROR"
+    assert api.client.get(f"{HEADLESS_PREFIX}/jobs").json()["count"] == 0
+
+
+def test_infeasible_case_returns_structured_chinese_iis(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """不可行案例：任务 ``SUCCEEDED``、求解状态 ``INFEASIBLE``、返回结构化中文 IIS。"""
+    scaled = copy.deepcopy(json_tables)
+    for row in scaled["demand_orders"]:
+        row["order_qty"] = float(row["order_qty"]) * 1000.0
+    payload = _solve_payload(
+        scaled,
+        level="L1",
+        config={
+            "period_days": 30,
+            "num_periods": 6,
+            "time_limit_seconds": 60.0,
+            "allow_unmet_demand": False,
+        },
+        include_paths=False,
+    )
+    response = api.client.post(f"{HEADLESS_PREFIX}/no/solve", json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["job"]["status"] == "SUCCEEDED"
+    assert body["result"]["solve_status"] == "INFEASIBLE"
+
+    iis = body["result"]["summary"]["iis"]
+    assert iis is not None, "不可行结果必须给出结构化 IIS"
+    assert {"extracted", "error", "method", "constraints", "var_bounds"} <= set(iis)
+    if iis.get("extracted"):
+        assert iis["constraints"] or iis["var_bounds"]
+        for item in iis["constraints"]:
+            assert {"name", "side", "description_zh", "suggested_action_zh"} <= set(item)
+        for item in iis["var_bounds"]:
+            assert {"name", "bound", "value", "description_zh"} <= set(item)
+        assert any(
+            item.get("description_zh") for item in list(iis["constraints"]) + list(iis["var_bounds"])
+        ), "结构化 IIS 至少要给出一条中文说明"
+
+
+# ---------------------------------------------------------------- 3 幂等
+
+
+def test_solve_idempotency_key_returns_same_job(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """相同 ``Idempotency-Key`` 重复提交 → 同一 ``job_id``、不重复求解。"""
+    payload = _solve_payload(json_tables, sync=False, include_paths=False)
+    headers = {"Idempotency-Key": "idem-solve-1"}
+
+    first = api.client.post(f"{HEADLESS_PREFIX}/no/solve", json=payload, headers=headers)
+    assert first.status_code == 202, first.text
+    second = api.client.post(f"{HEADLESS_PREFIX}/no/solve", json=payload, headers=headers)
+    assert second.status_code == 202, second.text
+
+    assert first.json()["created"] is True
+    assert second.json()["created"] is False
+    assert second.json()["job_id"] == first.json()["job_id"]
+
+    job_id = first.json()["job_id"]
+    final = _wait_job_terminal(api.client, job_id)
+    assert final["status"] == "SUCCEEDED"
+    assert api.client.get(f"{HEADLESS_PREFIX}/jobs").json()["count"] == 1
+
+
+def test_batch_idempotency_key_returns_same_batch(api: _Api) -> None:
+    """相同 ``Idempotency-Key`` 重复 ``POST /batches`` → 同一 ``batch_id``、不重复展开。"""
+    body = {
+        "project_id": api.project_id,
+        "scenario_id": api.scenario_id,
+        "level": "L0",
+        "config": {"period_days": 30, "num_periods": 6, "time_limit_seconds": 60.0},
+        "matrix": {"demand_multiplier": [1.0, 1.1]},
+    }
+    headers = {"Idempotency-Key": "idem-batch-1"}
+
+    first = api.client.post(f"{HEADLESS_PREFIX}/batches", json=body, headers=headers)
+    assert first.status_code == 202, first.text
+    second = api.client.post(f"{HEADLESS_PREFIX}/batches", json=body, headers=headers)
+    assert second.status_code == 202, second.text
+
+    assert first.json()["created"] is True
+    assert second.json()["created"] is False
+    assert second.json()["batch_id"] == first.json()["batch_id"]
+    assert len(first.json()["jobs"]) == 2
+
+    cancel = api.client.post(f"{HEADLESS_PREFIX}/batches/{first.json()['batch_id']}/cancel")
+    assert cancel.status_code == 200, cancel.text
+
+
+# ---------------------------------------------------------------- 4 批跑与取消
+
+
+def test_batch_matrix_runs_concurrently_with_pareto_table(api: _Api) -> None:
+    """8 组情景矩阵并发跑通，返回子项进度、横向对比汇总表与帕累托非支配推荐标记。"""
+    body = {
+        "project_id": api.project_id,
+        "scenario_id": api.scenario_id,
+        "level": "L0",
+        "config": {"period_days": 30, "num_periods": 6, "time_limit_seconds": 60.0},
+        "matrix": {"demand_multiplier": [0.7, 0.85, 1.0, 1.15]},
+        "variants": [
+            {
+                "variant_id": "v5_no_unmet",
+                "label": "不允许缺货",
+                "demand_multiplier": 1.0,
+                "config": {"allow_unmet_demand": False},
+            },
+            {
+                "variant_id": "v6_dc_consider",
+                "label": "DC 列为候选",
+                "candidate_site_states": {"DC_01": "CONSIDER"},
+            },
+            {
+                "variant_id": "v7_first_period_up",
+                "label": "首期需求 +20%",
+                "period_demand_multipliers": {"0": 1.2},
+            },
+            {
+                "variant_id": "v8_dc_exclude",
+                "label": "DC 排除",
+                "candidate_site_states": {"DC_01": "EXCLUDE"},
+            },
+        ],
+    }
+    created = api.client.post(f"{HEADLESS_PREFIX}/batches", json=body)
+    assert created.status_code == 202, created.text
+    payload = created.json()
+    batch_id = payload["batch_id"]
+    assert payload["total_items"] == 8
+    assert len(payload["jobs"]) == 8
+
+    deadline = time.monotonic() + 900.0
+    detail: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        response = api.client.get(f"{HEADLESS_PREFIX}/batches/{batch_id}")
+        assert response.status_code == 200, response.text
+        detail = response.json()
+        by_status = detail["progress"]["by_status"]
+        if not (set(by_status) - TERMINAL_STATUSES):
+            break
+        time.sleep(1.0)
+    else:  # pragma: no cover - 超时即失败
+        raise AssertionError(f"批跑未在 900s 内全部终态：{detail.get('progress')}")
+
+    assert detail["progress"]["total"] == 8
+    assert detail["progress"]["succeeded"] == 8, detail["items"]
+    assert detail["batch"]["status"] == "SUCCEEDED"
+
+    comparison = detail["comparison"]
+    assert len(comparison) == 8
+    assert all(row["objective_total"] is not None for row in comparison)
+    assert all(row["input_sha256"] and row["output_sha256"] for row in comparison)
+    assert all(row["service_level"] is not None for row in comparison)
+    assert any(row["variant"] for row in comparison)
+
+    pareto = detail["pareto"]
+    assert pareto["axes"] == {"minimize": ["objective_total"], "maximize": ["service_level"]}
+    assert pareto["front"], "帕累托前沿不应为空"
+    assert pareto["recommended_job_id"] in pareto["front"]
+    assert sum(1 for row in comparison if row["recommended"]) == 1
+    assert {row["job_id"] for row in comparison if row["pareto_front"]} == set(pareto["front"])
+
+    # 子项任务可单独查询，且与批次汇总一致
+    listed = api.client.get(f"{HEADLESS_PREFIX}/jobs", params={"batch_id": batch_id})
+    assert listed.status_code == 200
+    assert listed.json()["count"] == 8
+
+    assert api.client.get(f"{HEADLESS_PREFIX}/batches/does-not-exist").status_code == 404
+
+
+def test_batch_requires_run_gate_confirmation(api: _Api, case_dir: Path) -> None:
+    """P3.3 运行硬门禁零绕过：未确认输入版本的工程情景提交批跑 → ``409 NOT_CONFIRMED``。"""
+    # 追加一个未确认输入版本的工程（同案例副本，仅改 case_id）
+    second_dir = Path(api.cfg.cases_dir) / "bm_t1_unconfirmed"
+    shutil.copytree(case_dir, second_dir)
+    manifest_path = second_dir / "case.yaml"
+    manifest_path.write_text(
+        manifest_path.read_text(encoding="utf-8").replace(
+            "case_id: bm_t1_single_chain", "case_id: bm_t1_unconfirmed"
+        ),
+        encoding="utf-8",
+    )
+    synced = sync_workspace_to_db(api.cfg)
+    target = next(
+        item for item in synced["synced_projects"] if item["project_id"] == "bm_t1_unconfirmed"
+    )
+
+    body = {
+        "project_id": str(target["project_id"]),
+        "scenario_id": str(target["scenarios"][0]),
+        "level": "L0",
+        "matrix": {"demand_multiplier": [1.0]},
+    }
+    response = api.client.post(f"{HEADLESS_PREFIX}/batches", json=body)
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["reason_code"] in {"NOT_CONFIRMED", "DATA_CHANGED", "VALIDATION_ERROR"}
+    assert api.client.get(f"{HEADLESS_PREFIX}/jobs").json()["count"] == 0
+
+
+def test_cancel_running_job_via_api_kills_process_tree(api: _Api, case_dir: Path) -> None:
+    """运行中 ``POST /jobs/{id}/cancel``：真实终止子进程树，状态 ``CANCELLED``。"""
+    coordinator = api.coordinator
+    job = coordinator.submit_job(_hold_request(case_dir), timeout_seconds=600.0)
+    job_id = str(job["job_id"])
+
+    def _running() -> bool:
+        coordinator.poll()
+        row = coordinator.get_job(job_id)
+        return bool(row and row["status"] == "RUNNING" and row["pid"])
+
+    _wait_until(_running, timeout=120)
+    worker_pid = int(coordinator.get_job(job_id)["pid"])
+    log_path = Path(job["artifact_dir"]) / "worker.log"
+    _wait_until(
+        lambda: bool(
+            HOLD_CHILD_PATTERN.search(log_path.read_text(encoding="utf-8", errors="replace"))
+        ),
+        timeout=120,
+    )
+    child_pid = int(
+        HOLD_CHILD_PATTERN.search(log_path.read_text(encoding="utf-8", errors="replace")).group(1)
+    )
+    assert _pid_alive(worker_pid)
+    assert _pid_alive(child_pid)
+
+    cancelled = api.client.post(f"{HEADLESS_PREFIX}/jobs/{job_id}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    body = cancelled.json()
+    assert body["cancelled"] is True
+    assert body["job"]["status"] == "CANCELLED"
+    assert body["job"]["error_code"] == "CANCELLED"
+
+    _wait_pid_gone(worker_pid)
+    _wait_pid_gone(child_pid)
+
+    manifest = api.client.get(f"{HEADLESS_PREFIX}/jobs/{job_id}/manifest")
+    assert manifest.status_code == 200
+    assert json.loads(manifest.text)["status"] == "CANCELLED"
+
+
+def test_cancel_batch_via_api_kills_running_children(api: _Api, case_dir: Path) -> None:
+    """运行中 ``POST /batches/{id}/cancel``：运行中子任务被真实终止，批次汇总为 ``CANCELLED``。"""
+    coordinator = api.coordinator
+    batch = coordinator.submit_batch(
+        [_hold_request(case_dir, hold_child=False) for _ in range(2)],
+        batch_type="BATCH_SWEEP",
+        timeout_seconds=600.0,
+    )
+    batch_id = str(batch["batch_id"])
+    job_ids = [str(job["job_id"]) for job in batch["jobs"]]
+
+    def _any_running() -> bool:
+        coordinator.poll()
+        return any(
+            (coordinator.get_job(job_id) or {}).get("status") == "RUNNING"
+            for job_id in job_ids
+        )
+
+    _wait_until(_any_running, timeout=120)
+    running_pids = [
+        int(coordinator.get_job(job_id)["pid"])
+        for job_id in job_ids
+        if (coordinator.get_job(job_id) or {}).get("pid")
+    ]
+    assert running_pids
+
+    cancelled = api.client.post(f"{HEADLESS_PREFIX}/batches/{batch_id}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    body = cancelled.json()
+    assert set(body["cancelled"]) == set(job_ids)
+
+    for pid in running_pids:
+        _wait_pid_gone(pid)
+
+    detail = api.client.get(f"{HEADLESS_PREFIX}/batches/{batch_id}")
+    assert detail.status_code == 200
+    assert all(item["status"] == "CANCELLED" for item in detail.json()["items"])
+    assert detail.json()["batch"]["status"] == "CANCELLED"
+
+
+# ---------------------------------------------------------------- 5 Webhook
+
+
+def test_webhook_success_retry_and_unreachable_target(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """终态回调：重试后成功投递；目标不可达不影响任务 ``SUCCEEDED``。"""
+    receiver = _WebhookReceiver(fail_first=2)
+    try:
+        payload = _solve_payload(
+            json_tables,
+            sync=False,
+            include_paths=False,
+            webhook_url=receiver.url,
+        )
+        response = api.client.post(f"{HEADLESS_PREFIX}/no/solve", json=payload)
+        assert response.status_code == 202, response.text
+        job_id = response.json()["job_id"]
+
+        final = _wait_job_terminal(api.client, job_id)
+        assert final["status"] == "SUCCEEDED"
+        api.notifier.wait_idle(60.0)
+
+        deliveries = api.notifier.deliveries(job_id)
+        assert deliveries, "终态回调必须有投递留痕"
+        assert deliveries[-1]["delivered"] is True
+        assert len(deliveries[-1]["attempts"]) == 3
+        assert len(receiver.requests) >= 3
+        assert receiver.requests[-1]["event"] == "job.terminal"
+        assert receiver.requests[-1]["job_id"] == job_id
+        assert receiver.requests[-1]["status"] == "SUCCEEDED"
+    finally:
+        receiver.close()
+
+    # 目标不可达：任务仍 SUCCEEDED，投递失败独立留痕
+    unreachable = _solve_payload(
+        json_tables,
+        sync=False,
+        include_paths=False,
+        webhook_url="http://127.0.0.1:9/hook",
+    )
+    second = api.client.post(f"{HEADLESS_PREFIX}/no/solve", json=unreachable)
+    assert second.status_code == 202, second.text
+    second_id = second.json()["job_id"]
+    final_second = _wait_job_terminal(api.client, second_id)
+    assert final_second["status"] == "SUCCEEDED"
+    api.notifier.wait_idle(60.0)
+
+    failed_deliveries = api.notifier.deliveries(second_id)
+    assert failed_deliveries, "目标不可达也必须留痕"
+    assert failed_deliveries[-1]["delivered"] is False
+    assert len(failed_deliveries[-1]["attempts"]) == 3
+    assert api.client.get(f"{HEADLESS_PREFIX}/jobs/{second_id}").json()["job"]["status"] == "SUCCEEDED"
+
+
+def test_webhook_rejects_non_http_scheme(api: _Api, json_tables: dict[str, list[dict[str, Any]]]) -> None:
+    """非法回调地址（仅允许 http/https）→ 422，且不创建任务。"""
+    payload = _solve_payload(
+        json_tables, sync=False, include_paths=False, webhook_url="ftp://example.invalid/hook"
+    )
+    response = api.client.post(f"{HEADLESS_PREFIX}/no/solve", json=payload)
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["error"] == "WEBHOOK_INVALID"
+    assert api.client.get(f"{HEADLESS_PREFIX}/jobs").json()["count"] == 0
+
+
+# ---------------------------------------------------------------- 6 既有 /api/* 零破坏
+
+
+def test_existing_api_routes_untouched(api: _Api) -> None:
+    """既有 ``/api/*`` 路由清单与前缀隔离不受影响，headless 只挂在 ``/api/v1/headless``。"""
+    paths = {getattr(route, "path", "") for route in api.app.routes}
+
+    assert "/api/health" in paths
+    assert any(path.startswith("/api/projects") for path in paths)
+    assert any(path.startswith("/api/sop") for path in paths)
+    assert any(path.startswith("/api/runs") for path in paths)
+
+    headless_paths = {path for path in paths if "headless" in path}
+    assert headless_paths == {
+        f"{HEADLESS_PREFIX}/validate",
+        f"{HEADLESS_PREFIX}/no/solve",
+        f"{HEADLESS_PREFIX}/batches",
+        f"{HEADLESS_PREFIX}/batches/{{batch_id}}",
+        f"{HEADLESS_PREFIX}/batches/{{batch_id}}/cancel",
+        f"{HEADLESS_PREFIX}/jobs",
+        f"{HEADLESS_PREFIX}/jobs/{{job_id}}",
+        f"{HEADLESS_PREFIX}/jobs/{{job_id}}/cancel",
+        f"{HEADLESS_PREFIX}/jobs/{{job_id}}/manifest",
+        f"{HEADLESS_PREFIX}/jobs/{{job_id}}/result",
+    }
+    assert all(path.startswith(HEADLESS_PREFIX) for path in headless_paths)
+
+    health = api.client.get("/api/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+
+    projects = api.client.get("/api/projects")
+    assert projects.status_code == 200, projects.text

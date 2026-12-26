@@ -26,6 +26,15 @@
   **新增候选**写入 ``sites`` 与 ``site_facility_options``（``CONSIDER`` / ``initially_open=False``）；
   **绝不生成车道**（车道缺失以 ``lane_gap`` 显式报错并输出待补清单）、不覆盖已登记行、
   写入前先过运行门禁与规范校验。MCP 侧不暴露任何写库工具。
+* **Phase 4 / 4.2-2 NO → DES 一键压测 + job → AOP 缺口闭环**：``/des/from-no`` 复用
+  ``engine/no/des_bridge.py`` 把 NO 已解方案的开闭决策翻译成显式 DES overlay（编译前过滤未开 /
+  EXCLUDE 站点及关联车道与映射；车道缺失 / 需求不可达 / 网络不连通一律 ``422`` fail-closed，
+  绝不自动生成车道或臆造运价），复用 3.3 的 DES 压测与子进程协调器产出 OTIF P10/P50/P90 +
+  TTR + ``run_manifest.json`` + ``des_overlay.json``；``/assumptions/evaluate-gap-from-jobs``
+  （无状态）与 ``/assumptions/{id}/evaluate-gap-from-jobs``（有状态，强制假设集确认门禁）
+  复用 ``engine/no/postprocess/job_financials.py`` 把已解 NO job（可选附带 DES job）确定性
+  适配成 ``PlanFinancials`` 再走 4.1-1 ``evaluate_financial_gap``：经营缺口绝不改写
+  ``kpi_publishable``，口径残缺只走 ``gap_publishable`` / ``gap_gate_reason``。
 """
 
 from __future__ import annotations
@@ -57,18 +66,37 @@ from engine.headless.coordinator import HeadlessJobCoordinator
 from engine.headless.inputs import (
     NO_TABLES_FILENAME,
     VARIANT_FIELDS,
+    BundleView,
     InputMaterializeError,
+    apply_variant_overlay,
     extract_case_zip,
     frames_from_records,
     materialize_case_dir,
     write_no_tables,
 )
-from engine.headless.jobs import NO_LEVELS
-from engine.headless.manifest import MANIFEST_FILENAME, RESULT_FILENAME
+from engine.headless.jobs import (
+    NO_LEVELS,
+    JobExecutionError,
+    build_no_config,
+    load_input_bundle,
+    resolve_extra_frames,
+)
+from engine.headless.manifest import MANIFEST_FILENAME, REQUEST_FILENAME, RESULT_FILENAME
 from engine.headless.validation import report_payload, validate_case_inputs
 from engine.headless.webhook import WebhookNotifier, validate_webhook_url
+from engine.no.des_bridge import (
+    DesBridgeError,
+    build_des_overlay,
+    load_no_result_tables,
+    prepare_des_with_overlay,
+)
 from engine.no.gfa_apply import build_gfa_apply_plan
 from engine.no.postprocess.financial_gap import PlanFinancials, evaluate_financial_gap
+from engine.no.postprocess.job_financials import (
+    JobFinancialsError,
+    build_gap_inputs_from_jobs,
+    plan_financials_payload,
+)
 from engine.routing import GfaConfig, run_greenfield_analysis
 from engine.run_gate import evaluate_run_gate
 from engine.scenario_loader import load_case_scenario
@@ -1759,3 +1787,483 @@ async def apply_gfa_candidates(
     payload = await _read_optional_json(request)
     project_id, scenario_id = _gfa_scope(payload)
     return gfa_apply_body(cfg, payload, project_id=project_id, scenario_id=scenario_id)
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 / 4.2-2：NO → DES 一键压测（显式 overlay，fail-closed）+ job → AOP 缺口闭环
+# ---------------------------------------------------------------------------
+
+#: 4.2-2 方案规格字段（每项引用已解 NO job，可选附带 DES job；未知字段 fail-closed）
+GAP_PLAN_SPEC_FIELDS: tuple[str, ...] = ("no_job_id", "des_job_id", "iteration", "plan_id", "label")
+
+
+def _strict_int(payload: Mapping[str, Any], key: str, *, error_code: str, minimum: int = 1) -> int | None:
+    raw = payload.get(key)
+    if raw in (None, ""):
+        return None
+    if isinstance(raw, bool):
+        raise HTTPException(
+            status_code=422, detail={"error": error_code, "message": f"{key} 必须是整数：{raw!r}"}
+        )
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": error_code, "message": f"{key} 必须是整数：{raw!r}"}
+        ) from exc
+    if value < minimum:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": error_code, "message": f"{key} 必须是不小于 {minimum} 的整数：{value}"},
+        )
+    return value
+
+
+def _job_input_scope(input_spec: Mapping[str, Any]) -> tuple[str, str] | None:
+    """有状态输入返回 ``(project_id, scenario_id)``；无状态（case_dir）返回 ``None``。"""
+    if input_spec.get("db_path") and input_spec.get("project_id") and input_spec.get("scenario_id"):
+        return str(input_spec["project_id"]), str(input_spec["scenario_id"])
+    return None
+
+
+def _des_from_no_plan(
+    cfg: AppConfig,
+    payload: Mapping[str, Any],
+    coordinator: HeadlessJobCoordinator,
+) -> dict[str, Any]:
+    """NO → DES 一键压测的前置装配：校验否已解 → 门禁 → 装载输入 → overlay 预校验。
+
+    只做确定性校验与 overlay 构建，**不提交任务**（``dry_run`` 与正式提交共用同一段逻辑）。
+    """
+    no_job_id = str(payload.get("no_job_id") or "").strip()
+    if not no_job_id:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "NO_JOB_ID_REQUIRED", "message": "需提供 no_job_id（已解 NO 任务）"},
+        )
+    iteration = _strict_int(payload, "iteration", error_code="DES_FROM_NO_INVALID")
+    des_overrides = _des_config_overrides(payload)
+
+    row = coordinator.get_job(no_job_id)
+    if row is None:
+        raise HTTPException(
+            status_code=404, detail={"error": "JOB_NOT_FOUND", "job_id": no_job_id}
+        )
+    job_type = str(row.get("job_type") or "")
+    if job_type != "NO_SOLVE":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "NO_JOB_TYPE_INVALID",
+                "message": f"des/from-no 仅接受 NO_SOLVE 任务，实际 job_type={job_type}（{no_job_id}）",
+                "job_id": no_job_id,
+                "job_type": job_type,
+            },
+        )
+    job_status = str(row.get("status") or "")
+    if job_status != "SUCCEEDED":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "NO_JOB_NOT_SUCCEEDED",
+                "message": f"NO 任务未成功结束（status={job_status}），无法桥接 DES 压测",
+                "job_id": no_job_id,
+                "status": job_status,
+                "error_code": row.get("error_code"),
+            },
+        )
+    job_dir = Path(str(row["artifact_dir"]))
+    result = _read_json(job_dir / RESULT_FILENAME) or {}
+    solve_status = str(result.get("solve_status") or (result.get("summary") or {}).get("status") or "")
+    if str(result.get("status") or "") != "SUCCEEDED" or solve_status not in ("OPTIMAL", "FEASIBLE"):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "NO_JOB_NOT_SOLVED",
+                "message": (
+                    f"NO 任务未产出已解方案（solve_status={solve_status or '未知'}）："
+                    "只有 OPTIMAL / FEASIBLE 的已解 NO 方案才能桥接 DES 压测"
+                ),
+                "job_id": no_job_id,
+                "solve_status": solve_status,
+            },
+        )
+
+    no_request = _read_json(job_dir / REQUEST_FILENAME) or {}
+    input_spec = dict(no_request.get("input") or {})
+    if not input_spec:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "NO_JOB_REQUEST_MISSING",
+                "message": f"NO 任务 {no_job_id} 缺少 request.json 输入规格，无法复用同一输入",
+            },
+        )
+    scope = _job_input_scope(input_spec)
+    if scope is not None:
+        # 有状态输入：再次走 P3.3 运行硬门禁（零绕过；NO 求解后输入版本可能被改）
+        enforce_run_gate(cfg, scope[0], scope[1])
+    else:
+        case_dir = input_spec.get("case_dir")
+        if not case_dir or not Path(str(case_dir)).is_dir():
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "INPUT_NOT_FOUND",
+                    "message": f"NO 任务输入案例目录不存在：{case_dir}",
+                },
+            )
+
+    try:
+        bundle, source = load_input_bundle(input_spec)
+    except JobExecutionError as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": exc.error_code, "message": exc.message}
+        ) from exc
+
+    applied_variant: dict[str, Any] | None = None
+    try:
+        view: Any = bundle
+        if no_request.get("variant"):
+            no_config = build_no_config(no_request.get("config"))
+            extra = resolve_extra_frames(input_spec, source)
+            extra, applied_variant = apply_variant_overlay(
+                bundle, extra, no_request.get("variant"), config=no_config
+            )
+            view = BundleView(bundle, extra)
+    except JobExecutionError as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": exc.error_code, "message": exc.message}
+        ) from exc
+    except InputMaterializeError as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": "VARIANT_INVALID", "message": str(exc)}
+        ) from exc
+
+    if iteration is not None:
+        pool = (result.get("summary") or {}).get("solution_pool") or []
+        pool_iterations = [
+            int(item.get("iteration")) for item in pool if isinstance(item, Mapping) and "iteration" in item
+        ]
+        if iteration not in pool_iterations:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "NO_POOL_ITERATION_NOT_FOUND",
+                    "message": (
+                        f"NO 任务 {no_job_id} 的解池中没有 iteration={iteration}"
+                        f"（可选：{pool_iterations or '无（未开启 solution_pool_size>1）'}）；"
+                        "请省略 iteration 使用最优解"
+                    ),
+                    "job_id": no_job_id,
+                    "iteration": iteration,
+                    "pool_iterations": pool_iterations,
+                },
+            )
+
+    try:
+        no_tables = load_no_result_tables(job_dir, iteration=iteration)
+        overlay = build_des_overlay(
+            view.sites,
+            site_facility_options=getattr(view, "site_facility_options", None),
+            no_result_tables=no_tables,
+            iteration=iteration,
+        )
+        prepared = prepare_des_with_overlay(view, overlay)
+    except DesBridgeError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_dict()) from exc
+
+    des_request: dict[str, Any] = {
+        "job_type": "DES_STRESS",
+        "input": input_spec,
+        "des_config": des_overrides,
+        "des_overlay_source": {
+            "no_job_id": no_job_id,
+            "no_job_dir": str(job_dir),
+            "iteration": iteration,
+        },
+    }
+    if no_request.get("variant"):
+        des_request["variant"] = no_request.get("variant")
+        des_request["config"] = dict(no_request.get("config") or {})
+
+    return {
+        "no_job_id": no_job_id,
+        "no_job_dir": str(job_dir),
+        "iteration": iteration,
+        "des_config": des_overrides,
+        "input_spec": input_spec,
+        "variant": applied_variant,
+        "overlay": prepared.overlay.as_dict(),
+        "filter": prepared.filter_trace,
+        "validation": prepared.validation,
+        "job_request": des_request,
+    }
+
+
+def des_from_no_submit(
+    cfg: AppConfig,
+    payload: Mapping[str, Any],
+    *,
+    coordinator: HeadlessJobCoordinator,
+    notifier: WebhookNotifier | None = None,
+    wait: bool | None = None,
+    idempotency_key: str | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """NO → DES 一键压测同步业务体（HTTP 端点与 CLI 本地后端共用，口径唯一）。
+
+    * ``dry_run=true``：只输出显式 overlay、过滤留痕与网络校验结果（不提交任务）；
+    * ``wait=true``（``sync=true``）阻塞等待到终态并返回完整结果（非 ``SUCCEEDED`` → 409）；
+    * 缺省异步：返回 202 + ``job_id``。
+    """
+    plan = _des_from_no_plan(cfg, payload, coordinator)
+    des_overlay_payload = {
+        "overlay": plan["overlay"],
+        "filter": plan["filter"],
+        "validation": plan["validation"],
+        "des_config": plan["des_config"],
+        "variant": plan["variant"],
+    }
+    if _as_bool(payload.get("dry_run")):
+        return 200, {
+            "ok": True,
+            "dry_run": True,
+            "no_job_id": plan["no_job_id"],
+            "iteration": plan["iteration"],
+            **des_overlay_payload,
+            "note": "dry_run：仅输出 NO→DES 显式 overlay、过滤留痕与网络校验结果，未提交 DES 任务",
+            "next_steps": ["确认 overlay 与校验无误后以 dry_run=false（缺省）提交一键 DES 压测"],
+        }
+
+    should_wait = _as_bool(payload.get("sync")) if wait is None else bool(wait)
+    timeout_seconds = payload.get("timeout_seconds")
+    max_threads = payload.get("max_threads")
+    row = coordinator.submit_job(
+        plan["job_request"],
+        job_type="DES_STRESS",
+        idempotency_key=idempotency_key,
+        timeout_seconds=None if timeout_seconds is None else float(timeout_seconds),
+        max_threads=None if max_threads is None else int(max_threads),
+    )
+    job_id = str(row["job_id"])
+    if row.get("created"):
+        _register_webhook(notifier, job_id, _resolve_webhook(payload))
+
+    if not should_wait:
+        return 202, {
+            "job_id": job_id,
+            "status": row["status"],
+            "created": bool(row.get("created")),
+            "idempotency_key": idempotency_key,
+            "no_job_id": plan["no_job_id"],
+            "iteration": plan["iteration"],
+            "overlay": plan["overlay"],
+            "validation": plan["validation"],
+            "links": _job_links(job_id),
+        }
+
+    wait_seconds = float(timeout_seconds) + 60.0 if timeout_seconds else 3600.0
+    final = coordinator.wait_for(job_id, timeout_seconds=wait_seconds)
+    body = _result_response(final, include_tables=False)
+    if str(final["status"]) != "SUCCEEDED":
+        return 409, {"error": f"JOB_{final['status']}", **body}
+    return 200, body
+
+
+@router.post("/des/from-no")
+async def des_stress_from_no(
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+    notifier: WebhookNotifier | None = Depends(get_notifier),
+) -> Any:
+    """对已解 NO 方案一键发起 DES 压测（NO 开闭决策 → 显式 overlay → 过滤站点后编译）。
+
+    复用 3.3 的 DES 压测与 ``HeadlessJobCoordinator`` 子进程机制；产出 OTIF P10/P50/P90、
+    TTR 与 ``run_manifest.json``（+ ``des_overlay.json`` 审计产物）；站点开闭过滤、车道缺失、
+    需求不可达、网络不连通一律显式 fail-closed（``422``，绝不自动生成车道或臆造运价）。
+    """
+    payload = await _read_optional_json(request)
+    idempotency_key = _idempotency_key(request, payload)
+    status_code, body = des_from_no_submit(
+        cfg,
+        payload,
+        coordinator=coordinator,
+        notifier=notifier,
+        idempotency_key=idempotency_key,
+    )
+    if status_code == 200:
+        return body
+    return JSONResponse(status_code=status_code, content=body)
+
+
+def _gap_job_resolver(coordinator: HeadlessJobCoordinator) -> Any:
+    def _resolve(job_id: str) -> tuple[Mapping[str, Any], Path]:
+        row = coordinator.get_job(job_id)
+        if row is None:
+            raise HTTPException(
+                status_code=404, detail={"error": "JOB_NOT_FOUND", "job_id": job_id}
+            )
+        return row, Path(str(row["artifact_dir"]))
+
+    return _resolve
+
+
+def _ensure_gap_plan_scope(
+    plans_raw: Any,
+    *,
+    project_id: str,
+    scenario_id: str,
+    coordinator: HeadlessJobCoordinator,
+) -> None:
+    """有状态缺口评估：方案引用的 NO job 必须来自同一工程 / 情景的工程库输入（防张冠李戴）。"""
+    if not isinstance(plans_raw, (list, tuple)):
+        return
+    for index, item in enumerate(plans_raw):
+        if not isinstance(item, Mapping):
+            continue
+        no_job_id = str(item.get("no_job_id") or "").strip()
+        if not no_job_id:
+            continue
+        row = coordinator.get_job(no_job_id)
+        if row is None:
+            continue  # 交由适配层统一报 404
+        request_payload = _read_json(Path(str(row["artifact_dir"])) / REQUEST_FILENAME) or {}
+        spec = request_payload.get("input") or {}
+        scope = _job_input_scope(spec) if isinstance(spec, Mapping) else None
+        if scope is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "PLAN_SCOPE_MISMATCH",
+                    "message": (
+                        f"plans[{index}] 引用的 NO job {no_job_id} 不是有状态工程库输入，"
+                        "不能用于有状态缺口评估（请改用无状态沙盘入口）"
+                    ),
+                    "job_id": no_job_id,
+                },
+            )
+        if scope != (project_id, scenario_id):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "PLAN_SCOPE_MISMATCH",
+                    "message": (
+                        f"plans[{index}] 引用的 NO job {no_job_id} 属于 {scope[0]}/{scope[1]}，"
+                        f"与当前 {project_id}/{scenario_id} 不一致"
+                    ),
+                    "job_id": no_job_id,
+                },
+            )
+
+
+def _gap_from_jobs_payload(
+    payload: Mapping[str, Any],
+    target: Any,
+    *,
+    confirmed: bool,
+    coordinator: HeadlessJobCoordinator,
+) -> dict[str, Any]:
+    """job 规格（NO job +/- DES job）→ PlanFinancials → evaluate_financial_gap（复用 4.1-1 口径）。"""
+    plans_raw = payload.get("plans")
+    try:
+        plans, sources, warnings = build_gap_inputs_from_jobs(
+            plans_raw, resolve_job_dir=_gap_job_resolver(coordinator)
+        )
+        report = evaluate_financial_gap(
+            target,
+            plans,
+            baseline_plan_id=payload.get("baseline_plan_id"),
+            on_track_tolerance=float(payload.get("on_track_tolerance") or 0.0),
+            at_risk_tolerance=(
+                float(payload["at_risk_tolerance"])
+                if payload.get("at_risk_tolerance") is not None
+                else 0.05
+            ),
+            assumption_set_confirmed=confirmed,
+        )
+    except JobFinancialsError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_dict()) from exc
+    except HTTPException:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": "GAP_EVALUATION_INVALID", "message": str(exc)}
+        ) from exc
+    body = report.as_dict()
+    body["plans"] = [plan_financials_payload(plan) for plan in plans]
+    body["plan_sources"] = sources
+    if warnings:
+        body["warnings"] = list(warnings)
+    return body
+
+
+def assumption_gap_from_jobs_body_stateless(
+    payload: Mapping[str, Any], *, coordinator: HeadlessJobCoordinator
+) -> dict[str, Any]:
+    """无状态沙盘 AOP 缺口评估（方案由已解 NO job / 附带 DES job 提供）。
+
+    输出显式标注 ``assumption_set_confirmed = false``；经营缺口绝不改写 ``kpi_publishable``，
+    口径残缺只走 ``gap_publishable`` / ``gap_gate_reason``。
+    """
+    frames, _report = _normalize_or_422(payload)
+    target = aop_target_from_frame(frames["aop_targets"])
+    body = _gap_from_jobs_payload(payload, target, confirmed=False, coordinator=coordinator)
+    body["version_hash"] = compute_assumption_set_hash(frames)
+    return body
+
+
+def assumption_gap_from_jobs_body_stateful(
+    cfg: AppConfig,
+    payload: Mapping[str, Any],
+    *,
+    project_id: str,
+    scenario_id: str,
+    assumption_set_id: str,
+    coordinator: HeadlessJobCoordinator,
+) -> dict[str, Any]:
+    """有状态正式缺口评估（方案来自 job）：强制「版本哈希 + 确认状态」门禁（零绕过）。"""
+    try:
+        frames = load_assumption_frames(cfg.project_db, project_id, scenario_id, assumption_set_id)
+    except KeyError as exc:
+        raise _not_found(project_id, scenario_id, assumption_set_id) from exc
+    decision = evaluate_assumption_gate(cfg.project_db, project_id, scenario_id, assumption_set_id)
+    _raise_assumption_gate(decision)
+    _ensure_gap_plan_scope(
+        payload.get("plans"), project_id=project_id, scenario_id=scenario_id, coordinator=coordinator
+    )
+    target = aop_target_from_frame(frames["aop_targets"])
+    body = _gap_from_jobs_payload(payload, target, confirmed=True, coordinator=coordinator)
+    body["version_hash"] = decision.version_hash
+    body["gate"] = decision.to_dict()
+    return body
+
+
+@router.post("/assumptions/evaluate-gap-from-jobs")
+async def evaluate_gap_from_jobs_stateless(
+    request: Request,
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+) -> dict[str, Any]:
+    """无状态沙盘 AOP 缺口评估（方案 = 已解 NO job 快照，可选附带 DES job 提供 OTIF 口径）。"""
+    payload = await _read_optional_json(request)
+    return assumption_gap_from_jobs_body_stateless(payload, coordinator=coordinator)
+
+
+@router.post("/assumptions/{assumption_set_id}/evaluate-gap-from-jobs")
+async def evaluate_gap_from_jobs_stateful(
+    assumption_set_id: str,
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+) -> dict[str, Any]:
+    """有状态正式缺口评估（方案来自 job）：未确认 / 确认后被改一律 ``409``。"""
+    payload = await _read_optional_json(request)
+    project_id, scenario_id = _assumption_scope(payload)
+    return assumption_gap_from_jobs_body_stateful(
+        cfg,
+        payload,
+        project_id=project_id,
+        scenario_id=scenario_id,
+        assumption_set_id=assumption_set_id,
+        coordinator=coordinator,
+    )

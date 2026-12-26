@@ -11,7 +11,9 @@
 5. ``cancel_job`` 真实终止子进程树，``wait_job`` 对非 ``SUCCEEDED`` 终态抛
    :class:`AnyloJobFailedError`；
 6. ``stress_test_des`` 的 OTIF 置信带与 TTR 分布；
-7. 上下文管理器与注入 ``httpx.BaseTransport`` 的无端口调用。
+7. 上下文管理器与注入 ``httpx.BaseTransport`` 的无端口调用；
+8. 4.1-2 假设台账与缺口评估；4.2-1 ``apply_gfa``；
+9. 4.2-2 ``stress_test_des_from_no`` 一键压测 + ``evaluate_financial_gap_from_jobs`` 缺口闭环。
 
 夹具见 :mod:`headless_support`（临时工程库 / 临时案例库；``output/project.sqlite`` 不被触碰）。
 """
@@ -564,3 +566,62 @@ def test_sdk_apply_gfa_dry_run_then_write(server: _Server) -> None:
                 gfa_payload, project_id=server.project_id, scenario_id=server.scenario_id
             )
         assert blocked.value.status_code == 409
+
+
+# ---------------------------------------------------------------- 9 4.2-2 NO→DES 桥接与 job→缺口闭环
+
+
+def test_sdk_stress_des_from_no_and_gap_from_jobs(server: _Server, case_dir: Path) -> None:
+    """``stress_test_des_from_no`` 一键压测 + ``evaluate_financial_gap_from_jobs`` 缺口闭环。"""
+    with _client(server) as client:
+        solved = client.solve_no(
+            case_path=case_dir,
+            level="L0",
+            include_paths=True,
+            config=SOLVE_CONFIG,
+            sync=True,
+        )
+        no_job_id = str(solved["job"]["job_id"])
+        assert solved["job"]["status"] == "SUCCEEDED"
+
+        dry = client.stress_test_des_from_no(no_job_id, dry_run=True)
+        assert dry["dry_run"] is True
+        assert dry["overlay"]["state_source"] == "none"
+        assert dry["validation"]["checks"] == {
+            "lane_registered": True,
+            "demand_reachable": True,
+            "site_connectivity": True,
+        }
+
+        stressed = client.stress_test_des_from_no(
+            no_job_id, replications=2, seed=42, des_config=DES_CONFIG, sync=True
+        )
+        des_job_id = str(stressed["job"]["job_id"])
+        summary = stressed["result"]["summary"]
+        assert set(summary["otif_band"]) == {"mean", "p10", "p50", "p90"}
+        assert summary["des_overlay"]["source"]["no_job_id"] == no_job_id
+
+        manifest = client.get_manifest(des_job_id)
+        assert manifest["job_type"] == "DES_STRESS"
+        assert any(item["path"] == "des_overlay.json" for item in manifest["artifact_files"])
+
+        payload = _sdk_assumption_payload(server)
+        gap = client.evaluate_financial_gap_from_jobs(
+            {**payload, "plans": [{"no_job_id": no_job_id, "des_job_id": des_job_id}]}
+        )
+        assert gap["assumption_set_confirmed"] is False
+        assert gap["plan_sources"][0]["no_job_id"] == no_job_id
+        assert gap["plan_sources"][0]["des_job_id"] == des_job_id
+        assert gap["plans"][0]["otif_p50"] is not None
+        card = gap["cards"][0]
+        assert card["kpi_publishable"] is True
+        # bm_t1 无 revenue 明细：经营缺口口径残缺只阻断缺口发布，绝不改写 KPI 门禁
+        assert card["gap_publishable"] is False
+        assert "口径残缺" in card["gap_gate_reason"]
+
+        with pytest.raises(AnyloGateBlockedError) as invalid:
+            client.evaluate_financial_gap_from_jobs(
+                {**payload, "plans": [{"no_job_id": no_job_id, "des_job_id": no_job_id}]}
+            )
+        assert invalid.value.status_code == 422
+        assert invalid.value.error_code == "DES_JOB_INVALID"

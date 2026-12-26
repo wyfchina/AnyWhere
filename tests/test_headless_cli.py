@@ -7,7 +7,9 @@ CLI 子进程（本地直连模式：进程内协调器 + 与 API 端点同一�
 2. ``solve no``：全路径 4 视图 + ``run_manifest.json`` 落盘，且 ``job`` 子命令可回读同一任务；
 3. ``batch``：情景参数矩阵批跑 + 横向对比与帕累托推荐；
 4. ``stress-test des``：OTIF P10/P50/P90 置信带与 TTR 分布；
-5. ``pyproject.toml`` 的 ``[project.scripts]`` 入口声明。
+5. ``pyproject.toml`` 的 ``[project.scripts]`` 入口声明；
+6. 4.1-2 ``assumptions`` 台账与缺口评估；4.2-1 ``gfa apply``；
+7. 4.2-2 ``stress-test from-no`` 一键压测 + ``assumptions evaluate-gap-from-jobs`` 缺口闭环。
 
 夹具见 :mod:`headless_support`（真实案例临时副本；``cases/`` 与 ``output/project.sqlite`` 均不被改动）。
 """
@@ -448,3 +450,115 @@ def test_cli_gfa_apply_dry_run_then_write(case_dir: Path, tmp_path: Path) -> Non
     # 落库后输入版本变化 → 再次写入被运行门禁阻断
     blocked = _run_cli(["gfa", "apply", *scope, "--json"], runs_dir=runs, extra_env=env)
     assert blocked.returncode == 3, blocked.stdout + blocked.stderr
+
+
+# ---------------------------------------------------------------- 8 4.2-2 NO→DES 桥接与 job→缺口闭环
+
+
+def test_cli_stress_test_from_no_and_gap_from_jobs(case_dir: Path, tmp_path: Path) -> None:
+    """``stress-test from-no`` 一键压测 + ``assumptions evaluate-gap-from-jobs`` 缺口闭环。"""
+    cfg, project_id, scenario_id = prepare_project(case_dir, tmp_path)
+    runs = Path(cfg.runs_dir)
+    env = {
+        "ANYLO_PROJECT_DB": str(cfg.project_db),
+        "ANYLO_CASES_DIR": str(cfg.cases_dir),
+    }
+
+    solved = _json_stdout(
+        _run_cli(
+            [
+                "solve",
+                "no",
+                str(case_dir),
+                "--level",
+                "L0",
+                "--include-paths",
+                "--config",
+                json.dumps(SOLVE_CONFIG),
+                "--json",
+            ],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    no_job_id = str(solved["job"]["job_id"])
+    assert solved["job"]["status"] == "SUCCEEDED"
+
+    dry = _json_stdout(
+        _run_cli(
+            ["stress-test", "from-no", no_job_id, "--dry-run", "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    assert dry["dry_run"] is True
+    assert dry["overlay"]["state_source"] == "none"
+    assert dry["validation"]["checks"]["lane_registered"] is True
+    assert dry["validation"]["missing_lanes"] == 0
+
+    out_dir = tmp_path / "des_from_no"
+    stressed = _json_stdout(
+        _run_cli(
+            [
+                "stress-test",
+                "from-no",
+                no_job_id,
+                "--replications",
+                "2",
+                "--seed",
+                "42",
+                "--des-config",
+                json.dumps(DES_CONFIG),
+                "--out-dir",
+                str(out_dir),
+                "--json",
+            ],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    des_job_id = str(stressed["job"]["job_id"])
+    summary = stressed["result"]["summary"]
+    assert set(summary["otif_band"]) == {"mean", "p10", "p50", "p90"}
+    assert summary["des_overlay"]["source"]["no_job_id"] == no_job_id
+    assert (out_dir / "run_manifest.json").is_file()
+
+    gap_payload = {
+        **_cli_assumption_payload(project_id, scenario_id),
+        "plans": [{"no_job_id": no_job_id, "des_job_id": des_job_id}],
+    }
+    gap_path = tmp_path / "gap_from_jobs.json"
+    gap_path.write_text(json.dumps(gap_payload, ensure_ascii=False), encoding="utf-8")
+
+    gap = _json_stdout(
+        _run_cli(
+            ["assumptions", "evaluate-gap-from-jobs", "--payload", str(gap_path), "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    assert gap["assumption_set_confirmed"] is False
+    assert gap["plan_sources"][0]["no_job_id"] == no_job_id
+    assert gap["plan_sources"][0]["des_job_id"] == des_job_id
+    assert gap["plans"][0]["otif_p50"] is not None
+    card = gap["cards"][0]
+    assert card["kpi_publishable"] is True
+    # bm_t1 无 revenue 明细：口径残缺只阻断缺口发布
+    assert card["gap_publishable"] is False
+    assert "口径残缺" in card["gap_gate_reason"]
+
+    bad_path = tmp_path / "gap_from_jobs_bad.json"
+    bad_path.write_text(
+        json.dumps(
+            {**gap_payload, "plans": [{"no_job_id": "JOB-NOT-EXIST"}]},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    blocked = _run_cli(
+        ["assumptions", "evaluate-gap-from-jobs", "--payload", str(bad_path), "--json"],
+        runs_dir=runs,
+        extra_env=env,
+    )
+    assert blocked.returncode != 0, blocked.stdout + blocked.stderr
+    assert "JOB_NOT_FOUND" in blocked.stderr + blocked.stdout

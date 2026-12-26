@@ -1,0 +1,132 @@
+{
+  "headless_route_count": 21,
+  "headless_path_count": 20,
+  "routes": [
+    {
+      "path": "/api/v1/headless/assumptions/evaluate-gap",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/assumptions/evaluate-gap-from-jobs",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/assumptions/validate",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/assumptions/{assumption_set_id}",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/assumptions/{assumption_set_id}",
+      "methods": [
+        "PUT"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/assumptions/{assumption_set_id}/confirm",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/assumptions/{assumption_set_id}/evaluate-gap",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/assumptions/{assumption_set_id}/evaluate-gap-from-jobs",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/batches",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/batches/{batch_id}",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/batches/{batch_id}/cancel",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/des/from-no",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/des/stress-test",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/gfa/apply",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/jobs",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/jobs/{job_id}",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/jobs/{job_id}/cancel",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/jobs/{job_id}/manifest",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/jobs/{job_id}/result",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/no/solve",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "path": "/api/v1/headless/validate",
+      "methods": [
+        "POST"
+      ]
+    }
+  ]
+}

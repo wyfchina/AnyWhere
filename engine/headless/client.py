@@ -548,6 +548,82 @@ class AnyloHeadlessClient:
         body["dry_run"] = bool(dry_run)
         return self._json(self._request("POST", "/gfa/apply", json_body=body))
 
+    # ------------------------------------------------------------------ 4.2-2 NO → DES 桥接
+
+    def stress_test_des_from_no(
+        self,
+        no_job_id: str,
+        *,
+        iteration: int | None = None,
+        replications: int | None = None,
+        seed: int | None = None,
+        des_config: Mapping[str, Any] | None = None,
+        dry_run: bool = False,
+        sync: bool = True,
+        timeout_seconds: float | None = None,
+        max_threads: int | None = None,
+        idempotency_key: str | None = None,
+        webhook_url: str | None = None,
+    ) -> dict[str, Any]:
+        """对已解 NO 方案一键发起 DES 压测（NO 开闭决策 → 显式 overlay → 过滤站点后编译）。
+
+        ``dry_run=True`` 只返回 overlay / 过滤留痕 / 网络校验结果；``sync=True`` 阻塞等待终态结果
+        （OTIF P10/P50/P90 + TTR）；桥接口径缺口（车道缺失 / 需求不可达 / 网络不连通）抛
+        :class:`AnyloGateBlockedError`（``422``）。
+        """
+        body: dict[str, Any] = {
+            "no_job_id": no_job_id,
+            "dry_run": bool(dry_run),
+            "sync": sync,
+        }
+        if iteration is not None:
+            body["iteration"] = int(iteration)
+        if replications is not None:
+            body["replications"] = int(replications)
+        if seed is not None:
+            body["seed"] = int(seed)
+        if des_config is not None:
+            body["des_config"] = dict(des_config)
+        if timeout_seconds is not None:
+            body["timeout_seconds"] = timeout_seconds
+        if max_threads is not None:
+            body["max_threads"] = max_threads
+        if webhook_url is not None:
+            body["webhook_url"] = webhook_url
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._json(
+            self._request("POST", "/des/from-no", json_body=body, headers=headers)
+        )
+
+    def evaluate_financial_gap_from_jobs(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        """AOP 缺口评估（方案由已解 NO job / 附带 DES job 提供）。
+
+        * 给出 ``assumption_set_id`` → 有状态正式评估（强制版本哈希 + 确认状态，未确认 /
+          确认后被改抛 :class:`AnyloGateBlockedError`）；
+        * 缺省 → 无状态沙盘评估（载荷自带 AOP 目标，输出 ``assumption_set_confirmed = false``）。
+        """
+        body = dict(payload)
+        if assumption_set_id:
+            body["project_id"] = project_id
+            body["scenario_id"] = scenario_id
+            return self._json(
+                self._request(
+                    "POST",
+                    f"/assumptions/{assumption_set_id}/evaluate-gap-from-jobs",
+                    json_body=body,
+                )
+            )
+        return self._json(
+            self._request("POST", "/assumptions/evaluate-gap-from-jobs", json_body=body)
+        )
+
     # ------------------------------------------------------------------ 任务生命周期
 
     def get_job(self, job_id: str) -> dict[str, Any]:

@@ -485,6 +485,51 @@ class LocalBackend:
             )
         return self._guard(self._router.assumption_gap_body_stateless, payload)
 
+    # ------------------------------------------------------------------ 4.2-2 NO → DES 桥接
+
+    def stress_test_des_from_no(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        def _call() -> dict[str, Any]:
+            status_code, body = self._router.des_from_no_submit(
+                self._cfg,
+                payload,
+                coordinator=self.coordinator,
+                notifier=None,
+                wait=True,
+            )
+            if status_code != 200:
+                raise CliError(
+                    str(body.get("error") or "DES 压测任务未成功结束"),
+                    exit_code=EXIT_JOB,
+                    detail=body,
+                )
+            return body
+
+        return self._guard(_call)
+
+    def assumptions_evaluate_gap_from_jobs(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        if assumption_set_id:
+            return self._guard(
+                self._router.assumption_gap_from_jobs_body_stateful,
+                self._cfg,
+                payload,
+                project_id=str(project_id or ""),
+                scenario_id=str(scenario_id or ""),
+                assumption_set_id=assumption_set_id,
+                coordinator=self.coordinator,
+            )
+        return self._guard(
+            self._router.assumption_gap_from_jobs_body_stateless,
+            payload,
+            coordinator=self.coordinator,
+        )
+
     # ------------------------------------------------------------------ 4.2-1 GFA 一键入口
 
     def gfa_apply(
@@ -638,6 +683,20 @@ class RemoteBackend:
             max_threads=max_threads,
         )
 
+    def stress_test_des_from_no(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return self._guard(
+            self._client.stress_test_des_from_no,
+            str(payload.get("no_job_id") or ""),
+            iteration=payload.get("iteration"),
+            replications=payload.get("replications"),
+            seed=payload.get("seed"),
+            des_config=payload.get("des_config"),
+            dry_run=bool(payload.get("dry_run")),
+            sync=True,
+            timeout_seconds=payload.get("timeout_seconds"),
+            max_threads=payload.get("max_threads"),
+        )
+
     # ------------------------------------------------------------------ 4.1-2 假设台账
 
     def assumptions_validate(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -689,6 +748,22 @@ class RemoteBackend:
     ) -> dict[str, Any]:
         return self._guard(
             self._client.evaluate_financial_gap,
+            payload,
+            project_id=project_id,
+            scenario_id=scenario_id,
+            assumption_set_id=assumption_set_id,
+        )
+
+    def assumptions_evaluate_gap_from_jobs(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._guard(
+            self._client.evaluate_financial_gap_from_jobs,
             payload,
             project_id=project_id,
             scenario_id=scenario_id,
@@ -912,6 +987,51 @@ def _cmd_stress_des(args: argparse.Namespace, backend: Any) -> int:
     return EXIT_OK
 
 
+def _cmd_stress_des_from_no(args: argparse.Namespace, backend: Any) -> int:
+    payload: dict[str, Any] = {"no_job_id": args.no_job_id}
+    if args.iteration is not None:
+        payload["iteration"] = args.iteration
+    if args.replications is not None:
+        payload["replications"] = args.replications
+    if args.seed is not None:
+        payload["seed"] = args.seed
+    if args.des_config:
+        payload["des_config"] = json.loads(args.des_config)
+    if args.dry_run:
+        payload["dry_run"] = True
+    if args.timeout_seconds is not None:
+        payload["timeout_seconds"] = args.timeout_seconds
+    if args.max_threads is not None:
+        payload["max_threads"] = args.max_threads
+
+    body = backend.stress_test_des_from_no(payload)
+    if body.get("dry_run"):
+        validation = body.get("validation") or {}
+        overlay = body.get("overlay") or {}
+        lines = [
+            f"[anylo] des from-no dry_run：no_job={body.get('no_job_id')} iteration={body.get('iteration')}",
+            f"  站点 保留={len(validation.get('sites_kept') or ())}"
+            f" 剔除={len(validation.get('sites_excluded') or ())} 状态来源={overlay.get('state_source')}",
+        ]
+        for step in body.get("next_steps") or ():
+            lines.append(f"  下一步：{step}")
+        _emit(body, as_json=args.json, lines=lines)
+        return EXIT_OK
+
+    written = _persist(args.out_dir, body, backend)
+    lines = [*_summarize_des(body)]
+    overlay = ((body.get("result") or {}).get("summary") or {}).get("des_overlay") or {}
+    if overlay:
+        validation = overlay.get("validation") or {}
+        lines.append(
+            f"[anylo] NO→DES overlay：保留站点={validation.get('sites_kept')}"
+            f" 剔除站点={validation.get('sites_excluded')}"
+        )
+    lines.extend(f"[anylo] 已写出：{item}" for item in written)
+    _emit(body, as_json=args.json, lines=lines)
+    return EXIT_OK
+
+
 def _cmd_assumptions(args: argparse.Namespace, backend: Any) -> int:
     action = args.action
     payload = _load_json_object(args.payload, what="假设集 / 缺口评估入参") if args.payload else {}
@@ -948,13 +1068,18 @@ def _cmd_assumptions(args: argparse.Namespace, backend: Any) -> int:
             f" passed={gate.get('passed')} reason={gate.get('reason_code')}"
             f" version_hash={gate.get('version_hash')}"
         ]
-    else:  # evaluate-gap
+    else:  # evaluate-gap / evaluate-gap-from-jobs
         if args.assumption_set_id and not (args.project_id and args.scenario_id):
             raise CliError(
                 "有状态缺口评估需同时提供 --project-id / --scenario-id / --assumption-set-id",
                 exit_code=EXIT_USAGE,
             )
-        body = backend.assumptions_evaluate_gap(
+        runner = (
+            backend.assumptions_evaluate_gap_from_jobs
+            if action == "evaluate-gap-from-jobs"
+            else backend.assumptions_evaluate_gap
+        )
+        body = runner(
             payload,
             project_id=args.project_id,
             scenario_id=args.scenario_id,
@@ -964,6 +1089,11 @@ def _cmd_assumptions(args: argparse.Namespace, backend: Any) -> int:
             f"[anylo] 缺口评估：assumption_set_confirmed={body.get('assumption_set_confirmed')}"
             f" baseline={body.get('baseline_plan_id')}"
         ]
+        for source in body.get("plan_sources") or ():
+            lines.append(
+                f"  · 方案来源 plan={source.get('plan_id')} no_job={source.get('no_job_id')}"
+                f" iteration={source.get('iteration')} des_job={source.get('des_job_id')}"
+            )
         for card in body.get("cards") or ():
             lines.append(
                 f"  - {card.get('plan_id')} status={card.get('business_status')}"
@@ -1106,6 +1236,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_stress_des.add_argument("--timeout-seconds", type=float)
     p_stress_des.add_argument("--max-threads", type=int)
     p_stress_des.set_defaults(func=_cmd_stress_des)
+    p_stress_from_no = stress_sub.add_parser(
+        "from-no", parents=[common], help="对已解 NO 方案一键 DES 压测（NO→DES 显式 overlay）"
+    )
+    p_stress_from_no.add_argument("no_job_id", help="已解 NO_SOLVE 任务 ID")
+    p_stress_from_no.add_argument("--iteration", type=int, help="NO 解池候选 iteration（缺省用最优解）")
+    p_stress_from_no.add_argument("--replications", type=int)
+    p_stress_from_no.add_argument("--seed", type=int)
+    p_stress_from_no.add_argument("--des-config", help="DesConfig 覆盖（JSON 字符串）")
+    p_stress_from_no.add_argument("--dry-run", action="store_true", help="只输出 overlay 与网络校验结果")
+    p_stress_from_no.add_argument("--timeout-seconds", type=float)
+    p_stress_from_no.add_argument("--max-threads", type=int)
+    p_stress_from_no.set_defaults(func=_cmd_stress_des_from_no)
 
     p_assumptions = sub.add_parser("assumptions", help="商业假设台账 / AOP 目标 / 缺口评估（4.1-2）")
     assumptions_sub = p_assumptions.add_subparsers(dest="action", required=True)
@@ -1115,6 +1257,10 @@ def build_parser() -> argparse.ArgumentParser:
         ("get", "读取假设集 + 版本哈希 + 门禁判定"),
         ("confirm", "确认假设集当前版本"),
         ("evaluate-gap", "AOP 缺口评估（给出 --assumption-set-id 时走有状态门禁）"),
+        (
+            "evaluate-gap-from-jobs",
+            "AOP 缺口评估（方案 = 已解 NO job / 附带 DES job；给出 --assumption-set-id 走有状态门禁）",
+        ),
     ):
         p_action = assumptions_sub.add_parser(action, parents=[common], help=help_text)
         p_action.add_argument("--payload", help="假设集 / 缺口评估入参 JSON 文件")

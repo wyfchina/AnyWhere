@@ -1,5 +1,5 @@
 """Phase 3 / 3.2：``/api/v1/headless/*`` 真实接口端到端验收（6 组）+ 4.1-2 假设台账（1 组）
-+ 4.2-1 GFA 一键入口（1 组）。
++ 4.2-1 GFA 一键入口（1 组）+ 4.2-2 NO→DES 桥接与 job→缺口闭环（3 组）。
 
 覆盖 3.2 验收门槛：
 
@@ -831,6 +831,10 @@ def test_existing_api_routes_untouched(api: _Api) -> None:
         f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}/evaluate-gap",
         # 4.2-1 新增 1 条路由：GFA 候选点一键落库（只写 sites / site_facility_options，不写车道）
         f"{HEADLESS_PREFIX}/gfa/apply",
+        # 4.2-2 新增 3 条路由：NO→DES 显式 overlay 一键压测 + job 结果转 AOP 缺口评估（无状态 / 有状态）
+        f"{HEADLESS_PREFIX}/des/from-no",
+        f"{HEADLESS_PREFIX}/assumptions/evaluate-gap-from-jobs",
+        f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}/evaluate-gap-from-jobs",
     }
     assert all(path.startswith(HEADLESS_PREFIX) for path in headless_paths)
 
@@ -1071,3 +1075,255 @@ def test_gfa_apply_dry_run_then_write_and_run_gate(api: _Api) -> None:
     missing = api.client.post(f"{HEADLESS_PREFIX}/gfa/apply", json={"gfa": {}})
     assert missing.status_code == 422
     assert missing.json()["detail"]["error"] == "SCOPE_REQUIRED"
+
+
+# ---------------------------------------------------------------- 9 4.2-2 NO→DES 桥接与 job→缺口闭环
+
+_DES_CONFIG: dict[str, Any] = {"enable_disruptions": False, "record_traces": False}
+_SOLVE_CONFIG: dict[str, Any] = {"period_days": 30, "num_periods": 6, "time_limit_seconds": 60.0}
+
+
+def _solved_no_job(api: _Api, json_tables: dict[str, list[dict[str, Any]]]) -> str:
+    """真实跑一个已解 NO 任务（无状态输入 + 全路径 4 视图），返回 ``job_id``。"""
+    response = api.client.post(
+        f"{HEADLESS_PREFIX}/no/solve",
+        json=_solve_payload(json_tables, level="L0", include_paths=True, sync=True),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["job"]["status"] == "SUCCEEDED"
+    assert body["result"]["solve_status"] == "OPTIMAL"
+    return str(body["job"]["job_id"])
+
+
+def _stress_des_from_no(api: _Api, no_job_id: str, **overrides: Any) -> Any:
+    payload: dict[str, Any] = {
+        "no_job_id": no_job_id,
+        "replications": 2,
+        "seed": 42,
+        "des_config": _DES_CONFIG,
+        "sync": True,
+    }
+    payload.update(overrides)
+    return api.client.post(f"{HEADLESS_PREFIX}/des/from-no", json=payload)
+
+
+def test_des_from_no_dry_run_then_stress_with_audit_artifacts(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """``/des/from-no``：dry_run 只出显式 overlay 与校验；正式跑产出 OTIF/TTR 带与 ``des_overlay.json``。"""
+    no_job_id = _solved_no_job(api, json_tables)
+
+    dry = api.client.post(
+        f"{HEADLESS_PREFIX}/des/from-no", json={"no_job_id": no_job_id, "dry_run": True}
+    )
+    assert dry.status_code == 200, dry.text
+    body = dry.json()
+    assert body["dry_run"] is True
+    overlay = body["overlay"]
+    assert overlay["overlay_version"] == "4.2-2.1"
+    # bm_t1 无 facility_open_close 明细：显式标注「无状态来源 + 常开」，绝不静默
+    assert overlay["state_source"] == "none"
+    assert overlay["excluded_site_ids"] == []
+    assert {item["reason_code"] for item in overlay["decisions"]} == {
+        "NO_STATE_ABSENT_ALWAYS_OPEN"
+    }
+    validation = body["validation"]
+    assert validation["checks"] == {
+        "lane_registered": True,
+        "demand_reachable": True,
+        "site_connectivity": True,
+    }
+    assert len(validation["sites_kept"]) == validation["sites_total"]
+    assert validation["missing_lanes"] == 0
+    assert validation["unreachable_demands"] == 0
+    assert validation["lanes_in_network"] == validation["lanes_declared"]
+    # dry_run 不提交任何任务
+    assert api.client.get(f"{HEADLESS_PREFIX}/jobs").json()["count"] == 1
+
+    stressed = _stress_des_from_no(api, no_job_id)
+    assert stressed.status_code == 200, stressed.text
+    result_body = stressed.json()
+    des_job_id = str(result_body["job"]["job_id"])
+    assert result_body["job"]["status"] == "SUCCEEDED"
+    summary = result_body["result"]["summary"]
+    assert set(summary["otif_band"]) == {"mean", "p10", "p50", "p90"}
+    assert {"mean_days", "p50_days", "p90_days", "max_days", "trigger_rate"} <= set(
+        summary["ttr_band"]
+    )
+    assert summary["n_replications"] == 2
+
+    overlay_block = summary["des_overlay"]
+    assert overlay_block["source"]["no_job_id"] == no_job_id
+    assert overlay_block["source"]["iteration"] is None
+    assert overlay_block["des_overlay"]["excluded_site_ids"] == []
+
+    manifest = api.client.get(f"{HEADLESS_PREFIX}/jobs/{des_job_id}/manifest")
+    assert manifest.status_code == 200, manifest.text
+    manifest_body = manifest.json()
+    assert manifest_body["job_type"] == "DES_STRESS"
+    assert manifest_body["status"] == "SUCCEEDED"
+    assert any(item["path"] == "des_overlay.json" for item in manifest_body["artifact_files"])
+
+    # DES 任务不能当作 NO 方案来源（fail-closed）
+    wrong_type = api.client.post(
+        f"{HEADLESS_PREFIX}/des/from-no", json={"no_job_id": des_job_id, "dry_run": True}
+    )
+    assert wrong_type.status_code == 422, wrong_type.text
+    assert wrong_type.json()["detail"]["error"] == "NO_JOB_TYPE_INVALID"
+
+
+def test_des_from_no_guards_are_fail_closed(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """``/des/from-no`` 前置校验：缺 / 未知 job、非法 iteration、未成功任务一律显式拒绝。"""
+    no_job_id = _solved_no_job(api, json_tables)
+
+    missing = api.client.post(f"{HEADLESS_PREFIX}/des/from-no", json={})
+    assert missing.status_code == 422, missing.text
+    assert missing.json()["detail"]["error"] == "NO_JOB_ID_REQUIRED"
+
+    unknown = api.client.post(
+        f"{HEADLESS_PREFIX}/des/from-no", json={"no_job_id": "JOB-NOT-EXIST"}
+    )
+    assert unknown.status_code == 404, unknown.text
+    assert unknown.json()["detail"]["error"] == "JOB_NOT_FOUND"
+
+    bad_iteration = api.client.post(
+        f"{HEADLESS_PREFIX}/des/from-no",
+        json={"no_job_id": no_job_id, "iteration": "abc", "dry_run": True},
+    )
+    assert bad_iteration.status_code == 422, bad_iteration.text
+    assert bad_iteration.json()["detail"]["error"] == "DES_FROM_NO_INVALID"
+
+    pool = api.client.post(
+        f"{HEADLESS_PREFIX}/des/from-no",
+        json={"no_job_id": no_job_id, "iteration": 2, "dry_run": True},
+    )
+    assert pool.status_code == 422, pool.text
+    assert pool.json()["detail"]["error"] == "NO_POOL_ITERATION_NOT_FOUND"
+
+    # 未成功结束的 NO 任务：协调器直接登记一个必然失败的输入，再走端点
+    failed_row = api.coordinator.submit_job(
+        {
+            "job_type": "NO_SOLVE",
+            "level": "L0",
+            "input": {"case_dir": str(Path(api.cfg.runs_dir) / "case-not-exist")},
+            "config": _SOLVE_CONFIG,
+        },
+        job_type="NO_SOLVE",
+        timeout_seconds=120.0,
+    )
+    failed_id = str(failed_row["job_id"])
+    final = api.coordinator.wait_for(failed_id, timeout_seconds=300.0)
+    assert final["status"] == "FAILED", final
+
+    unsolved = api.client.post(
+        f"{HEADLESS_PREFIX}/des/from-no", json={"no_job_id": failed_id, "dry_run": True}
+    )
+    assert unsolved.status_code == 409, unsolved.text
+    assert unsolved.json()["detail"]["error"] == "NO_JOB_NOT_SUCCEEDED"
+
+
+def test_gap_from_jobs_stateless_and_stateful_gates(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """job → ``PlanFinancials`` → ``evaluate_financial_gap``：口径残缺只阻断缺口发布，不改 KPI 门禁。"""
+    no_job_id = _solved_no_job(api, json_tables)
+    stressed = _stress_des_from_no(api, no_job_id)
+    assert stressed.status_code == 200, stressed.text
+    des_job_id = str(stressed.json()["job"]["job_id"])
+
+    payload = _assumption_payload(api.project_id, api.scenario_id)
+    scope = {"project_id": api.project_id, "scenario_id": api.scenario_id}
+    bridged = {**payload, "plans": [{"no_job_id": no_job_id, "des_job_id": des_job_id}]}
+
+    response = api.client.post(f"{HEADLESS_PREFIX}/assumptions/evaluate-gap-from-jobs", json=bridged)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["assumption_set_confirmed"] is False
+    assert body["plan_sources"][0]["no_job_id"] == no_job_id
+    assert body["plan_sources"][0]["des_job_id"] == des_job_id
+    plan = body["plans"][0]
+    assert plan["plan_id"] == no_job_id
+    assert plan["otif_p50"] is not None
+    assert plan["ttr_p90_days"] is not None
+    assert plan["kpi_publishable"] is True
+    card = body["cards"][0]
+    # bm_t1 无 revenue 明细：收入口径残缺只走 gap_publishable / gap_gate_reason
+    assert card["kpi_publishable"] is True
+    assert card["gap_publishable"] is False
+    assert "口径残缺" in card["gap_gate_reason"]
+    assert "warnings" not in body
+
+    plain = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/evaluate-gap-from-jobs",
+        json={**payload, "plans": [{"no_job_id": no_job_id}]},
+    )
+    assert plain.status_code == 200, plain.text
+    assert any("OTIF 口径残缺" in item for item in plain.json()["warnings"])
+
+    for plans, error_code in (
+        ([], "PLAN_SPEC_INVALID"),
+        ([{"no_job_id": no_job_id, "unknown_field": 1}], "PLAN_SPEC_INVALID"),
+        ([{"no_job_id": no_job_id, "des_job_id": no_job_id}], "DES_JOB_INVALID"),
+    ):
+        bad = api.client.post(
+            f"{HEADLESS_PREFIX}/assumptions/evaluate-gap-from-jobs",
+            json={**payload, "plans": plans},
+        )
+        assert bad.status_code == 422, bad.text
+        assert bad.json()["detail"]["error"] == error_code
+
+    unknown_job = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/evaluate-gap-from-jobs",
+        json={**payload, "plans": [{"no_job_id": "JOB-NOT-EXIST"}]},
+    )
+    assert unknown_job.status_code == 404, unknown_job.text
+    assert unknown_job.json()["detail"]["error"] == "JOB_NOT_FOUND"
+
+    # 有状态入口：未确认 409 → 确认放行；无状态输入的 job 一律 422 PLAN_SCOPE_MISMATCH
+    put = api.client.put(f"{HEADLESS_PREFIX}/assumptions/AS-1", json={**payload, **scope})
+    assert put.status_code == 200, put.text
+
+    blocked = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/AS-1/evaluate-gap-from-jobs",
+        json={**scope, "plans": [{"no_job_id": no_job_id}]},
+    )
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["detail"]["reason_code"] == "NOT_CONFIRMED"
+
+    confirm = api.client.post(f"{HEADLESS_PREFIX}/assumptions/AS-1/confirm", json=scope)
+    assert confirm.status_code == 200, confirm.text
+
+    mismatch = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/AS-1/evaluate-gap-from-jobs",
+        json={**scope, "plans": [{"no_job_id": no_job_id}]},
+    )
+    assert mismatch.status_code == 422, mismatch.text
+    assert mismatch.json()["detail"]["error"] == "PLAN_SCOPE_MISMATCH"
+
+    batch = api.client.post(
+        f"{HEADLESS_PREFIX}/batches",
+        json={
+            **scope,
+            "level": "L0",
+            "config": _SOLVE_CONFIG,
+            "variants": [{"variant_id": "v1"}],
+            "include_paths": True,
+        },
+    )
+    assert batch.status_code == 202, batch.text
+    stateful_job_id = str(batch.json()["jobs"][0])
+    final = _wait_job_terminal(api.client, stateful_job_id)
+    assert final["status"] == "SUCCEEDED", final
+
+    stateful = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/AS-1/evaluate-gap-from-jobs",
+        json={**scope, "plans": [{"no_job_id": stateful_job_id}]},
+    )
+    assert stateful.status_code == 200, stateful.text
+    stateful_body = stateful.json()
+    assert stateful_body["assumption_set_confirmed"] is True
+    assert stateful_body["plan_sources"][0]["no_job_id"] == stateful_job_id
+    assert stateful_body["cards"][0]["kpi_publishable"] is True

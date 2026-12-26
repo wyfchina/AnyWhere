@@ -53,12 +53,20 @@ from engine.headless.inputs import (
     apply_variant_overlay,
     read_no_tables,
 )
-from engine.headless.manifest import TABLES_DIRNAME
+from engine.headless.manifest import TABLES_DIRNAME, atomic_write_json
 from engine.no.compiler import compile_no_model_input
 from engine.no.compiler_l1 import attach_no_l1
 from engine.no.compiler_l2 import attach_no_l2
 from engine.no.compiler_l3 import compile_no_l3_model_input
 from engine.no.contracts import NoRunConfig
+from engine.no.des_bridge import (
+    DES_OVERLAY_VERSION,
+    DesBridgeError,
+    build_des_overlay,
+    load_no_result_tables,
+    pool_iteration_dirname,
+    prepare_des_with_overlay,
+)
 from engine.no.ir import canonical_sha256
 from engine.no.kernel import run_no_plan
 from engine.no.module_registry import default_modules_for
@@ -74,6 +82,9 @@ from engine.storage.repository import (
 
 #: 允许的 NO 层级
 NO_LEVELS: tuple[str, ...] = ("L0", "L1", "L2", "L3")
+
+#: 4.2-2 NO → DES 桥接产物文件名（显式 overlay + 过滤留痕 + 校验摘要）
+DES_OVERLAY_FILENAME = "des_overlay.json"
 
 #: 结果表落盘的文件名净化（仅保留字母数字与 ``_ . -``）
 _UNSAFE_FILENAME = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -409,6 +420,19 @@ def run_no_job(
     rel_paths: list[str] = []
     if bool(request.get("write_tables", True)):
         rel_paths = write_result_tables(result.tables, job_dir, subdir=tables_subdir)
+        # 4.2-2：Top-K 解池候选表落盘（iteration=1 等价主结果，>1 写到独立子目录），
+        # 供「NO→DES 桥接指定 iteration」与「job→缺口评估指定 iteration」读取
+        for candidate in result.solution_pool:
+            iteration = int(candidate.iteration)
+            if iteration <= 1:
+                continue
+            rel_paths.extend(
+                write_result_tables(
+                    candidate.tables,
+                    job_dir,
+                    subdir=f"{tables_subdir}/{pool_iteration_dirname(iteration)}",
+                )
+            )
 
     paths_summary: dict[str, Any] | None = None
     paths_notes: list[str] = []
@@ -492,6 +516,10 @@ def run_no_job(
                         "iteration": int(candidate.iteration),
                         "status": str(candidate.status),
                         "objective_total": float(candidate.objective_total),
+                        "mip_gap": None if candidate.mip_gap is None else float(candidate.mip_gap),
+                        "cost_breakdown": {
+                            str(k): float(v) for k, v in candidate.cost_breakdown.items()
+                        },
                     }
                     for candidate in result.solution_pool
                 ],
@@ -509,6 +537,7 @@ def run_des_stress_job(request: Mapping[str, Any], job_dir: Path) -> dict[str, A
 
     bundle, source = load_input_bundle(request.get("input") or {})
     payload = _base_payload("DES_STRESS", None, source)
+    input_spec = request.get("input") or {}
 
     des_overrides = dict(request.get("des_config") or {})
     max_threads = int(request.get("max_threads") or 0)
@@ -519,7 +548,65 @@ def run_des_stress_job(request: Mapping[str, Any], job_dir: Path) -> dict[str, A
     except Exception as exc:  # noqa: BLE001
         raise JobExecutionError("CONFIG_INVALID", f"DesConfig 构造失败：{exc}") from exc
 
-    result = run_des_experiment(bundle, config=config, run_id=str(request.get("job_id") or ""))
+    # 4.2-2：批跑策略变体（需求乘子 / 候选站点三态等）同样作用于 DES 输入视图
+    applied_variant: dict[str, Any] | None = None
+    view: Any = bundle
+    if request.get("variant"):
+        try:
+            no_config = build_no_config(request.get("config"))
+            extra = resolve_extra_frames(input_spec, source)
+            extra, applied_variant = apply_variant_overlay(
+                bundle, extra, request.get("variant"), config=no_config
+            )
+        except JobExecutionError:
+            raise
+        except InputMaterializeError as exc:
+            raise JobExecutionError("VARIANT_INVALID", str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - 变体 overlay 失败一律 fail-closed
+            raise JobExecutionError("VARIANT_INVALID", f"变体 overlay 失败：{exc}") from exc
+        view = BundleView(bundle, extra)
+
+    # 4.2-2：NO → DES 显式桥接 overlay（按 NO 开闭决策过滤站点后再编译 DES 网络）
+    rel_paths: list[str] = []
+    network: Any = None
+    overlay_block: dict[str, Any] | None = None
+    overlay_source = request.get("des_overlay_source")
+    if overlay_source:
+        source_map = dict(overlay_source) if isinstance(overlay_source, Mapping) else {}
+        no_job_id = str(source_map.get("no_job_id") or "")
+        no_job_dir = source_map.get("no_job_dir")
+        raw_iteration = source_map.get("iteration")
+        iteration = None if raw_iteration in (None, "") else int(raw_iteration)
+        if not no_job_id or not no_job_dir:
+            raise JobExecutionError(
+                "DES_OVERLAY_INVALID", "des_overlay_source 需提供 no_job_id 与 no_job_dir"
+            )
+        try:
+            no_tables = load_no_result_tables(str(no_job_dir), iteration=iteration)
+            overlay = build_des_overlay(
+                view.sites,
+                site_facility_options=getattr(view, "site_facility_options", None),
+                no_result_tables=no_tables,
+                iteration=iteration,
+            )
+            prepared = prepare_des_with_overlay(view, overlay)
+        except DesBridgeError as exc:
+            raise JobExecutionError(exc.error_code, exc.message) from exc
+        view = prepared.view
+        network = prepared.network
+        overlay_block = {
+            "overlay_version": DES_OVERLAY_VERSION,
+            "source": {"no_job_id": no_job_id, "no_job_dir": str(no_job_dir), "iteration": iteration},
+            "des_overlay": prepared.overlay.as_dict(),
+            "filter": prepared.filter_trace,
+            "validation": prepared.validation,
+        }
+        atomic_write_json(Path(job_dir) / DES_OVERLAY_FILENAME, overlay_block)
+        rel_paths.append(DES_OVERLAY_FILENAME)
+
+    result = run_des_experiment(
+        view, config=config, run_id=str(request.get("job_id") or ""), network=network
+    )
 
     otif_values = [float(item.get("otif_ratio") or 0.0) for item in result.replications_summary]
     ttr_values = [float(item.get("alx_ttr_days") or 0.0) for item in result.replications_summary]
@@ -581,27 +668,42 @@ def run_des_stress_job(request: Mapping[str, Any], job_dir: Path) -> dict[str, A
         "otif_band": otif_band,
         "ttr_band": ttr_band,
     }
-    payload.update(
-        {
-            "solve_status": "COMPLETED",
-            "output_sha256": canonical_sha256(summary),
-            "objective_total": float(result.total_cost),
-            "solver_name": "DES_KERNEL",
-            "solver_version": _engine_version(),
-            "is_mip": False,
-            "mip_gap": None,
-            "seed": int(config.base_seed),
-            "kpi_publishable": bool(result.pnl_balanced),
-            "kpi_gate_reason": (
-                "DES 压测完成，P&L 自洽"
-                if result.pnl_balanced
-                else "DES 压测完成，但 P&L 未自洽，KPI 不可发布"
-            ),
-            "warnings": [],
-            "errors": [],
-            "summary": summary,
-        }
-    )
+    if applied_variant:
+        summary["variant"] = applied_variant
+    if overlay_block is not None:
+        summary["des_overlay"] = overlay_block
+    payload_update: dict[str, Any] = {
+        "solve_status": "COMPLETED",
+        "output_sha256": canonical_sha256(summary),
+        "objective_total": float(result.total_cost),
+        "solver_name": "DES_KERNEL",
+        "solver_version": _engine_version(),
+        "is_mip": False,
+        "mip_gap": None,
+        "seed": int(config.base_seed),
+        "kpi_publishable": bool(result.pnl_balanced),
+        "kpi_gate_reason": (
+            "DES 压测完成，P&L 自洽"
+            if result.pnl_balanced
+            else "DES 压测完成，但 P&L 未自洽，KPI 不可发布"
+        ),
+        "warnings": [],
+        "errors": [],
+        "summary": summary,
+    }
+    if applied_variant:
+        payload_update["variant"] = applied_variant
+    if overlay_block is not None:
+        payload_update["artifact_rel_paths"] = rel_paths
+        payload_update["input_sha256"] = canonical_sha256(
+            {
+                "source": overlay_block["source"],
+                "des_overlay": overlay_block["des_overlay"],
+                "sites_kept": overlay_block["validation"].get("sites_kept") or [],
+            }
+        )
+        payload_update["config_sha256"] = canonical_sha256({"des_config": des_overrides})
+    payload.update(payload_update)
     return payload
 
 

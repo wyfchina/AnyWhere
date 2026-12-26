@@ -1,0 +1,113 @@
+{
+  "manifest_version": "1.0",
+  "job_id": "JOB_1cf071bc4f004a12",
+  "job_type": "NO_SOLVE",
+  "status": "SUCCEEDED",
+  "created_at": "2026-12-26T00:37:24.394581+00:00",
+  "started_at": "2026-12-26T00:37:28.182150+00:00",
+  "finished_at": "2026-12-26T00:37:28.440381+00:00",
+  "elapsed_seconds": 0.26599999999598367,
+  "git_commit": "15a660a05d3f9b5f564838c8ed61f445fca4f241",
+  "python_version": "3.12.0",
+  "anylo_version": "0.1.0",
+  "input_sha256": "f59c58c0fc5a50a5ca91a927c5340fd87de081052c292171b2ed3a99edd86c49",
+  "config_sha256": "79693bc614ffa5b51e817ab9ddd90f3d295d1a5b8ad2bc5f2cb0e8cfd820216e",
+  "output_sha256": "64d49c8a63b109ae64d59fc1a5eb0c9d92ba5db5c4e5f495eb2ec6314208f4d8",
+  "solver_name": "GUROBI",
+  "solver_version": "12.0.0",
+  "is_mip": false,
+  "mip_gap": 0.0,
+  "seed": null,
+  "timeout_seconds": 900.0,
+  "max_threads": 2,
+  "kpi_publishable": true,
+  "kpi_gate_reason": "",
+  "warnings_count": 1,
+  "errors_count": 0,
+  "artifact_files": [
+    {
+      "path": "request.json",
+      "sha256": "7a87cf8ece4584b775a1f3e2bf84e711db9886906a882a1d16fe4a1714e94793",
+      "bytes": 418
+    },
+    {
+      "path": "result.json",
+      "sha256": "3cee0860eaa9407fc2c5c32ba270db781fa77c4ff47a684390e216b024edc41b",
+      "bytes": 6071
+    },
+    {
+      "path": "tables/demand.csv",
+      "sha256": "d9c537547acfadb12e27e11ebcec4dd9a6d8f9b4b256aec9c36f38a60abaa7ca",
+      "bytes": 223
+    },
+    {
+      "path": "tables/flows.csv",
+      "sha256": "fe528bf00fc4fbd2d39dc35864bca8b47b54fef43e15e9caeba1c12c82744d74",
+      "bytes": 2071
+    },
+    {
+      "path": "tables/inventory.csv",
+      "sha256": "e3d1a0394c43262894203a23ad7890ff03d3afb72f212eb7f6f770cf2dc86c73",
+      "bytes": 1045
+    },
+    {
+      "path": "tables/production.csv",
+      "sha256": "d54b29ea8cfe253c82925ade0138e5204318124a9f8368af37965819fb942d97",
+      "bytes": 290
+    },
+    {
+      "path": "tables/production_load.csv",
+      "sha256": "0fceb5b28c2a77a78fafcf5b56a7f5033dd3d0424f44a0aa0fbaa065e59536c0",
+      "bytes": 394
+    },
+    {
+      "path": "tables/purchase.csv",
+      "sha256": "1515f2ed44729a7dac1f57816f44b015f09e772377860f2bb1b9cba11adbadba",
+      "bytes": 335
+    },
+    {
+      "path": "tables/relaxations.csv",
+      "sha256": "9767a46d2c47215147708877c2bf12b9e81544ef22e20b49f0f288b3752d00f9",
+      "bytes": 21
+    },
+    {
+      "path": "tables/stability.csv",
+      "sha256": "5193e9adfa1b9909a88530816479c9a2bf1d10f1fa8bd5033d408907106fe7fd",
+      "bytes": 42
+    },
+    {
+      "path": "tables/subcontract.csv",
+      "sha256": "eee249f748c1070928d8c8374402756ed88c3b4dab6efd662deb8bf88ecd32e5",
+      "bytes": 227
+    },
+    {
+      "path": "tables/supply.csv",
+      "sha256": "7f3d65b316b3c0b57db638a0d7040b2ed6cc412e33c06053afa2d17fdd9d305e",
+      "bytes": 27
+    },
+    {
+      "path": "tables/transport_load.csv",
+      "sha256": "418ac4a44b70a26e1e9c244660b901ad6bf83f2ef3c40ee8b1c26145579ddb80",
+      "bytes": 136
+    },
+    {
+      "path": "tables/warehouse_load.csv",
+      "sha256": "f286e4a2cc88c21408601c5d768c3040bdedb860db32a8609877d35eda61f621",
+      "bytes": 142
+    }
+  ],
+  "objective_total": 51962.3568,
+  "solve_status": "OPTIMAL",
+  "level": "L3",
+  "input_source": {
+    "source": "case_dir",
+    "case_dir": "C:\\Users\\吴一帆\\AppData\\Local\\Temp\\headless-evidence-6i5epfol\\case",
+    "scenario": "baseline",
+    "project_id": "bm_t1_single_chain",
+    "scenario_id": "BM_T1_Baseline"
+  },
+  "error_code": null,
+  "error_message": null,
+  "exit_code": null,
+  "rerun_of": null
+}

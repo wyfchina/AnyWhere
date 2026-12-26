@@ -7,12 +7,13 @@ import math
 import os
 import uuid
 from dataclasses import replace as dc_replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 from sqlalchemy import Engine, Float, Integer, create_engine, delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from engine import schema_registry as registry
@@ -40,6 +41,9 @@ from engine.storage.models import (
     FleetRow,
     GovernanceReviewRow,
     GovernanceSignOffRow,
+    HeadlessBatchItemRow,
+    HeadlessBatchRow,
+    HeadlessJobRow,
     InterplantDcFlowRow,
     InventoryPolicyAssignmentRow,
     InventoryPolicyExtensionRow,
@@ -3058,5 +3062,307 @@ def delete_project_from_db(db_url_or_path: str | Path, project_id: str) -> dict[
                 "deleted_runs": len(run_ids),
                 "deleted_reviews": len(review_ids),
             }
+    finally:
+        engine.dispose()
+
+
+# ---------------------------------------------------------------- Headless 任务状态机（Phase 3 / 3.1）
+#
+# Q8-A：只增新表（``headless_jobs`` / ``headless_batches`` / ``headless_batch_items``），
+# 不改任何既有表列；本节函数**只由父进程协调器调用**（子进程不写 SQLite）。
+
+#: ``headless_jobs.job_type`` 取值
+HEADLESS_JOB_TYPES: tuple[str, ...] = ("NO_SOLVE", "NO_VALIDATE", "DES_STRESS", "BATCH_SWEEP")
+
+#: ``headless_jobs.status`` 取值
+HEADLESS_JOB_STATUSES: tuple[str, ...] = (
+    "QUEUED",
+    "RUNNING",
+    "SUCCEEDED",
+    "FAILED",
+    "CANCELLED",
+    "TIMED_OUT",
+)
+
+#: 终态（不再派发、不再改写）
+HEADLESS_TERMINAL_STATUSES: tuple[str, ...] = ("SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT")
+
+_HEADLESS_JOB_UPDATABLE: tuple[str, ...] = (
+    "status",
+    "pid",
+    "timeout_seconds",
+    "max_threads",
+    "artifact_dir",
+    "manifest_path",
+    "error_code",
+    "error_message",
+    "started_at",
+    "finished_at",
+)
+
+_HEADLESS_BATCH_UPDATABLE: tuple[str, ...] = ("status", "total_items", "started_at", "finished_at")
+
+
+def _headless_row_dict(row: Any) -> dict[str, Any]:
+    """把 ORM 行转成普通字典（列名稳定，便于协调器与 3.2 路由直接使用）。"""
+    return {name: getattr(row, name) for name in row.__table__.columns.keys()}
+
+
+def create_headless_job(
+    db_url_or_path: str | Path,
+    *,
+    job_id: str,
+    job_type: str,
+    batch_id: str | None = None,
+    idempotency_key: str | None = None,
+    timeout_seconds: float | None = None,
+    max_threads: int | None = None,
+    artifact_dir: str = "",
+    manifest_path: str = "",
+) -> dict[str, Any]:
+    """登记一个 ``QUEUED`` 任务；``idempotency_key`` 已存在时返回既有任务（幂等，不重复登记）。
+
+    返回值附加 ``created`` 键：``True`` = 本次新建；``False`` = 命中幂等键。
+    """
+    if job_type not in HEADLESS_JOB_TYPES:
+        raise ValueError(f"不支持的 headless 任务类型：{job_type}")
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            if idempotency_key:
+                existing = session.scalars(
+                    select(HeadlessJobRow).where(HeadlessJobRow.idempotency_key == idempotency_key)
+                ).first()
+                if existing is not None:
+                    return {**_headless_row_dict(existing), "created": False}
+            row = HeadlessJobRow(
+                job_id=job_id,
+                batch_id=batch_id,
+                job_type=job_type,
+                status="QUEUED",
+                idempotency_key=idempotency_key,
+                timeout_seconds=timeout_seconds,
+                max_threads=max_threads,
+                artifact_dir=artifact_dir,
+                manifest_path=manifest_path,
+            )
+            try:
+                session.add(row)
+                session.commit()
+            except IntegrityError:
+                # 并发提交同一幂等键：回滚后返回既有任务（不重复求解）
+                session.rollback()
+                if not idempotency_key:
+                    raise
+                existing = session.scalars(
+                    select(HeadlessJobRow).where(HeadlessJobRow.idempotency_key == idempotency_key)
+                ).first()
+                if existing is None:
+                    raise
+                return {**_headless_row_dict(existing), "created": False}
+            return {**_headless_row_dict(row), "created": True}
+    finally:
+        engine.dispose()
+
+
+def get_headless_job(db_url_or_path: str | Path, job_id: str) -> dict[str, Any] | None:
+    """按 ``job_id`` 读取任务；不存在返回 ``None``。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.get(HeadlessJobRow, job_id)
+            return _headless_row_dict(row) if row is not None else None
+    finally:
+        engine.dispose()
+
+
+def find_headless_job_by_idempotency_key(
+    db_url_or_path: str | Path, idempotency_key: str
+) -> dict[str, Any] | None:
+    """按幂等键查询任务；不存在返回 ``None``。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.scalars(
+                select(HeadlessJobRow).where(HeadlessJobRow.idempotency_key == idempotency_key)
+            ).first()
+            return _headless_row_dict(row) if row is not None else None
+    finally:
+        engine.dispose()
+
+
+def update_headless_job(
+    db_url_or_path: str | Path, job_id: str, **fields: Any
+) -> dict[str, Any] | None:
+    """改写任务字段（仅允许白名单列）；任务不存在返回 ``None``。"""
+    unknown = sorted(set(fields) - set(_HEADLESS_JOB_UPDATABLE))
+    if unknown:
+        raise ValueError(f"不允许改写的 headless 任务列：{unknown}")
+    if "status" in fields and fields["status"] not in HEADLESS_JOB_STATUSES:
+        raise ValueError(f"不支持的 headless 任务状态：{fields['status']}")
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.get(HeadlessJobRow, job_id)
+            if row is None:
+                return None
+            for name, value in fields.items():
+                setattr(row, name, value)
+            session.commit()
+            return _headless_row_dict(row)
+    finally:
+        engine.dispose()
+
+
+def list_headless_jobs(
+    db_url_or_path: str | Path,
+    *,
+    status: str | None = None,
+    batch_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """按创建顺序列出任务（可按状态 / 批次过滤）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            stmt = select(HeadlessJobRow)
+            if status is not None:
+                stmt = stmt.where(HeadlessJobRow.status == status)
+            if batch_id is not None:
+                stmt = stmt.where(HeadlessJobRow.batch_id == batch_id)
+            stmt = stmt.order_by(HeadlessJobRow.created_at, HeadlessJobRow.job_id)
+            return [_headless_row_dict(row) for row in session.scalars(stmt).all()]
+    finally:
+        engine.dispose()
+
+
+def fail_stale_headless_jobs(
+    db_url_or_path: str | Path,
+    *,
+    error_code: str = "PROCESS_INTERRUPTED",
+    error_message: str = "服务重启：残留的 QUEUED / RUNNING 任务标记为失败（进程意外中断）",
+) -> int:
+    """把残留的 ``QUEUED`` / ``RUNNING`` 脏任务显式标为 ``FAILED``，返回受影响行数。
+
+    服务重启后调用：不静默悬挂、不重放未确认的输入。
+    """
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            rows = session.scalars(
+                select(HeadlessJobRow).where(HeadlessJobRow.status.in_(("QUEUED", "RUNNING")))
+            ).all()
+            now = datetime.now(timezone.utc)
+            for row in rows:
+                row.status = "FAILED"
+                row.error_code = error_code
+                row.error_message = error_message
+                row.pid = None
+                row.finished_at = now
+            session.commit()
+            return len(rows)
+    finally:
+        engine.dispose()
+
+
+def create_headless_batch(
+    db_url_or_path: str | Path,
+    *,
+    batch_id: str,
+    batch_type: str = "BATCH_SWEEP",
+    total_items: int = 0,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    """登记一个批次；``idempotency_key`` 已存在时返回既有批次（附加 ``created`` 键）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            if idempotency_key:
+                existing = session.scalars(
+                    select(HeadlessBatchRow).where(
+                        HeadlessBatchRow.idempotency_key == idempotency_key
+                    )
+                ).first()
+                if existing is not None:
+                    return {**_headless_row_dict(existing), "created": False}
+            row = HeadlessBatchRow(
+                batch_id=batch_id,
+                batch_type=batch_type,
+                status="QUEUED",
+                total_items=total_items,
+                idempotency_key=idempotency_key,
+            )
+            session.add(row)
+            session.commit()
+            return {**_headless_row_dict(row), "created": True}
+    finally:
+        engine.dispose()
+
+
+def update_headless_batch(
+    db_url_or_path: str | Path, batch_id: str, **fields: Any
+) -> dict[str, Any] | None:
+    """改写批次字段（仅允许白名单列）；批次不存在返回 ``None``。"""
+    unknown = sorted(set(fields) - set(_HEADLESS_BATCH_UPDATABLE))
+    if unknown:
+        raise ValueError(f"不允许改写的 headless 批次列：{unknown}")
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.get(HeadlessBatchRow, batch_id)
+            if row is None:
+                return None
+            for name, value in fields.items():
+                setattr(row, name, value)
+            session.commit()
+            return _headless_row_dict(row)
+    finally:
+        engine.dispose()
+
+
+def get_headless_batch(db_url_or_path: str | Path, batch_id: str) -> dict[str, Any] | None:
+    """按 ``batch_id`` 读取批次；不存在返回 ``None``。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.get(HeadlessBatchRow, batch_id)
+            return _headless_row_dict(row) if row is not None else None
+    finally:
+        engine.dispose()
+
+
+def add_headless_batch_item(
+    db_url_or_path: str | Path, *, batch_id: str, job_id: str, sequence: int = 0
+) -> None:
+    """登记批次子任务关联（同一 ``(batch_id, job_id)`` 重复登记时忽略）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            existing = session.scalars(
+                select(HeadlessBatchItemRow).where(
+                    HeadlessBatchItemRow.batch_id == batch_id,
+                    HeadlessBatchItemRow.job_id == job_id,
+                )
+            ).first()
+            if existing is not None:
+                return
+            session.add(
+                HeadlessBatchItemRow(batch_id=batch_id, job_id=job_id, sequence=sequence)
+            )
+            session.commit()
+    finally:
+        engine.dispose()
+
+
+def list_headless_batch_items(db_url_or_path: str | Path, batch_id: str) -> list[dict[str, Any]]:
+    """按 ``sequence`` 顺序列出批次子任务关联。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            rows = session.scalars(
+                select(HeadlessBatchItemRow)
+                .where(HeadlessBatchItemRow.batch_id == batch_id)
+                .order_by(HeadlessBatchItemRow.sequence, HeadlessBatchItemRow.id)
+            ).all()
+            return [_headless_row_dict(row) for row in rows]
     finally:
         engine.dispose()

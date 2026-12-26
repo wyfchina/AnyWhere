@@ -1,0 +1,42 @@
+{
+  "manifest_version": "1.0",
+  "job_id": "JOB_fcde76ff018f4888",
+  "job_type": "NO_SOLVE",
+  "status": "TIMED_OUT",
+  "created_at": "2026-12-26T00:36:46.542656+00:00",
+  "started_at": "2026-12-26T00:36:46.606431+00:00",
+  "finished_at": "2026-12-26T00:36:48.187918+00:00",
+  "elapsed_seconds": 1.581487,
+  "git_commit": "15a660a05d3f9b5f564838c8ed61f445fca4f241",
+  "python_version": "3.12.0",
+  "anylo_version": "0.1.0",
+  "input_sha256": null,
+  "config_sha256": null,
+  "output_sha256": null,
+  "solver_name": null,
+  "solver_version": null,
+  "is_mip": null,
+  "mip_gap": null,
+  "seed": null,
+  "timeout_seconds": 1.5,
+  "max_threads": 2,
+  "kpi_publishable": false,
+  "kpi_gate_reason": "任务未完成（TIMED_OUT），KPI 不可发布",
+  "warnings_count": 0,
+  "errors_count": 1,
+  "artifact_files": [
+    {
+      "path": "request.json",
+      "sha256": "6149140b9f4e2304171d884c305702fc01d435d9a3ef74ff0fa1033f2bbc3692",
+      "bytes": 439
+    }
+  ],
+  "objective_total": null,
+  "solve_status": null,
+  "level": null,
+  "input_source": null,
+  "error_code": "TIMEOUT",
+  "error_message": "任务超时（1.5s）已被强杀，退出码 1",
+  "exit_code": 1,
+  "rerun_of": null
+}

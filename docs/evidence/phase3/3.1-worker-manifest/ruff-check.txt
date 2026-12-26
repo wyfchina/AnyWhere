@@ -1,0 +1,8 @@
+$ C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\python.exe -m ruff check .
+exit_code=0
+
+--- stdout ---
+All checks passed!
+
+--- stderr ---
+

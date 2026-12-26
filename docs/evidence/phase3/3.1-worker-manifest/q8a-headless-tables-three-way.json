@@ -1,0 +1,123 @@
+{
+  "generated_at": "2026-12-26T00:37:36.564732+00:00",
+  "source_db": "output/project.sqlite",
+  "source_fingerprint_before": {
+    "sha256": "57005a9906e52374f50d37458dd9382b3cf1693638fcfb1c2910c604fa633bf4",
+    "size_bytes": 35422208,
+    "mtime": "2026-12-25T01:46:23.913292+00:00"
+  },
+  "new_tables": [
+    "headless_jobs",
+    "headless_batches",
+    "headless_batch_items"
+  ],
+  "baseline_table_count": 39,
+  "baseline_new_tables_present": [],
+  "probe_project_id": "LOK_223",
+  "probe_scenario_id": "LOK_223_Baseline",
+  "upgrade": {
+    "added_tables": [
+      "assets_constraints",
+      "facility_capacity_tiers",
+      "headless_batch_items",
+      "headless_batches",
+      "headless_jobs",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "headless_tables_added": [
+      "headless_jobs",
+      "headless_batches",
+      "headless_batch_items"
+    ],
+    "other_orm_tables_added": [
+      "assets_constraints",
+      "facility_capacity_tiers",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "other_orm_tables_note": "本旧库副本尚未升级到 2.5a 的 NO-L2/L3 规范表，create_all 按既有行为幂等补齐；这些表与 headless 新表一样都是「只增新表」，不改动任何既有表列。",
+    "existing_table_diff": {},
+    "table_count_after": 53,
+    "idempotency_unique_index": "sqlite_autoindex_headless_jobs_2"
+  },
+  "round_trip": {
+    "batch_created": true,
+    "job_created": true,
+    "duplicate_created": false,
+    "duplicate_job_id": "JOB_Q8A_1",
+    "updated_status": "RUNNING",
+    "updated_pid": 4321,
+    "read_back_status": "RUNNING",
+    "found_by_idempotency_key": "JOB_Q8A_1",
+    "stale_marked_failed": 1,
+    "status_after_stale_sweep": "FAILED",
+    "error_code_after_stale_sweep": "PROCESS_INTERRUPTED",
+    "job_count": 1
+  },
+  "rollback": {
+    "dropped_tables": [
+      "assets_constraints",
+      "facility_capacity_tiers",
+      "headless_batch_items",
+      "headless_batches",
+      "headless_jobs",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "diff_vs_baseline": {},
+    "identical_to_baseline": true,
+    "table_count": 39,
+    "existing_read_chain_ok": true
+  },
+  "rebuild": {
+    "added_tables": [
+      "assets_constraints",
+      "facility_capacity_tiers",
+      "headless_batch_items",
+      "headless_batches",
+      "headless_jobs",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "existing_table_diff": {},
+    "table_count_after": 53,
+    "new_tables_empty": true
+  },
+  "source_fingerprint_after": {
+    "sha256": "57005a9906e52374f50d37458dd9382b3cf1693638fcfb1c2910c604fa633bf4",
+    "size_bytes": 35422208,
+    "mtime": "2026-12-25T01:46:23.913292+00:00"
+  },
+  "source_untouched": true,
+  "failures": [],
+  "passed": true
+}

@@ -21,6 +21,9 @@
   「路径量 ÷ 该节点当期全部流出量」；**采购成本按「路径量 ÷ 该采购弧当期该原料 SKU 流出量」**
   归因到该采购弧所在的跳（结果表缺 ``raw_sku_id``、或该原料 SKU 在该弧当期无流量时，按该弧
   剩余采购额与剩余流量回退，保证采购总额守恒）。
+* **供应商起点直供采购**（``direct_supply_procurement``，S5 起）：按 ``(origin, dest, sku_id, period)``
+  归因到该弧所在的跳（纯分销网络即首跳 ``leg I``），分摊基数与采购一致（路径量 ÷ 该弧当期该 SKU
+  流出量）；同一键已由 ``purchase`` 表逐原料归因时不再叠加（避免重复计费），并在 ``notes`` 留痕。
 * 节点流出量不足以覆盖需求（期初库存消耗）时，差额归入 ``期初库存`` 伪源点，不静默丢弃。
 * 结果表中不存在的成本科目不臆造：对应列按 0 归因并写入 ``notes``；罚金没有按路径的结果表，
   统一不归因（``notes`` 留痕）。
@@ -131,6 +134,8 @@ class _CostBook:
     purchase_by_raw: dict[tuple[str, str, str, str], float] = field(default_factory=dict)
     purchase_residual: dict[tuple[str, str, str], float] = field(default_factory=dict)
     purchase_residual_basis: dict[tuple[str, str], float] = field(default_factory=dict)
+    #: 供应商起点直供采购成本，按 ``(origin, dest, sku_id, period)`` 归因到该弧所在的跳
+    direct_supply: dict[tuple[str, str, str, str], float] = field(default_factory=dict)
     other: dict[tuple[str, str], float] = field(default_factory=dict)
     initial: dict[tuple[str, str], float] = field(default_factory=dict)
     closing: dict[tuple[str, str], float] = field(default_factory=dict)
@@ -297,6 +302,30 @@ def _build_cost_book(
             flow_qty.get((lane, sku, period), 0.0) for sku in matched
         )
 
+    # 供应商起点直供采购（S5）：按 (origin, dest, sku, period) 归因到该弧所在的跳；
+    # 与 purchase 表同键（已逐原料归因）时不再叠加，避免重复计费。
+    direct_supply: dict[tuple[str, str, str, str], float] = {}
+    direct_frame = result.tables.get("direct_supply_procurement")
+    if (
+        direct_frame is not None
+        and not direct_frame.empty
+        and {"lane_id", "sku_id", "period", "cost_cny"}.issubset(direct_frame.columns)
+    ):
+        for row in direct_frame.to_dict("records"):
+            endpoints = lane_endpoints.get(str(row["lane_id"]))
+            if endpoints is None:
+                continue
+            key = (endpoints[0], endpoints[1], str(row["sku_id"]), str(row["period"]))
+            direct_supply[key] = direct_supply.get(key, 0.0) + float(row["cost_cny"])
+        overlapped = sorted(key for key in direct_supply if key in purchase_by_raw)
+        if overlapped:
+            for key in overlapped:
+                direct_supply.pop(key, None)
+            notes.append(
+                f"direct_supply_procurement 有 {len(overlapped)} 个 (起点, 终点, SKU, 期间) "
+                "已由 purchase 表逐原料归因，为避免重复计费不再叠加直供采购成本"
+            )
+
     other = {
         (key[0], key[1]): value
         for key, value in _sum_by(
@@ -348,6 +377,7 @@ def _build_cost_book(
         purchase_by_raw=purchase_by_raw,
         purchase_residual=purchase_residual,
         purchase_residual_basis=purchase_residual_basis,
+        direct_supply=direct_supply,
         other=other,
         initial=initial,
         closing=closing,
@@ -492,6 +522,11 @@ def _attribute(
             else:
                 leg["purchase_cost_cny"] = _share(
                     raw_cost, qty, book.lane_sku_outflow.get((lane, sku, period), 0.0)
+                )
+            direct_cost = book.direct_supply.get((origin, dest, sku, period))
+            if direct_cost is not None:
+                leg["purchase_cost_cny"] = float(leg["purchase_cost_cny"]) + _share(
+                    direct_cost, qty, book.lane_sku_outflow.get((lane, sku, period), 0.0)
                 )
         sku_basis = book.sku_outflow.get((origin, sku, period), 0.0)
         leg["carrying_cost_cny"] = _share(

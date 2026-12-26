@@ -88,10 +88,13 @@ def run_no_plan_pool(
     model_input: NoModelInput,
     config: NoRunConfig,
     modules: Sequence[NoModelModule] | None = None,
+    *,
+    max_threads: int = 0,
 ) -> NoPlanResult:
     """产出最多 ``config.solution_pool_size`` 套严格次优的备选网络。
 
     返回最优解（iteration = 1）的结果包，``solution_pool`` 中附带全部候选解。
+    ``max_threads`` 透传给每轮求解的 ``SolverOptions.threads``（默认 0 = 求解器默认）。
     """
     requested = int(config.solution_pool_size)
     candidates: list[NoSolutionCandidate] = []
@@ -101,7 +104,13 @@ def run_no_plan_pool(
 
     for iteration in range(1, requested + 1):
         result = _run_single(
-            model_input, config, modules, tuple(cuts), min_objective, mip_gap=POOL_MIP_GAP
+            model_input,
+            config,
+            modules,
+            tuple(cuts),
+            min_objective,
+            mip_gap=POOL_MIP_GAP,
+            max_threads=max_threads,
         )
         if best is None:
             best = result

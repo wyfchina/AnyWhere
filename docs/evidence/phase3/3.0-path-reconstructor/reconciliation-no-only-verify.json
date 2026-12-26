@@ -1,0 +1,491 @@
+{
+  "mode": "NO-only（2.5c-S4：engine/sop/planner.py 已退场）",
+  "locked_baseline": "reconciliation.json",
+  "locked_baseline_sha256": "63723b051782cae971de82fe97bed7d3dab8ca755f7e93230564532363b0c4f8",
+  "numeric_tolerance": 1e-06,
+  "case_dir": "C:\\AI\\Anylo\\docs\\evidence\\phase3\\3.0-path-reconstructor\\case",
+  "period_map": {
+    "M01": "P1",
+    "M02": "P2",
+    "M03": "P3"
+  },
+  "no_360": {
+    "numeric": {
+      "status": {
+        "locked": "OPTIMAL",
+        "current": "OPTIMAL",
+        "ok": true
+      },
+      "is_mip": {
+        "locked": false,
+        "current": false,
+        "ok": true
+      },
+      "kpi_publishable": {
+        "locked": true,
+        "current": true,
+        "ok": true
+      },
+      "objective_total": {
+        "locked": 26178.666666666664,
+        "current": 26178.666666666664,
+        "abs_diff": 0.0,
+        "ok": true
+      },
+      "objective_check_delta": {
+        "locked": 3.637978807091713e-12,
+        "current": 3.637978807091713e-12,
+        "abs_diff": 0.0,
+        "ok": true
+      },
+      "cost_breakdown": {
+        "产能调整阻尼": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "优先序微调成本": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "入库装卸成本": {
+          "locked": 320.0,
+          "current": 320.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "冻结区偏离惩罚": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "出库装卸成本": {
+          "locked": 432.0,
+          "current": 432.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "加班成本": {
+          "locked": 120.0,
+          "current": 120.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "增开班次成本": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "外租溢流仓成本": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "委外加工成本": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "持货成本": {
+          "locked": 40.0,
+          "current": 40.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "现货外协运力成本": {
+          "locked": 1506.6666666666665,
+          "current": 1506.6666666666665,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "生产成本": {
+          "locked": 4800.0,
+          "current": 4800.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "缺货惩罚": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "诊断松弛惩罚": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "运输成本": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "采购成本": {
+          "locked": 16000.0,
+          "current": 16000.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "锁定工单缺口惩罚": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "长协运力成本": {
+          "locked": 2960.0,
+          "current": 2960.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "防抖动惩罚": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        }
+      },
+      "tables": {
+        "demand": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "flows": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "inventory": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "production": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "production_load": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "purchase": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "relaxations": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "stability": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "subcontract": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "supply": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "transport_load": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "warehouse_load": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        }
+      }
+    },
+    "structural_drift": {
+      "note": "B1（封堵 L0 免费无限供给）会在供应商站点以 SOURCE 节点出现在 IR 中时改动其角色并追加一条假设行，因此指纹 / 假设相对锁定基线可能出现**预期**漂移。本脚本对数值（目标值、成本科目、各表数值）做零漂移核对，并把指纹 / 假设 / warnings / modules 的实际差异如实披露；本案例供应商 SUP_1 无任何出向车道、未触发降级，故锁定基线被逐字复现。",
+      "solver": {
+        "locked": "GUROBI",
+        "current": "GUROBI"
+      },
+      "input_fingerprint": {
+        "locked": "73f48fde8c46bc64a3fbeb621abe6eda07cd485a5203214adfffea2acd71e620",
+        "current": "73f48fde8c46bc64a3fbeb621abe6eda07cd485a5203214adfffea2acd71e620",
+        "identical": true
+      },
+      "output_fingerprint": {
+        "locked": "daf18e4797dd9f7a2a7f4a123e6a10aa1bbd5069e06450952b4cb49619b2156d",
+        "current": "daf18e4797dd9f7a2a7f4a123e6a10aa1bbd5069e06450952b4cb49619b2156d",
+        "identical": true
+      },
+      "modules": {
+        "added": [],
+        "removed": []
+      },
+      "assumptions": {
+        "added": [],
+        "removed": []
+      },
+      "warnings": {
+        "added": [],
+        "removed": []
+      }
+    },
+    "numeric_all_ok": true
+  },
+  "no_365": {
+    "numeric": {
+      "status": {
+        "locked": "OPTIMAL",
+        "current": "OPTIMAL",
+        "ok": true
+      },
+      "is_mip": {
+        "locked": false,
+        "current": false,
+        "ok": true
+      },
+      "kpi_publishable": {
+        "locked": true,
+        "current": true,
+        "ok": true
+      },
+      "objective_total": {
+        "locked": 26178.118721461185,
+        "current": 26178.118721461185,
+        "abs_diff": 0.0,
+        "ok": true
+      },
+      "objective_check_delta": {
+        "locked": 0.0,
+        "current": 0.0,
+        "abs_diff": 0.0,
+        "ok": true
+      },
+      "cost_breakdown": {
+        "产能调整阻尼": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "优先序微调成本": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "入库装卸成本": {
+          "locked": 320.0,
+          "current": 320.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "冻结区偏离惩罚": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "出库装卸成本": {
+          "locked": 432.0,
+          "current": 432.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "加班成本": {
+          "locked": 120.0,
+          "current": 120.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "增开班次成本": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "外租溢流仓成本": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "委外加工成本": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "持货成本": {
+          "locked": 39.45205479452055,
+          "current": 39.45205479452055,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "现货外协运力成本": {
+          "locked": 1506.6666666666665,
+          "current": 1506.6666666666665,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "生产成本": {
+          "locked": 4800.0,
+          "current": 4800.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "缺货惩罚": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "诊断松弛惩罚": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "运输成本": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "采购成本": {
+          "locked": 16000.0,
+          "current": 16000.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "锁定工单缺口惩罚": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "长协运力成本": {
+          "locked": 2960.0,
+          "current": 2960.0,
+          "abs_diff": 0.0,
+          "ok": true
+        },
+        "防抖动惩罚": {
+          "locked": 0.0,
+          "current": 0.0,
+          "abs_diff": 0.0,
+          "ok": true
+        }
+      },
+      "tables": {
+        "demand": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "flows": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "inventory": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "production": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "production_load": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "purchase": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "relaxations": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "stability": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "subcontract": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "supply": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "transport_load": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        },
+        "warehouse_load": {
+          "ok": true,
+          "max_abs_diff": 0.0,
+          "text_mismatch": []
+        }
+      }
+    },
+    "structural_drift": {
+      "note": "B1（封堵 L0 免费无限供给）会在供应商站点以 SOURCE 节点出现在 IR 中时改动其角色并追加一条假设行，因此指纹 / 假设相对锁定基线可能出现**预期**漂移。本脚本对数值（目标值、成本科目、各表数值）做零漂移核对，并把指纹 / 假设 / warnings / modules 的实际差异如实披露；本案例供应商 SUP_1 无任何出向车道、未触发降级，故锁定基线被逐字复现。",
+      "solver": {
+        "locked": "GUROBI",
+        "current": "GUROBI"
+      },
+      "input_fingerprint": {
+        "locked": "60ec0a45e5ca32a4694ccf64c2a2a07e691175a1cc435e9c27f205cf0411140e",
+        "current": "60ec0a45e5ca32a4694ccf64c2a2a07e691175a1cc435e9c27f205cf0411140e",
+        "identical": true
+      },
+      "output_fingerprint": {
+        "locked": "eda12393cff353d253911721d36b176e64b0a3974aafbe98c8e3f1d8377062df",
+        "current": "eda12393cff353d253911721d36b176e64b0a3974aafbe98c8e3f1d8377062df",
+        "identical": true
+      },
+      "modules": {
+        "added": [],
+        "removed": []
+      },
+      "assumptions": {
+        "added": [],
+        "removed": []
+      },
+      "warnings": {
+        "added": [],
+        "removed": []
+      }
+    },
+    "numeric_all_ok": true
+  },
+  "numeric_all_ok": true
+}

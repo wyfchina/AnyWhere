@@ -1,0 +1,111 @@
+{
+  "slice": "3.2",
+  "title": "版本化 Headless OpenAPI（/api/v1/headless/*）",
+  "verified_at": "2026-12-26",
+  "repo": "C:\\AI\\Anylo",
+  "branch": "feat/phase3-headless-server",
+  "head": "2baff1d",
+  "committed": false,
+  "pushed": false,
+  "toolchain": {
+    "python": "C:\\Users\\吴一帆\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
+    "pythonpath": "C:\\AI\\Anylo",
+    "pytest_addopts": "-o addopts=\"\""
+  },
+  "routes": [
+    {"method": "POST", "path": "/api/v1/headless/validate"},
+    {"method": "POST", "path": "/api/v1/headless/no/solve"},
+    {"method": "POST", "path": "/api/v1/headless/batches"},
+    {"method": "GET", "path": "/api/v1/headless/batches/{batch_id}"},
+    {"method": "POST", "path": "/api/v1/headless/batches/{batch_id}/cancel"},
+    {"method": "GET", "path": "/api/v1/headless/jobs"},
+    {"method": "GET", "path": "/api/v1/headless/jobs/{job_id}"},
+    {"method": "POST", "path": "/api/v1/headless/jobs/{job_id}/cancel"},
+    {"method": "GET", "path": "/api/v1/headless/jobs/{job_id}/manifest"},
+    {"method": "GET", "path": "/api/v1/headless/jobs/{job_id}/result"}
+  ],
+  "acceptance": {
+    "test_file": "tests/test_headless_api.py",
+    "passed": 15,
+    "failed": 0,
+    "elapsed_seconds": 115.84,
+    "log": "docs/evidence/phase3/3.2-headless-api/headless-api-pytest.log",
+    "groups": {
+      "1_auth_matrix": ["test_auth_matrix_loopback_token_and_remote"],
+      "2_stateless_validate_and_solve": [
+        "test_validate_json_ok_and_error_input_blocked",
+        "test_solve_json_sync_returns_paths_and_manifest",
+        "test_solve_zip_package_sync",
+        "test_solve_blocks_error_input_even_with_skip_gate",
+        "test_infeasible_case_returns_structured_chinese_iis"
+      ],
+      "3_idempotency": [
+        "test_solve_idempotency_key_returns_same_job",
+        "test_batch_idempotency_key_returns_same_batch"
+      ],
+      "4_batch_and_cancel": [
+        "test_batch_matrix_runs_concurrently_with_pareto_table",
+        "test_batch_requires_run_gate_confirmation",
+        "test_cancel_running_job_via_api_kills_process_tree",
+        "test_cancel_batch_via_api_kills_running_children"
+      ],
+      "5_webhook": [
+        "test_webhook_success_retry_and_unreachable_target",
+        "test_webhook_rejects_non_http_scheme"
+      ],
+      "6_existing_api_untouched": ["test_existing_api_routes_untouched"]
+    }
+  },
+  "regression": {
+    "files": [
+      "tests/test_m41_api.py",
+      "tests/test_p33_run_gate.py",
+      "tests/test_solver_backends_and_iis.py",
+      "tests/test_engine_decoupling.py",
+      "tests/test_headless_manifest.py",
+      "tests/test_headless_coordinator.py"
+    ],
+    "passed": 58,
+    "failed": 0,
+    "elapsed_seconds": 208.5,
+    "log": "docs/evidence/phase3/3.2-headless-api/regression-existing-api.log"
+  },
+  "quality": {
+    "ruff_check_all": "All checks passed",
+    "kernel_py_lines": 250,
+    "kernel_py_limit": 400
+  },
+  "locked_artifacts": {
+    "output/project.sqlite": {
+      "sha256": "57005a9906e52374f50d37458dd9382b3cf1693638fcfb1c2910c604fa633bf4",
+      "bytes": 35422208,
+      "unchanged": true
+    }
+  },
+  "changed_files": {
+    "added": [
+      "engine/headless/inputs.py",
+      "engine/headless/validation.py",
+      "engine/headless/webhook.py",
+      "web/api/routers/headless.py",
+      "tests/test_headless_api.py",
+      "docs/evidence/phase3/3.2-headless-api/"
+    ],
+    "modified": [
+      "engine/headless/__init__.py",
+      "engine/headless/coordinator.py",
+      "engine/headless/jobs.py",
+      "web/api/config.py",
+      "web/api/main.py"
+    ]
+  },
+  "fixes_during_verification": [
+    "布尔参数归一 _as_bool（ZIP/multipart 的 sync、include_paths 与 config JSON 字符串）",
+    "GET /batches/{batch_id} 读之前先 coordinator.poll()，避免批次汇总状态落后于子任务终态"
+  ],
+  "open_items": [
+    "/batches 的 DB 来源仅支持 L0（warehouse_capacities / transport_capacity_pools / monthly_demand_plan 非 DB 表）",
+    "取消与超时验收沿用 3.1 诊断钩子，公开 API 不暴露",
+    "3.3（CLI / SDK / MCP）未启动"
+  ]
+}

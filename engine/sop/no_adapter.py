@@ -64,6 +64,7 @@ from typing import Any
 import pandas as pd
 
 from engine.adapters._calendar import extract_closed_intervals_by_object, resolve_tz, to_aware_dt
+from engine.no.assumptions import refresh_unmodeled_assumptions
 from engine.no.compiler import compile_no_model_input
 from engine.no.compiler_l1 import attach_no_l1
 from engine.no.contracts import NoPlanResult, NoRunConfig
@@ -2288,6 +2289,8 @@ def solve_sop_plan_via_no(
     model_input = _apply_supply_unit_costs(model_input, supply_prices)
     if share_bounds:
         model_input = replace(model_input, share_bounds=share_bounds)
+    # 3.0-2：按实际已登记的 L3 能力改写「未建模能力」假设行（未登记时逐字不动）
+    model_input = refresh_unmodeled_assumptions(model_input)
 
     modules = list(default_l1_modules(no_config, model_input))
     if outage_windows:

@@ -1,0 +1,989 @@
+"""Phase 3 / 3.2：版本化 Headless OpenAPI（``/api/v1/headless/*``），3.3 增补 DES 压测端点。
+
+把 3.1 的 :class:`engine.headless.coordinator.HeadlessJobCoordinator`、
+``run_manifest.json`` 与 :class:`engine.headless.auth.ApiTokenPolicy` 暴露为企业级无头 REST API。
+**不改动既有 ``/api/*`` 路由**（本路由挂在 ``/api`` 下的 ``/v1/headless`` 前缀）。
+3.3 的 CLI（``engine.headless.cli``）/ SDK（``engine.headless.client``）/ MCP Server
+（``engine.headless.mcp_server``）复用本模块的同一套硬门禁实现（``_prepare_job_input`` /
+``_build_batch_requests`` 等），不另立口径、不提供绕过路径。
+
+口径要点：
+
+* **鉴权**（全局依赖注入）：未配置 ``ANYLO_API_TOKENS`` 时仅放行本机回环，非本机 ``403``；
+  已配置后无论来源都必须 ``Authorization: Bearer <token>``，缺失或错误 ``401``；
+* **零 ``ERROR`` 硬门禁**：``/validate`` 与 ``/no/solve`` 先跑统一校验（``schema_registry`` +
+  ``validation_service`` + 跨表审计），存在任一 ``ERROR`` 一律 ``422`` 并附单元格级
+  ``ValidationReport``；**请求体中的任何额外字段（含 ``skip_gate``）都不参与判定**；
+* **``/batches`` 前置 P3.3 运行硬门禁**：基准情景必须先通过 ``enforce_run_gate``；
+* **有状态批跑**：变体（需求乘子 / 关税乘子 / 候选站点三态）逐个展开为独立子任务，
+  由协调器按并发上限调度独立子进程执行；
+* **Webhook**：终态回调地址在提交时登记，投递结果独立留痕，**失败绝不改写任务状态**。
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections import Counter
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
+
+from engine.des.contracts import DesConfig
+from engine.headless.auth import ApiTokenPolicy, AuthDecision
+from engine.headless.coordinator import HeadlessJobCoordinator
+from engine.headless.inputs import (
+    NO_TABLES_FILENAME,
+    VARIANT_FIELDS,
+    InputMaterializeError,
+    extract_case_zip,
+    frames_from_records,
+    materialize_case_dir,
+    write_no_tables,
+)
+from engine.headless.jobs import NO_LEVELS
+from engine.headless.manifest import MANIFEST_FILENAME, RESULT_FILENAME
+from engine.headless.validation import report_payload, validate_case_inputs
+from engine.headless.webhook import WebhookNotifier, validate_webhook_url
+from engine.scenario_loader import load_case_scenario
+from engine.storage.repository import HEADLESS_TERMINAL_STATUSES, list_headless_batch_items
+from web.api.config import AppConfig
+from web.api.deps import get_app_config
+from web.api.run_gate import enforce_run_gate
+
+#: 无状态输入物化目录（相对 ``runs_dir``）
+INPUT_DIRNAME = "headless_inputs"
+
+#: 求解参数白名单（顶层字段 → ``NoRunConfig`` 字段）
+_SOLVE_PARAM_KEYS: tuple[str, ...] = (
+    "solver_preference",
+    "solution_pool_size",
+    "time_limit_seconds",
+)
+
+
+# ---------------------------------------------------------------------------
+# 鉴权与依赖
+# ---------------------------------------------------------------------------
+
+
+def require_api_token(request: Request) -> AuthDecision:
+    """全局鉴权依赖：未配置 token 仅放行回环（否则 ``403``）；配置后强制 Bearer（否则 ``401``）。"""
+    policy = ApiTokenPolicy.from_env()
+    client_host = request.client.host if request.client is not None else None
+    decision = policy.authorize(
+        client_host=client_host,
+        authorization_header=request.headers.get("authorization"),
+    )
+    if decision.allowed:
+        return decision
+    detail = {"error": "UNAUTHORIZED" if policy.configured else "FORBIDDEN", "reason": decision.reason}
+    if policy.configured:
+        raise HTTPException(status_code=401, detail=detail, headers={"WWW-Authenticate": "Bearer"})
+    raise HTTPException(status_code=403, detail=detail)
+
+
+def get_coordinator(request: Request) -> HeadlessJobCoordinator:
+    coordinator = getattr(request.app.state, "headless_coordinator", None)
+    if coordinator is None:
+        raise HTTPException(
+            status_code=503,
+            detail={"error": "HEADLESS_UNAVAILABLE", "message": "headless 协调器未初始化"},
+        )
+    return coordinator
+
+
+def get_notifier(request: Request) -> WebhookNotifier | None:
+    return getattr(request.app.state, "headless_notifier", None)
+
+
+#: 全局鉴权依赖注入（未配置 token 仅放行回环；配置后强制 Bearer）
+router = APIRouter(
+    prefix="/v1/headless",
+    tags=["headless"],
+    dependencies=[Depends(require_api_token)],
+)
+
+
+# ---------------------------------------------------------------------------
+# 通用工具
+# ---------------------------------------------------------------------------
+
+
+def _new_input_dir(cfg: AppConfig) -> Path:
+    path = Path(cfg.runs_dir) / INPUT_DIRNAME / f"IN_{uuid.uuid4().hex[:16]}"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _job_payload(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in dict(row).items() if key != "created"}
+
+
+def _manifest_summary(manifest: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if not manifest:
+        return None
+    keys = (
+        "manifest_version",
+        "job_id",
+        "job_type",
+        "status",
+        "solve_status",
+        "level",
+        "created_at",
+        "started_at",
+        "finished_at",
+        "elapsed_seconds",
+        "git_commit",
+        "python_version",
+        "anylo_version",
+        "input_sha256",
+        "config_sha256",
+        "output_sha256",
+        "solver_name",
+        "solver_version",
+        "is_mip",
+        "mip_gap",
+        "seed",
+        "timeout_seconds",
+        "max_threads",
+        "objective_total",
+        "kpi_publishable",
+        "kpi_gate_reason",
+        "warnings_count",
+        "errors_count",
+        "error_code",
+        "error_message",
+        "artifact_files",
+    )
+    return {key: manifest.get(key) for key in keys}
+
+
+def _read_tables(job_dir: Path) -> dict[str, list[dict[str, Any]]]:
+    """读取任务目录下的结果表与全路径视图（``tables/*.csv``、``tables/paths/*.csv``）。"""
+    tables: dict[str, list[dict[str, Any]]] = {}
+    base = job_dir / "tables"
+    if not base.is_dir():
+        return tables
+    for csv_path in sorted(base.rglob("*.csv")):
+        rel = csv_path.relative_to(job_dir).as_posix()
+        try:
+            frame = pd.read_csv(csv_path, keep_default_na=True)
+        except (OSError, ValueError):  # pragma: no cover - 产物损坏按缺表处理
+            continue
+        tables[rel] = frame.to_dict(orient="records")
+    return tables
+
+
+def _as_bool(value: Any, default: bool = False) -> bool:
+    """布尔参数归一（JSON 布尔与查询串/表单字符串都支持）。"""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if not text:
+        return default
+    return text in {"1", "true", "yes", "on"}
+
+
+def _config_overrides(payload: Mapping[str, Any]) -> dict[str, Any]:
+    raw = payload.get("config")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "CONFIG_INVALID", "message": f"config 不是合法 JSON：{exc}"},
+            ) from exc
+    if raw is not None and not isinstance(raw, Mapping):
+        raise HTTPException(
+            status_code=422, detail={"error": "CONFIG_INVALID", "message": "config 必须是对象"}
+        )
+    config = dict(raw or {})
+    for key in _SOLVE_PARAM_KEYS:
+        if payload.get(key) is not None:
+            config[key] = payload[key]
+    return config
+
+
+def _resolve_webhook(payload: Mapping[str, Any]) -> str | None:
+    raw = payload.get("webhook_url")
+    if raw in (None, ""):
+        return None
+    try:
+        return validate_webhook_url(str(raw))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": "WEBHOOK_INVALID", "message": str(exc)}
+        ) from exc
+
+
+def _idempotency_key(request: Request, payload: Mapping[str, Any]) -> str | None:
+    header = request.headers.get("Idempotency-Key") or request.headers.get("idempotency-key")
+    value = header if header else payload.get("idempotency_key")
+    return str(value) if value else None
+
+
+async def _read_input(request: Request) -> tuple[dict[str, Any], bytes | None]:
+    """读取请求输入：JSON 表字典 / ZIP 案例包（``application/zip`` 或 multipart ``file``）。"""
+    params = {key: value for key, value in request.query_params.items()}
+    content_type = (request.headers.get("content-type") or "").lower()
+
+    if content_type.startswith("application/json"):
+        try:
+            body = await request.json()
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=400, detail={"error": "BAD_JSON", "message": str(exc)}
+            ) from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail={"error": "BAD_JSON", "message": "请求体必须是 JSON 对象"})
+        return {**params, **body}, None
+
+    if content_type.startswith(("application/zip", "application/octet-stream")):
+        return params, await request.body()
+
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        upload = form.get("file") or form.get("package")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "BAD_REQUEST", "message": "multipart 需提供 file 字段（ZIP 案例包）"},
+            )
+        fields = {key: str(value) for key, value in form.items() if isinstance(value, str)}
+        return {**params, **fields}, await upload.read()
+
+    raise HTTPException(
+        status_code=415,
+        detail={"error": "UNSUPPORTED_MEDIA_TYPE", "message": f"不支持的 Content-Type：{content_type}"},
+    )
+
+
+# ---------------------------------------------------------------------------
+# 无状态输入：物化 → 装载 → 校验
+# ---------------------------------------------------------------------------
+
+
+def _prepare_case(
+    payload: Mapping[str, Any], zip_bytes: bytes | None, work_dir: Path
+) -> tuple[dict[str, Any], Any, dict[str, pd.DataFrame]]:
+    """把请求输入物化成案例目录并装载，返回 ``(input_spec, bundle, no_tables)``。"""
+    scenario = str(payload.get("scenario") or "baseline")
+    if zip_bytes is not None:
+        case_dir, no_tables = extract_case_zip(zip_bytes, target_dir=work_dir / "case")
+    else:
+        tables = payload.get("tables")
+        if not isinstance(tables, Mapping) or not tables:
+            raise InputMaterializeError("请求需提供 tables（表名 → 记录列表）或上传 ZIP 案例包")
+        no_tables = frames_from_records(payload.get("no_tables") or {})
+        case_dir = materialize_case_dir(
+            tables,
+            target_dir=work_dir / "case",
+            case_id=str(payload.get("case_id") or f"headless_{work_dir.name}"),
+            description=str(payload.get("description") or ""),
+            horizon_start=payload.get("horizon_start"),
+            horizon_weeks=int(payload.get("horizon_weeks") or 12),
+            scenario=scenario,
+            scenario_overlay=payload.get("scenario_overlay"),
+        )
+
+    input_spec: dict[str, Any] = {"case_dir": str(case_dir), "scenario": scenario}
+    if no_tables:
+        input_spec["no_tables_path"] = str(write_no_tables(no_tables, work_dir / NO_TABLES_FILENAME))
+    bundle = load_case_scenario(case_dir, scenario)
+    return input_spec, bundle, no_tables
+
+
+def _load_and_validate(
+    payload: Mapping[str, Any], zip_bytes: bytes | None, work_dir: Path
+) -> tuple[dict[str, Any], Any]:
+    try:
+        input_spec, bundle, no_tables = _prepare_case(payload, zip_bytes, work_dir)
+    except InputMaterializeError as exc:
+        raise HTTPException(
+            status_code=422, detail={"error": "INPUT_INVALID", "message": str(exc)}
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 - 装载期 fail-closed 一律按输入非法上报
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "INPUT_INVALID", "message": f"案例装载失败：{type(exc).__name__}: {exc}"},
+        ) from exc
+    report = validate_case_inputs(bundle, no_tables=no_tables)
+    return input_spec, report
+
+
+def _enforce_zero_error(report: Any) -> None:
+    """零 ``ERROR`` 硬门禁：存在任一 ``ERROR`` 即 ``422``（**无任何绕过参数**）。"""
+    if report.blocking:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "VALIDATION_ERROR",
+                "message": (
+                    f"输入校验存在 {len(report.errors)} 个 ERROR，按零 ERROR 硬门禁拒绝"
+                    "（请求体中的任何额外字段都不参与判定）"
+                ),
+                "report": report_payload(report),
+            },
+        )
+
+
+def _prepare_job_input(
+    payload: Mapping[str, Any],
+    zip_bytes: bytes | None,
+    cfg: AppConfig,
+    *,
+    project_id: str = "",
+    scenario_id: str = "",
+) -> dict[str, Any]:
+    """装配任务输入规格（CLI / MCP 复用同一套硬门禁，零绕过）。
+
+    * 有状态（同时给出 ``project_id`` 与 ``scenario_id``）：先过 P3.3 运行硬门禁；
+    * 无状态：物化案例 → 规范校验 → 零 ``ERROR`` 硬门禁。
+    """
+    if project_id or scenario_id:
+        if not project_id or not scenario_id:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "BAD_REQUEST", "message": "有状态模式需同时提供 project_id 与 scenario_id"},
+            )
+        enforce_run_gate(cfg, project_id, scenario_id)
+        return {
+            "db_path": str(cfg.project_db),
+            "project_id": project_id,
+            "scenario_id": scenario_id,
+        }
+    work_dir = _new_input_dir(cfg)
+    input_spec, report = _load_and_validate(payload, zip_bytes, work_dir)
+    _enforce_zero_error(report)
+    return input_spec
+
+
+def _resolve_level(payload: Mapping[str, Any]) -> str:
+    level = str(payload.get("level") or "L0").upper()
+    if level not in NO_LEVELS:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "UNSUPPORTED_LEVEL", "message": f"不支持的层级：{level}（可选 {list(NO_LEVELS)}）"},
+        )
+    return level
+
+
+def _register_webhook(notifier: WebhookNotifier | None, key: str, url: str | None) -> None:
+    if notifier is None or not url:
+        return
+    try:
+        notifier.register(key, url)
+    except ValueError as exc:  # pragma: no cover - 已前置校验
+        raise HTTPException(
+            status_code=422, detail={"error": "WEBHOOK_INVALID", "message": str(exc)}
+        ) from exc
+
+
+def _result_response(row: Mapping[str, Any], *, include_tables: bool) -> dict[str, Any]:
+    job_dir = Path(str(row["artifact_dir"]))
+    result = _read_json(job_dir / RESULT_FILENAME)
+    manifest = _read_json(job_dir / MANIFEST_FILENAME)
+    payload: dict[str, Any] = {
+        "job": _job_payload(row),
+        "result": result,
+        "manifest_summary": _manifest_summary(manifest),
+    }
+    if include_tables:
+        payload["tables"] = _read_tables(job_dir)
+    return payload
+
+
+def _job_links(job_id: str) -> dict[str, str]:
+    base = f"/api/v1/headless/jobs/{job_id}"
+    return {"self": base, "manifest": f"{base}/manifest", "result": f"{base}/result", "cancel": f"{base}/cancel"}
+
+
+# ---------------------------------------------------------------------------
+# 无状态校验
+# ---------------------------------------------------------------------------
+
+
+@router.post("/validate")
+async def validate_inputs(
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+) -> dict[str, Any]:
+    """无状态规范校验：JSON 表字典或 ZIP 案例包 → 单元格级 ``ValidationReport``（不写工程库）。"""
+    payload, zip_bytes = await _read_input(request)
+    work_dir = _new_input_dir(cfg)
+    _input_spec, report = _load_and_validate(payload, zip_bytes, work_dir)
+    _enforce_zero_error(report)
+    return {
+        "ok": True,
+        "report": report_payload(report),
+        "input_dir": str(work_dir),
+        "note": "仅校验，未写入工程库；未执行求解",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 无状态单次求解
+# ---------------------------------------------------------------------------
+
+
+@router.post("/no/solve")
+async def solve_no(
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+    notifier: WebhookNotifier | None = Depends(get_notifier),
+) -> Any:
+    """无状态单次 NO 求解：默认异步 ``202`` + ``job_id``；``sync=true`` 阻塞等待并返回完整结果。"""
+    payload, zip_bytes = await _read_input(request)
+    level = _resolve_level(payload)
+    webhook_url = _resolve_webhook(payload)
+    idempotency_key = _idempotency_key(request, payload)
+    sync = _as_bool(payload.get("sync"))
+    include_paths = _as_bool(payload.get("include_paths"))
+    timeout_seconds = payload.get("timeout_seconds")
+    max_threads = payload.get("max_threads")
+
+    work_dir = _new_input_dir(cfg)
+    input_spec, report = _load_and_validate(payload, zip_bytes, work_dir)
+    _enforce_zero_error(report)
+
+    job_request: dict[str, Any] = {
+        "job_type": "NO_SOLVE",
+        "level": level,
+        "input": input_spec,
+        "config": _config_overrides(payload),
+        "include_paths": include_paths,
+    }
+    row = coordinator.submit_job(
+        job_request,
+        job_type="NO_SOLVE",
+        idempotency_key=idempotency_key,
+        timeout_seconds=None if timeout_seconds is None else float(timeout_seconds),
+        max_threads=None if max_threads is None else int(max_threads),
+    )
+    job_id = str(row["job_id"])
+    if row.get("created"):
+        _register_webhook(notifier, job_id, webhook_url)
+
+    if not sync:
+        return JSONResponse(
+            status_code=202,
+            content={
+                "job_id": job_id,
+                "status": row["status"],
+                "created": bool(row.get("created")),
+                "idempotency_key": idempotency_key,
+                "links": _job_links(job_id),
+            },
+        )
+
+    wait_seconds = float(timeout_seconds) + 60.0 if timeout_seconds else 3600.0
+    final = coordinator.wait_for(job_id, timeout_seconds=wait_seconds)
+    body = _result_response(final, include_tables=include_paths)
+    if str(final["status"]) != "SUCCEEDED":
+        return JSONResponse(
+            status_code=409,
+            content={"error": f"JOB_{final['status']}", **body},
+        )
+    return body
+
+
+# ---------------------------------------------------------------------------
+# 有状态批跑
+# ---------------------------------------------------------------------------
+
+
+def _expand_variants(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """展开变体：显式 ``variants`` 列表 + ``matrix``（按变体字段做笛卡尔积）。"""
+    variants: list[dict[str, Any]] = []
+    for item in payload.get("variants") or ():
+        if not isinstance(item, Mapping):
+            raise HTTPException(
+                status_code=422, detail={"error": "VARIANT_INVALID", "message": "variants 必须是对象列表"}
+            )
+        variants.append(dict(item))
+
+    matrix = payload.get("matrix") or {}
+    if matrix:
+        if not isinstance(matrix, Mapping):
+            raise HTTPException(
+                status_code=422, detail={"error": "VARIANT_INVALID", "message": "matrix 必须是对象"}
+            )
+        unknown = sorted(set(matrix) - set(VARIANT_FIELDS))
+        if unknown:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "VARIANT_INVALID",
+                    "message": f"matrix 含未知变体字段：{unknown}（可选 {list(VARIANT_FIELDS)}）",
+                },
+            )
+        keys = list(matrix)
+        combos: list[dict[str, Any]] = [{}]
+        for key in keys:
+            values = matrix[key]
+            if not isinstance(values, (list, tuple)) or not values:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"error": "VARIANT_INVALID", "message": f"matrix[{key}] 必须是非空列表"},
+                )
+            combos = [{**combo, key: value} for combo in combos for value in values]
+        variants.extend(combos)
+
+    if not variants:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "VARIANT_INVALID", "message": "需提供 variants 或 matrix（至少一个变体）"},
+        )
+    for index, variant in enumerate(variants):
+        unknown = sorted(set(variant) - set(VARIANT_FIELDS) - {"config"})
+        if unknown:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "VARIANT_INVALID",
+                    "message": f"变体 #{index} 含未知字段：{unknown}（可选 {list(VARIANT_FIELDS)} + config）",
+                },
+            )
+    return variants
+
+
+def _build_batch_requests(
+    cfg: AppConfig,
+    payload: Mapping[str, Any],
+    *,
+    project_id: str,
+    scenario_id: str,
+    level: str,
+    variants: list[dict[str, Any]],
+    include_paths: bool,
+) -> list[dict[str, Any]]:
+    """展开变体并生成子任务请求列表（CLI 批跑复用，与端点口径一致）。"""
+    base_config = _config_overrides(payload)
+    requests: list[dict[str, Any]] = []
+    for variant in variants:
+        merged_config = dict(base_config)
+        merged_config.update(dict(variant.get("config") or {}))
+        requests.append(
+            {
+                "job_type": "NO_SOLVE",
+                "level": level,
+                "input": {
+                    "db_path": str(cfg.project_db),
+                    "project_id": project_id,
+                    "scenario_id": scenario_id,
+                },
+                "config": merged_config,
+                "variant": {key: value for key, value in variant.items() if key != "config"},
+                "include_paths": include_paths,
+            }
+        )
+    return requests
+
+
+@router.post("/batches")
+async def create_batch(
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+    notifier: WebhookNotifier | None = Depends(get_notifier),
+) -> Any:
+    """有状态工程情景参数矩阵批跑（前置 P3.3 运行硬门禁，零绕过）。"""
+    payload, _zip_bytes = await _read_input(request)
+    project_id = str(payload.get("project_id") or "")
+    scenario_id = str(payload.get("scenario_id") or "")
+    if not project_id or not scenario_id:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "BAD_REQUEST", "message": "需提供 project_id 与 scenario_id"},
+        )
+    webhook_url = _resolve_webhook(payload)
+    idempotency_key = _idempotency_key(request, payload)
+    level = _resolve_level(payload)
+    variants = _expand_variants(payload)
+
+    # P3.3 运行硬门禁：ERROR / csv_sync_pending / 未确认 / DATA_CHANGED 一律 409/422 拒绝
+    enforce_run_gate(cfg, project_id, scenario_id)
+
+    timeout_seconds = payload.get("timeout_seconds")
+    max_threads = payload.get("max_threads")
+    include_paths = _as_bool(payload.get("include_paths"))
+
+    requests = _build_batch_requests(
+        cfg,
+        payload,
+        project_id=project_id,
+        scenario_id=scenario_id,
+        level=level,
+        variants=variants,
+        include_paths=include_paths,
+    )
+
+    batch = coordinator.submit_batch(
+        requests,
+        batch_type="BATCH_SWEEP",
+        idempotency_key=idempotency_key,
+        timeout_seconds=None if timeout_seconds is None else float(timeout_seconds),
+        max_threads=None if max_threads is None else int(max_threads),
+    )
+    batch_id = str(batch["batch_id"])
+    if batch.get("created"):
+        _register_webhook(notifier, batch_id, webhook_url)
+
+    return JSONResponse(
+        status_code=202,
+        content={
+            "batch_id": batch_id,
+            "status": batch["status"],
+            "created": bool(batch.get("created")),
+            "total_items": batch.get("total_items"),
+            "idempotency_key": idempotency_key,
+            "jobs": [str(job["job_id"]) for job in (batch.get("jobs") or ())],
+            "links": {
+                "self": f"/api/v1/headless/batches/{batch_id}",
+                "cancel": f"/api/v1/headless/batches/{batch_id}/cancel",
+            },
+        },
+    )
+
+
+def _comparison_rows(jobs: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for job in jobs:
+        if str(job.get("status")) != "SUCCEEDED":
+            continue
+        result = _read_json(Path(str(job["artifact_dir"])) / RESULT_FILENAME) or {}
+        summary = result.get("summary") or {}
+        service = summary.get("service") or {}
+        rows.append(
+            {
+                "job_id": str(job.get("job_id")),
+                "variant": result.get("variant"),
+                "solve_status": result.get("solve_status"),
+                "objective_total": result.get("objective_total"),
+                "cost_breakdown": summary.get("cost_breakdown") or {},
+                "service_level": service.get("service_level"),
+                "unmet_qty": service.get("unmet_qty"),
+                "kpi_publishable": result.get("kpi_publishable"),
+                "kpi_gate_reason": result.get("kpi_gate_reason"),
+                "input_sha256": result.get("input_sha256"),
+                "output_sha256": result.get("output_sha256"),
+                "pareto_front": False,
+                "recommended": False,
+            }
+        )
+    return rows
+
+
+def _mark_pareto(rows: list[dict[str, Any]]) -> None:
+    """帕累托非支配标记：``objective_total`` 最小化 × ``service_level`` 最大化。"""
+    candidates = [
+        row
+        for row in rows
+        if isinstance(row.get("objective_total"), (int, float))
+        and isinstance(row.get("service_level"), (int, float))
+    ]
+    for row in candidates:
+        dominated = any(
+            other is not row
+            and other["objective_total"] <= row["objective_total"]
+            and other["service_level"] >= row["service_level"]
+            and (
+                other["objective_total"] < row["objective_total"]
+                or other["service_level"] > row["service_level"]
+            )
+            for other in candidates
+        )
+        row["pareto_front"] = not dominated
+    front = [row for row in candidates if row["pareto_front"]]
+    if front:
+        best = min(front, key=lambda row: (row["objective_total"], -row["service_level"]))
+        best["recommended"] = True
+
+
+@router.get("/batches/{batch_id}")
+def get_batch(
+    batch_id: str,
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+) -> dict[str, Any]:
+    """批次总状态、各子项进度、已完成项横向对比汇总表与帕累托非支配推荐标记。"""
+    # 读端点先推进一次调度，保证批次汇总状态不落后于子任务终态（与取消端点一致）
+    coordinator.poll()
+    batch = coordinator.get_batch(batch_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail={"error": "BATCH_NOT_FOUND", "batch_id": batch_id})
+
+    items = list_headless_batch_items(coordinator.db_url_or_path, batch_id)
+    jobs = coordinator.list_jobs(batch_id=batch_id)
+    by_id = {str(job["job_id"]): job for job in jobs}
+    ordered = [by_id[str(item["job_id"])] for item in items if str(item["job_id"]) in by_id]
+    if not ordered:
+        ordered = jobs
+
+    statuses = Counter(str(job["status"]) for job in ordered)
+    rows = _comparison_rows(ordered)
+    _mark_pareto(rows)
+
+    return {
+        "batch": dict(batch),
+        "items": [
+            {
+                "job_id": str(job["job_id"]),
+                "sequence": next(
+                    (int(item["sequence"]) for item in items if str(item["job_id"]) == str(job["job_id"])),
+                    None,
+                ),
+                "status": str(job["status"]),
+                "error_code": job.get("error_code"),
+                "error_message": job.get("error_message"),
+                "started_at": job.get("started_at"),
+                "finished_at": job.get("finished_at"),
+            }
+            for job in ordered
+        ],
+        "progress": {
+            "total": len(ordered),
+            "by_status": dict(statuses),
+            "succeeded": statuses.get("SUCCEEDED", 0),
+        },
+        "comparison": rows,
+        "pareto": {
+            "axes": {"minimize": ["objective_total"], "maximize": ["service_level"]},
+            "front": [row["job_id"] for row in rows if row["pareto_front"]],
+            "recommended_job_id": next(
+                (row["job_id"] for row in rows if row["recommended"]), None
+            ),
+        },
+    }
+
+
+@router.post("/batches/{batch_id}/cancel")
+def cancel_batch(
+    batch_id: str,
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+) -> dict[str, Any]:
+    """批量取消：排队中的子任务直接置 ``CANCELLED``，运行中的真实终止子进程树。"""
+    batch = coordinator.get_batch(batch_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail={"error": "BATCH_NOT_FOUND", "batch_id": batch_id})
+
+    cancelled: list[str] = []
+    already_terminal: list[str] = []
+    for job in coordinator.list_jobs(batch_id=batch_id):
+        job_id = str(job["job_id"])
+        if str(job["status"]) in HEADLESS_TERMINAL_STATUSES:
+            already_terminal.append(job_id)
+            continue
+        coordinator.cancel_job(job_id)
+        cancelled.append(job_id)
+    coordinator.poll()
+
+    return {
+        "batch_id": batch_id,
+        "cancelled": cancelled,
+        "already_terminal": already_terminal,
+        "batch": coordinator.get_batch(batch_id),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 任务全生命周期与审计产物
+# ---------------------------------------------------------------------------
+
+
+@router.get("/jobs")
+def list_jobs(
+    status: str | None = Query(default=None),
+    batch_id: str | None = Query(default=None),
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+) -> dict[str, Any]:
+    """任务列表（支持按 ``status`` / ``batch_id`` 筛选）。"""
+    rows = coordinator.list_jobs(status=status, batch_id=batch_id)
+    return {"jobs": [_job_payload(row) for row in rows], "count": len(rows)}
+
+
+def _require_job(coordinator: HeadlessJobCoordinator, job_id: str) -> Mapping[str, Any]:
+    row = coordinator.get_job(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error": "JOB_NOT_FOUND", "job_id": job_id})
+    return row
+
+
+@router.get("/jobs/{job_id}")
+def get_job(
+    job_id: str,
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+) -> dict[str, Any]:
+    """任务状态、进度、错误码与摘要。"""
+    row = _require_job(coordinator, job_id)
+    return {"job": _job_payload(row), "links": _job_links(job_id)}
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job(
+    job_id: str,
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+) -> dict[str, Any]:
+    """触发真实子进程取消（``QUEUED`` 不派发；``RUNNING`` 强杀进程树）。"""
+    _require_job(coordinator, job_id)
+    row = coordinator.cancel_job(job_id)
+    return {"job": _job_payload(row), "cancelled": bool(row.get("cancelled"))}
+
+
+@router.get("/jobs/{job_id}/manifest")
+def get_manifest(
+    job_id: str,
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+) -> Response:
+    """返回不可变 ``run_manifest.json`` 原文（字节级原样返回）。"""
+    row = _require_job(coordinator, job_id)
+    path = Path(str(row["artifact_dir"])) / MANIFEST_FILENAME
+    if not path.is_file():
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "MANIFEST_NOT_READY", "status": row["status"], "job_id": job_id},
+        )
+    return Response(content=path.read_text(encoding="utf-8"), media_type="application/json")
+
+
+@router.get("/jobs/{job_id}/result")
+def get_result(
+    job_id: str,
+    include_tables: bool = Query(default=False),
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+) -> dict[str, Any]:
+    """结构化求解结果、全路径视图（``include_tables=true`` 时内联）与结构化 IIS。"""
+    row = _require_job(coordinator, job_id)
+    path = Path(str(row["artifact_dir"])) / RESULT_FILENAME
+    if not path.is_file():
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "RESULT_NOT_READY", "status": row["status"], "job_id": job_id},
+        )
+    return _result_response(row, include_tables=include_tables)
+
+
+# ---------------------------------------------------------------------------
+# 3.3：DES 多 Replication 随机压测
+# ---------------------------------------------------------------------------
+
+
+def _des_config_overrides(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """装配 ``DesConfig`` 覆盖（``des_config`` + 顶层 ``replications`` / ``seed``），提前 fail-closed。"""
+    raw = payload.get("des_config")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "CONFIG_INVALID", "message": f"des_config 不是合法 JSON：{exc}"},
+            ) from exc
+    if raw is not None and not isinstance(raw, Mapping):
+        raise HTTPException(
+            status_code=422, detail={"error": "CONFIG_INVALID", "message": "des_config 必须是对象"}
+        )
+    overrides = dict(raw or {})
+    if payload.get("replications") is not None:
+        try:
+            overrides["n_replications"] = int(payload["replications"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "CONFIG_INVALID", "message": f"replications 必须是整数：{exc}"},
+            ) from exc
+    if payload.get("seed") is not None:
+        try:
+            overrides["base_seed"] = int(payload["seed"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "CONFIG_INVALID", "message": f"seed 必须是整数：{exc}"},
+            ) from exc
+    try:
+        DesConfig(**overrides)
+    except Exception as exc:  # noqa: BLE001 - 非法参数一律 422（与 worker 侧口径一致）
+        raise HTTPException(
+            status_code=422, detail={"error": "CONFIG_INVALID", "message": f"DesConfig 构造失败：{exc}"}
+        ) from exc
+    return overrides
+
+
+@router.post("/des/stress-test")
+async def des_stress_test(
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+    notifier: WebhookNotifier | None = Depends(get_notifier),
+) -> Any:
+    """DES 多 Replication 随机压测：有状态（运行硬门禁）或无状态（零 ERROR 硬门禁）。
+
+    产出 OTIF P10/P50/P90 置信带、TTR 分布与 ``run_manifest.json``；默认异步 ``202``，
+    ``sync=true`` 阻塞等待并返回完整结果（任务非 ``SUCCEEDED`` → ``409``）。
+    """
+    payload, zip_bytes = await _read_input(request)
+    webhook_url = _resolve_webhook(payload)
+    idempotency_key = _idempotency_key(request, payload)
+    sync = _as_bool(payload.get("sync"))
+    timeout_seconds = payload.get("timeout_seconds")
+    max_threads = payload.get("max_threads")
+    des_config = _des_config_overrides(payload)
+
+    project_id = str(payload.get("project_id") or "")
+    scenario_id = str(payload.get("scenario_id") or "")
+    input_spec = _prepare_job_input(
+        payload, zip_bytes, cfg, project_id=project_id, scenario_id=scenario_id
+    )
+
+    job_request: dict[str, Any] = {
+        "job_type": "DES_STRESS",
+        "input": input_spec,
+        "des_config": des_config,
+    }
+    row = coordinator.submit_job(
+        job_request,
+        job_type="DES_STRESS",
+        idempotency_key=idempotency_key,
+        timeout_seconds=None if timeout_seconds is None else float(timeout_seconds),
+        max_threads=None if max_threads is None else int(max_threads),
+    )
+    job_id = str(row["job_id"])
+    if row.get("created"):
+        _register_webhook(notifier, job_id, webhook_url)
+
+    if not sync:
+        return JSONResponse(
+            status_code=202,
+            content={
+                "job_id": job_id,
+                "status": row["status"],
+                "created": bool(row.get("created")),
+                "idempotency_key": idempotency_key,
+                "links": _job_links(job_id),
+            },
+        )
+
+    wait_seconds = float(timeout_seconds) + 60.0 if timeout_seconds else 3600.0
+    final = coordinator.wait_for(job_id, timeout_seconds=wait_seconds)
+    body = _result_response(final, include_tables=False)
+    if str(final["status"]) != "SUCCEEDED":
+        return JSONResponse(status_code=409, content={"error": f"JOB_{final['status']}", **body})
+    return body

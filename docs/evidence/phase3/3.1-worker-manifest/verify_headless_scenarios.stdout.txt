@@ -1,0 +1,71 @@
+workspace: C:\Users\吴一帆\AppData\Local\Temp\headless-evidence-6i5epfol
+
+== 场景 ② 真实子进程取消（进程树强杀 + 不阻塞后续队列）==
+  [ok] 受控阻塞任务进入 RUNNING
+  [ok] worker 已派生辅助子进程（用于验证杀进程树）
+  [ok] worker 进程存活（pid=11040）
+  [ok] 派生进程存活（pid=20216）
+  [ok] 并发上限 1 下后续任务处于 QUEUED（排队未被阻塞前先验证排队态）
+  [ok] cancel_job 后状态为 CANCELLED
+  [ok] cancel_job 返回 cancelled=True
+  [ok] 已回收子进程退出码
+  [ok] DB 中 pid 已清空
+  [ok] worker 进程已退出（pid=11040）
+  [ok] 派生进程已退出（pid=20216），无僵尸
+  [ok] 取消后排队任务正常派发并成功
+
+== 场景 ③ 真实子进程超时（1.5s 短超时自动强杀）==
+任务超时强杀 job_id=JOB_fcde76ff018f4888 pid=31964
+  [ok] 超时任务状态为 TIMED_OUT
+  [ok] error_code=TIMEOUT
+  [ok] DB 中 pid 已清空
+  [ok] 协调器不再持有子进程
+  [ok] 超时清单强制字段齐全
+  [ok] 清单 status=TIMED_OUT
+  [ok] 清单记录了强杀退出码
+  [ok] 超时任务 KPI 不可发布
+
+== 场景 ④ 并发上限 2 + 幂等键 ==
+  [ok] 并发上限被遵守（观测最大并发 2）
+  [ok] 出现排队（观测最大排队 2）
+  [ok] 4 个任务全部 SUCCEEDED
+  [ok] 首次提交创建任务
+  [ok] 相同幂等键重复提交不新建
+  [ok] 重复提交返回同一 job_id
+  [ok] 幂等重复提交未新增任务行（不重复求解）
+
+== 场景 ⑤ 可复现性（L0 / L2 / L3 各跑两次 + 独立复跑核验）==
+  [ok] L0 两次运行均 SUCCEEDED
+  [ok] L0 两次清单强制字段齐全
+  [ok] L0 input_sha256 逐位一致
+  [ok] L0 output_sha256 逐位一致
+  [ok] L0 核心目标值一致
+  [ok] L0 独立复跑核验通过
+  [ok] L0 复跑子进程退出码 0
+  [ok] L2 两次运行均 SUCCEEDED
+  [ok] L2 两次清单强制字段齐全
+  [ok] L2 input_sha256 逐位一致
+  [ok] L2 output_sha256 逐位一致
+  [ok] L2 核心目标值一致
+  [ok] L2 独立复跑核验通过
+  [ok] L2 复跑子进程退出码 0
+  [ok] L3 两次运行均 SUCCEEDED
+  [ok] L3 两次清单强制字段齐全
+  [ok] L3 input_sha256 逐位一致
+  [ok] L3 output_sha256 逐位一致
+  [ok] L3 核心目标值一致
+  [ok] L3 独立复跑核验通过
+  [ok] L3 复跑子进程退出码 0
+
+== 场景 ⑥ Q8-A 旧库副本三向验证 ==
+  [ok] Q8-A 三向验证脚本退出码 0
+  [ok] Q8-A 三向验证 passed=true
+  [ok] Q8-A 三向验证 failures 为空
+
+== 场景 ① 新增单测 + NO / 门禁 / 解耦核心回归 + ruff ==
+  [ok] 新增单测与核心回归全部通过
+  [ok] ruff check . 全绿
+  [ok] kernel.py 行数 250 < 400
+  [ok] 3.0 证据文件已落盘（CTS 113 路径对账 + NO-only 锁定对账）
+
+结论: 通过

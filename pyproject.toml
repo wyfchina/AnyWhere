@@ -11,6 +11,10 @@ dependencies = [
     "tzdata>=2024.1",
 ]
 
+[project.scripts]
+# 3.3：Headless CLI（等价于 python -m engine.headless.cli）
+anylo = "engine.headless.cli:main"
+
 [project.optional-dependencies]
 pipeline = [
     "polars>=1.0",

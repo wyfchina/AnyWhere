@@ -1045,3 +1045,66 @@ class NoCarbonFactorRow(Base):
     kg_co2e_per_unit_km: Mapped[float] = mapped_column(Float, default=0.0)
     distance_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class HeadlessJobRow(Base):
+    """Headless Server 任务状态机（``headless_jobs``，Phase 3 / 3.1）。
+
+    - 每个任务由协调器派发**独立子进程**执行；**子进程不写 SQLite**，本表只由父进程协调器读写
+      （规避 Windows SQLite 写锁冲突），任务输入/结果/日志/清单落任务专属目录；
+    - ``idempotency_key`` 唯一：重复提交返回同一 ``job_id``，不重复求解；
+    - ``status`` 取值：``QUEUED`` / ``RUNNING`` / ``SUCCEEDED`` / ``FAILED`` / ``CANCELLED`` / ``TIMED_OUT``；
+    - ``job_type`` 取值：``NO_SOLVE`` / ``NO_VALIDATE`` / ``DES_STRESS`` / ``BATCH_SWEEP``；
+    - Q8-A：只增新表，不改任何既有表列。
+    """
+
+    __tablename__ = "headless_jobs"
+    __table_args__ = (UniqueConstraint("idempotency_key", name="uq_headless_job_idempotency"),)
+
+    job_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    batch_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    job_type: Mapped[str] = mapped_column(String(32), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="QUEUED", index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    pid: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    timeout_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_threads: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    artifact_dir: Mapped[str] = mapped_column(String(512), default="")
+    manifest_path: Mapped[str] = mapped_column(String(512), default="")
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class HeadlessBatchRow(Base):
+    """Headless 批处理（``headless_batches``，Phase 3 / 3.1；Q8-A：只增新表）。"""
+
+    __tablename__ = "headless_batches"
+    __table_args__ = (UniqueConstraint("idempotency_key", name="uq_headless_batch_idempotency"),)
+
+    batch_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    batch_type: Mapped[str] = mapped_column(String(32), default="BATCH_SWEEP", index=True)
+    status: Mapped[str] = mapped_column(String(16), default="QUEUED", index=True)
+    total_items: Mapped[int] = mapped_column(Integer, default=0)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class HeadlessBatchItemRow(Base):
+    """批处理与子任务的关联（``headless_batch_items``，Phase 3 / 3.1；Q8-A：只增新表）。"""
+
+    __tablename__ = "headless_batch_items"
+    __table_args__ = (UniqueConstraint("batch_id", "job_id", name="uq_headless_batch_item"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    batch_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("headless_batches.batch_id", ondelete="CASCADE"), index=True
+    )
+    job_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("headless_jobs.job_id", ondelete="CASCADE"), index=True
+    )
+    sequence: Mapped[int] = mapped_column(Integer, default=0)

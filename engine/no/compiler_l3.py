@@ -29,6 +29,7 @@ from typing import Any
 
 import pandas as pd
 
+from engine.no.assumptions import refresh_unmodeled_assumptions
 from engine.no.compiler import compile_no_model_input
 from engine.no.compiler_l1 import attach_no_l1
 from engine.no.compiler_l2 import attach_no_l2
@@ -146,7 +147,7 @@ def compile_no_l3_model_input(
             "（0-1 变量联动，联动上界 M = 全期毛需求 + 期初库存 + 下限）。"
         )
 
-    return replace(
+    assembled = replace(
         model_input,
         business_rules=tuple(business_rules),
         tariffs=tuple(tariffs),
@@ -158,6 +159,8 @@ def compile_no_l3_model_input(
         carbon_factors=tuple(carbon_factors),
         assumptions=tuple(assumptions),
     )
+    # 3.0-2：按实际已登记的 L3 能力改写「未建模能力」假设行（未登记时逐字不动）
+    return refresh_unmodeled_assumptions(assembled)
 
 
 # ---------------------------------------------------------------- 表装载

@@ -53,16 +53,21 @@ def run_no_plan(
     model_input: NoModelInput,
     config: NoRunConfig,
     modules: Sequence[NoModelModule] | None = None,
+    *,
+    max_threads: int = 0,
 ) -> NoPlanResult:
     """运行一次 NO 计划：编译后的 IR 进，不可变结果包出。
 
     ``config.solution_pool_size > 1`` 时改走 Top-K 候选解池（见 :mod:`engine.no.solution_pool`）。
+
+    ``max_threads`` 为求解器线程配额（``> 0`` 时透传到 ``SolverOptions.threads``），默认 0 表示
+    沿用求解器默认；仅作为运行期资源配额，不进入 ``NoRunConfig``（不改变 config 指纹载荷）。
     """
     if config.solution_pool_size > 1:
         from engine.no.solution_pool import run_no_plan_pool  # 局部导入，避免循环依赖
 
-        return run_no_plan_pool(model_input, config, modules)
-    return _run_single(model_input, config, modules, (), None)
+        return run_no_plan_pool(model_input, config, modules, max_threads=max_threads)
+    return _run_single(model_input, config, modules, (), None, max_threads=max_threads)
 
 
 def _run_single(
@@ -72,6 +77,8 @@ def _run_single(
     no_good_cuts: tuple[BinaryAssignment, ...],
     min_objective: float | None,
     mip_gap: float | None = None,
+    *,
+    max_threads: int = 0,
 ) -> NoPlanResult:
     """建模型 → 求解 → 装配结果。
 
@@ -87,7 +94,7 @@ def _run_single(
     backend, is_mip, backend_warnings = resolve_solver_backend(config.solver_preference, require_mip)
     warnings.extend(backend_warnings)
 
-    options = SolverOptions(time_limit_seconds=config.time_limit_seconds)
+    options = SolverOptions(time_limit_seconds=config.time_limit_seconds, threads=int(max_threads))
     if mip_gap is not None:
         options = replace(options, mip_gap=mip_gap)
     model = MipModel(backend, is_mip, options)

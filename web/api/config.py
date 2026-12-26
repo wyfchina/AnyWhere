@@ -26,6 +26,17 @@ class AppConfig:
     osrm_url: str = "http://127.0.0.1:5000"
     routing_provider: str = "auto"
     routing_cache_namespace: str = "china-corridor-geofabrik-2026-12-20-gh9.0-flex-v1"
+    #: 3.2 headless：状态库（与输入工程库分文件，规避 Windows SQLite 写锁冲突）
+    headless_state_db: Path | None = None
+    #: 3.2 headless：协调器并发上限（同时在跑的子进程数）
+    headless_max_concurrency: int = 2
+    #: 3.2 headless：是否在 lifespan 中启动协调器（``ANYLO_HEADLESS_ENABLED=0`` 可关闭）
+    headless_enabled: bool = True
+
+
+def resolve_headless_state_db(cfg: AppConfig) -> Path:
+    """解析 headless 状态库路径（默认 ``<runs_dir>/headless_state.sqlite``）。"""
+    return cfg.headless_state_db if cfg.headless_state_db is not None else (cfg.runs_dir / "headless_state.sqlite")
 
 
 def resolve_examples_dir(cfg: AppConfig) -> Path:
@@ -42,6 +53,12 @@ def get_config() -> AppConfig:
     ui_raw = os.environ.get("ANYLO_UI_DIST_DIR")
     rcache_raw = os.environ.get("ANYLO_ROUTING_CACHE_DB")
     examples_raw = os.environ.get("ANYLO_EXAMPLES_DIR")
+    headless_db_raw = os.environ.get("ANYLO_HEADLESS_STATE_DB")
+    headless_concurrency_raw = os.environ.get("ANYLO_HEADLESS_MAX_CONCURRENCY", "2")
+    try:
+        headless_max_concurrency = max(1, int(headless_concurrency_raw))
+    except (TypeError, ValueError):
+        headless_max_concurrency = 2
 
     project_db = Path(db_raw) if db_raw else ROOT_DIR / "output" / "project.sqlite"
     return AppConfig(
@@ -60,4 +77,7 @@ def get_config() -> AppConfig:
         routing_cache_namespace=os.environ.get(
             "ANYLO_ROUTING_CACHE_NAMESPACE", "china-corridor-geofabrik-2026-12-20-gh9.0-flex-v1"
         ),
+        headless_state_db=Path(headless_db_raw) if headless_db_raw else None,
+        headless_max_concurrency=headless_max_concurrency,
+        headless_enabled=os.environ.get("ANYLO_HEADLESS_ENABLED", "1") != "0",
     )

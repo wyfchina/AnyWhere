@@ -835,6 +835,9 @@ def test_existing_api_routes_untouched(api: _Api) -> None:
         f"{HEADLESS_PREFIX}/des/from-no",
         f"{HEADLESS_PREFIX}/assumptions/evaluate-gap-from-jobs",
         f"{HEADLESS_PREFIX}/assumptions/{{assumption_set_id}}/evaluate-gap-from-jobs",
+        # 4.2-3 新增 2 条路由：无状态台账编译预览 + 三向经营权衡预设（均为计算型，无写库能力）
+        f"{HEADLESS_PREFIX}/assumptions/compile",
+        f"{HEADLESS_PREFIX}/assumptions/tradeoff-presets",
     }
     assert all(path.startswith(HEADLESS_PREFIX) for path in headless_paths)
 
@@ -1327,3 +1330,283 @@ def test_gap_from_jobs_stateless_and_stateful_gates(
     assert stateful_body["assumption_set_confirmed"] is True
     assert stateful_body["plan_sources"][0]["no_job_id"] == stateful_job_id
     assert stateful_body["cards"][0]["kpi_publishable"] is True
+
+
+# ---------------------------------------------------------------- 10 4.2-3 台账编译与驱动求解
+
+
+def _ledger_payload(project_id: str, scenario_id: str, **overrides: Any) -> dict[str, Any]:
+    """4.2-3 全类型台账载荷（需求增减 + 站点取舍 + WACC / 目标模式 + AOP 目标）。"""
+    payload: dict[str, Any] = {
+        "assumption_set": {
+            "project_id": project_id,
+            "scenario_id": scenario_id,
+            "assumption_set_id": "AS-423",
+            "name": "4.2-3 高管假设集",
+        },
+        "assumptions": [
+            {
+                "assumption_set_id": "AS-423",
+                "assumption_type": "DEMAND_CHANGE",
+                "scope": "GLOBAL",
+                "target_id": "*",
+                "multiplier": 1.5,
+            }
+        ],
+        "site_states": [
+            {
+                "assumption_set_id": "AS-423",
+                "site_id": "DC_01",
+                "inclusion_type": "CONSIDER",
+                "initially_open": False,
+            }
+        ],
+        "run_params": [
+            {
+                "assumption_set_id": "AS-423",
+                "wacc_annual_rate": 0.0,
+                "objective_mode": "MIN_COST",
+            }
+        ],
+        "aop_targets": [
+            {"assumption_set_id": "AS-423", "metric": "revenue_cny", "target_value": 1000.0}
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_assumptions_compile_preview_is_stateless_and_fail_closed(api: _Api) -> None:
+    """``/assumptions/compile``：零 DB / 零求解预览；冲突与非法值一律 ``422``（无绕过开关）。"""
+    payload = _ledger_payload(api.project_id, api.scenario_id)
+    response = api.client.post(f"{HEADLESS_PREFIX}/assumptions/compile", json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["assumption_set_confirmed"] is False
+    assert body["version_hash"] if "version_hash" in body else body["assumption_version_hash"]
+    assert body["variant"] == {
+        "demand_multiplier": 1.5,
+        "candidate_site_states": {"DC_01": "CONSIDER"},
+        "initially_open": {"DC_01": False},
+    }
+    # WACC 0.0 / MIN_COST 等于默认值 → 零覆盖（零变更恒等），但留痕可审计
+    assert body["config"] == {}
+    effects = {item["effect"] for item in body["applied_assumptions"]}
+    assert effects == {"APPLIED", "IDENTITY"}
+    assert body["merge_conflicts"] == []
+
+    # 预览合并：变体同字段胜出台账，逐条留痕
+    merged = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/compile",
+        json={**payload, "variant": {"variant_id": "v1", "demand_multiplier": 1.2}},
+    )
+    assert merged.status_code == 200, merged.text
+    merged_body = merged.json()
+    assert merged_body["variant"]["demand_multiplier"] == 1.2
+    assert [item["field"] for item in merged_body["merge_conflicts"]] == ["demand_multiplier"]
+    assert merged_body["merge_conflicts"][0]["winner"] == "VARIANT"
+
+    # 未知变体字段 / 矛盾条目 / 类型↔作用域错配一律 422
+    unknown = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/compile",
+        json={**payload, "variant": {"unknown_field": 1}},
+    )
+    assert unknown.status_code == 422, unknown.text
+    assert unknown.json()["detail"]["error"] == "VARIANT_INVALID"
+
+    conflict = _ledger_payload(api.project_id, api.scenario_id)
+    conflict["site_states"] = [
+        {"assumption_set_id": "AS-423", "site_id": "DC_01", "inclusion_type": "INCLUDE"},
+        {"assumption_set_id": "AS-423", "site_id": "DC_01", "inclusion_type": "EXCLUDE"},
+    ]
+    blocked = api.client.post(f"{HEADLESS_PREFIX}/assumptions/compile", json=conflict)
+    assert blocked.status_code == 422, blocked.text
+    assert blocked.json()["detail"]["error"] in {"VALIDATION_ERROR", "ASSUMPTION_COMPILE_ERROR"}
+
+    mismatch = _ledger_payload(api.project_id, api.scenario_id)
+    mismatch["assumptions"] = [
+        {
+            "assumption_set_id": "AS-423",
+            "assumption_type": "TARIFF_RATE",
+            "scope": "BY_RAW_SKU",
+            "target_id": "RM-01",
+            "multiplier": 1.1,
+        }
+    ]
+    bad_pair = api.client.post(f"{HEADLESS_PREFIX}/assumptions/compile", json=mismatch)
+    assert bad_pair.status_code == 422, bad_pair.text
+
+
+def test_tradeoff_presets_require_explicit_numeric_slots(api: _Api) -> None:
+    """``/assumptions/tradeoff-presets``：未给参数只返回描述与必填槽位；缺参 / 非法值 ``422``。"""
+    described = api.client.post(f"{HEADLESS_PREFIX}/assumptions/tradeoff-presets", json={})
+    assert described.status_code == 200, described.text
+    presets = {item["preset_id"]: item for item in described.json()["presets"]}
+    assert set(presets) == {"PROFIT_FIRST", "CASH_FIRST", "DELIVERY_RESILIENCE"}
+    assert presets["CASH_FIRST"]["pending_params"] == ["wacc_annual_rate"]
+    assert presets["CASH_FIRST"]["config"]["wacc_annual_rate"] is None
+    assert described.json()["variants"] == []
+
+    materialized = api.client.post(
+        f"{HEADLESS_PREFIX}/assumptions/tradeoff-presets",
+        json={"params": {"wacc_annual_rate": 0.08, "min_service_level": 0.95}},
+    )
+    assert materialized.status_code == 200, materialized.text
+    variants = materialized.json()["variants"]
+    assert [item["variant_id"] for item in variants] == [
+        "tradeoff_profit_first",
+        "tradeoff_cash_first",
+        "tradeoff_delivery_resilience",
+    ]
+    assert variants[1]["config"]["wacc_annual_rate"] == 0.08
+
+    for params in ({}, {"wacc_annual_rate": 0.08}, {"wacc_annual_rate": 0.0, "min_service_level": 0.9}):
+        missing = api.client.post(
+            f"{HEADLESS_PREFIX}/assumptions/tradeoff-presets", json={"params": params}
+        )
+        assert missing.status_code == 422, missing.text
+        assert missing.json()["detail"]["error"] == "ASSUMPTION_COMPILE_ERROR"
+
+
+def test_ledger_drives_batches_and_leaves_version_hash_trail(api: _Api) -> None:
+    """台账真实驱动 ``/batches``：目标值随台账变化，``result.json`` 带版本哈希与逐条留痕。"""
+    scope = {"project_id": api.project_id, "scenario_id": api.scenario_id}
+    base_body = {
+        **scope,
+        "level": "L0",
+        "config": _SOLVE_CONFIG,
+        "include_paths": False,
+    }
+
+    baseline = api.client.post(
+        f"{HEADLESS_PREFIX}/batches", json={**base_body, "variants": [{"variant_id": "base"}]}
+    )
+    assert baseline.status_code == 202, baseline.text
+    baseline_job = _wait_job_terminal(api.client, str(baseline.json()["jobs"][0]))
+    assert baseline_job["status"] == "SUCCEEDED", baseline_job
+    baseline_result = api.client.get(
+        f"{HEADLESS_PREFIX}/jobs/{baseline_job['job_id']}/result"
+    ).json()["result"]
+    # 未传 assumption_set_id → 与既有行为完全一致（不产生任何 assumption 键）
+    assert "assumption_set_id" not in baseline_result
+    assert "applied_assumptions" not in baseline_result
+
+    payload = _ledger_payload(api.project_id, api.scenario_id)
+    put = api.client.put(f"{HEADLESS_PREFIX}/assumptions/AS-423", json={**payload, **scope})
+    assert put.status_code == 200, put.text
+    assert put.json()["saved"]["site_states"] == 1
+    assert put.json()["saved"]["run_params"] == 1
+
+    blocked = api.client.post(
+        f"{HEADLESS_PREFIX}/batches",
+        json={**base_body, "variants": [{"variant_id": "v1"}], "assumption_set_id": "AS-423"},
+    )
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["detail"]["reason_code"] == "NOT_CONFIRMED"
+
+    confirm = api.client.post(f"{HEADLESS_PREFIX}/assumptions/AS-423/confirm", json=scope)
+    assert confirm.status_code == 200, confirm.text
+    version_hash = confirm.json()["gate"]["version_hash"]
+
+    driven = api.client.post(
+        f"{HEADLESS_PREFIX}/batches",
+        json={**base_body, "variants": [{"variant_id": "v1"}], "assumption_set_id": "AS-423"},
+    )
+    assert driven.status_code == 202, driven.text
+    driven_job = _wait_job_terminal(api.client, str(driven.json()["jobs"][0]))
+    assert driven_job["status"] == "SUCCEEDED", driven_job
+    driven_result = api.client.get(
+        f"{HEADLESS_PREFIX}/jobs/{driven_job['job_id']}/result"
+    ).json()["result"]
+
+    assert driven_result["assumption_set_id"] == "AS-423"
+    assert driven_result["assumption_version_hash"] == version_hash
+    assert driven_result["assumption_set_confirmed"] is True
+    applied = {item["field"]: item for item in driven_result["applied_assumptions"]}
+    assert applied["demand_multiplier"]["value"] == 1.5
+    assert applied["candidate_site_states"]["value"] == "CONSIDER"
+    assert driven_result["assumption_merge_conflicts"] == []
+    # 台账真实改变求解输入 → 目标值与基线不同
+    assert driven_result["objective_total"] != baseline_result["objective_total"]
+    assert driven_result["variant"]["demand_multiplier"] == 1.5
+
+    # 变体同字段覆盖台账底座（策略叠加），冲突逐条留痕
+    overlay = api.client.post(
+        f"{HEADLESS_PREFIX}/batches",
+        json={
+            **base_body,
+            "variants": [{"variant_id": "v2", "demand_multiplier": 1.2}],
+            "assumption_set_id": "AS-423",
+        },
+    )
+    assert overlay.status_code == 202, overlay.text
+    overlay_job = _wait_job_terminal(api.client, str(overlay.json()["jobs"][0]))
+    assert overlay_job["status"] == "SUCCEEDED", overlay_job
+    overlay_result = api.client.get(
+        f"{HEADLESS_PREFIX}/jobs/{overlay_job['job_id']}/result"
+    ).json()["result"]
+    conflicts = overlay_result["assumption_merge_conflicts"]
+    assert [item["field"] for item in conflicts] == ["demand_multiplier"]
+    assert conflicts[0]["winner"] == "VARIANT"
+    assert conflicts[0]["ledger_value"] == 1.5
+    assert overlay_result["variant"]["demand_multiplier"] == 1.2
+
+    # 确认后改动台账 → DATA_CHANGED 拦住下一次批跑（零绕过）
+    changed = _ledger_payload(api.project_id, api.scenario_id)
+    changed["assumptions"][0]["multiplier"] = 1.6
+    assert (
+        api.client.put(f"{HEADLESS_PREFIX}/assumptions/AS-423", json={**changed, **scope}).status_code
+        == 200
+    )
+    stale = api.client.post(
+        f"{HEADLESS_PREFIX}/batches",
+        json={
+            **base_body,
+            "variants": [{"variant_id": "v3"}],
+            "assumption_set_id": "AS-423",
+            "skip_gate": True,
+            "force": True,
+        },
+    )
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["reason_code"] == "DATA_CHANGED"
+
+
+def test_no_solve_accepts_inline_ledger_and_marks_unconfirmed(
+    api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+) -> None:
+    """无状态沙盘：``/no/solve`` 内联台账（不要求入库确认），结果显式标注未确认。"""
+    payload = _solve_payload(json_tables, level="L0", include_paths=False, sync=True)
+    plain = api.client.post(f"{HEADLESS_PREFIX}/no/solve", json=payload)
+    assert plain.status_code == 200, plain.text
+    plain_result = plain.json()["result"]
+    assert "assumption_set_id" not in plain_result
+
+    ledger = _ledger_payload(api.project_id, api.scenario_id)
+    ledger["site_states"] = []
+    ledger["run_params"] = []
+    driven = api.client.post(
+        f"{HEADLESS_PREFIX}/no/solve", json={**payload, "assumption_ledger": ledger}
+    )
+    assert driven.status_code == 200, driven.text
+    result = driven.json()["result"]
+    assert result["assumption_set_id"] == "AS-423"
+    assert result["assumption_set_confirmed"] is False
+    assert result["assumption_version_hash"]
+    assert result["variant"]["demand_multiplier"] == 1.5
+    assert result["objective_total"] != plain_result["objective_total"]
+
+    # 非法内联台账 → 422（不静默忽略）
+    bad = _ledger_payload(api.project_id, api.scenario_id)
+    bad["assumptions"][0]["multiplier"] = 0.0
+    rejected = api.client.post(
+        f"{HEADLESS_PREFIX}/no/solve", json={**payload, "assumption_ledger": bad}
+    )
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()["detail"]["error"] in {"VALIDATION_ERROR", "ASSUMPTION_COMPILE_ERROR"}
+
+    not_object = api.client.post(
+        f"{HEADLESS_PREFIX}/no/solve", json={**payload, "assumption_ledger": "nope"}
+    )
+    assert not_object.status_code == 422, not_object.text
+    assert not_object.json()["detail"]["error"] == "ASSUMPTION_PAYLOAD_INVALID"

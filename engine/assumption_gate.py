@@ -5,8 +5,9 @@
 - **规则唯一来源**：字段定义 / 枚举 / 校验规则一律登记在 ``engine/schema_registry.py``，
   执行统一走 ``engine/validation_service.py``（``coerce_rows`` + ``validate_frame``）；
   本模块与 API / CLI / SDK / MCP **不另写第二套校验**；
-- **版本哈希**：覆盖假设集头 + 假设明细 + AOP 目标三张表；行序与列序不影响哈希，
-  数值按最短可往返表示规范化（复用 ``engine.run_gate`` 的规范化口径，避免第二份实现）；
+- **版本哈希**：覆盖假设集头 + 假设明细 + AOP 目标 + 站点取舍 + 运行口径参数五张表；
+  行序与列序不影响哈希，数值按最短可往返表示规范化
+  （复用 ``engine.run_gate`` 的规范化口径，避免第二份实现）；
 - **有状态门禁**（正式批跑 / 正式缺口评估）：强制校验「版本哈希 + 确认记录」——
   存在 ``ERROR`` → ``422 VALIDATION_ERROR``；未确认 → ``409 NOT_CONFIRMED``；
   确认之后又被修改 → ``409 DATA_CHANGED``；**不提供任何强制绕过 / skip 参数**；
@@ -31,7 +32,9 @@ from engine.run_gate import _canonical_rows
 from engine.storage.repository import (
     AOP_TARGET_TABLE,
     ASSUMPTION_DETAIL_TABLE,
+    ASSUMPTION_RUN_PARAM_TABLE,
     ASSUMPTION_SET_TABLE,
+    ASSUMPTION_SITE_STATE_TABLE,
     get_assumption_set_confirmation,
     load_business_assumption_set,
     save_assumption_set_confirmation,
@@ -39,7 +42,9 @@ from engine.storage.repository import (
 from engine.validation_service import InputValidationReport, coerce_rows, validate_frame
 
 #: 哈希口径版本：口径变化必须递增，避免旧确认记录被误判为「仍然有效」
-HASH_VERSION = "p41-assumption-v1"
+#: 4.2-3：假设集表由三张扩到五张（新增站点取舍 / 运行口径参数），口径变化 → v2；
+#: 升级后此前已确认的假设集会被判为 ``DATA_CHANGED``，需按新版本重新确认。
+HASH_VERSION = "p423-assumption-v2"
 
 REASON_OK = "OK"
 REASON_VALIDATION_ERROR = "VALIDATION_ERROR"
@@ -54,14 +59,16 @@ _STATUS_BY_REASON: dict[str, int] = {
     REASON_DATA_CHANGED: 409,
 }
 
-#: 载荷键 → 规范表名（``assumption_set`` 为头表；其余两张为明细与 AOP 目标）
+#: 载荷键 → 规范表名（``assumption_set`` 为头表；其余为明细 / AOP 目标 / 站点取舍 / 运行口径参数）
 _PAYLOAD_KEYS: dict[str, str] = {
     ASSUMPTION_SET_TABLE: "assumption_set",
     ASSUMPTION_DETAIL_TABLE: "assumptions",
     AOP_TARGET_TABLE: "aop_targets",
+    ASSUMPTION_SITE_STATE_TABLE: "site_states",
+    ASSUMPTION_RUN_PARAM_TABLE: "run_params",
 }
 
-#: 三张规范表（顺序即哈希与校验顺序）
+#: 假设集规范表（顺序即哈希与校验顺序；与 registry.BUSINESS_ASSUMPTION_TABLE_NAMES 一致）
 ASSUMPTION_TABLES: tuple[str, ...] = registry.BUSINESS_ASSUMPTION_TABLE_NAMES
 
 
@@ -114,7 +121,7 @@ def _fk_only_report(frames: Mapping[str, pd.DataFrame]) -> InputValidationReport
 def normalize_assumption_frames(
     payload: Mapping[str, Any],
 ) -> tuple[dict[str, pd.DataFrame], InputValidationReport]:
-    """按规范字段模型规范化并校验假设集载荷，返回 ``(三张表数据框, 报告)``。
+    """按规范字段模型规范化并校验假设集载荷，返回 ``(五张表数据框, 报告)``。
 
     行级规则 / 主键重复 / 默认值回填由 ``coerce_rows`` 执行；外键由 ``validate_frame``
     执行并只保留 ``E_FK_NOT_FOUND``（不重复计数）。**不做任何规则二次定义**。
@@ -138,7 +145,7 @@ def normalize_assumption_frames(
 
 
 def validate_assumption_frames(frames: Mapping[str, pd.DataFrame]) -> InputValidationReport:
-    """对已入库 / 已规范化的三张表执行完整统一校验（行级 + 主键 + 外键）。"""
+    """对已入库 / 已规范化的五张表执行完整统一校验（行级 + 主键 + 外键）。"""
     report = InputValidationReport()
     for table in ASSUMPTION_TABLES:
         frame = frames.get(table)

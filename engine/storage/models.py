@@ -1186,6 +1186,57 @@ class AopTargetRow(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class BusinessAssumptionSiteStateRow(Base):
+    """商业假设·候选站点取舍（``business_assumption_site_states``；4.2-3 Q8-A 新增表）。"""
+
+    __tablename__ = "business_assumption_site_states"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "scenario_id",
+            "assumption_set_id",
+            "site_id",
+            name="uq_business_assumption_site_state",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128), index=True)
+    assumption_set_id: Mapped[str] = mapped_column(String(128), index=True)
+    site_id: Mapped[str] = mapped_column(String(128))
+    inclusion_type: Mapped[str] = mapped_column(String(16))
+    initially_open: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class BusinessAssumptionRunParamRow(Base):
+    """商业假设·运行口径参数（``business_assumption_run_params``；4.2-3 Q8-A 新增表）。
+
+    同一（工程, 情景, 假设集）至多一行；``wacc_annual_rate`` 与 ``objective_mode`` 各自可空。
+    """
+
+    __tablename__ = "business_assumption_run_params"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "scenario_id",
+            "assumption_set_id",
+            name="uq_business_assumption_run_param",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128), index=True)
+    assumption_set_id: Mapped[str] = mapped_column(String(128), index=True)
+    wacc_annual_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    objective_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class AssumptionSetConfirmationRow(Base):
     """假设集版本确认记录（``assumption_set_confirmations``）。
 

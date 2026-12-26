@@ -9,7 +9,8 @@ CLI 子进程（本地直连模式：进程内协调器 + 与 API 端点同一�
 4. ``stress-test des``：OTIF P10/P50/P90 置信带与 TTR 分布；
 5. ``pyproject.toml`` 的 ``[project.scripts]`` 入口声明；
 6. 4.1-2 ``assumptions`` 台账与缺口评估；4.2-1 ``gfa apply``；
-7. 4.2-2 ``stress-test from-no`` 一键压测 + ``assumptions evaluate-gap-from-jobs`` 缺口闭环。
+7. 4.2-2 ``stress-test from-no`` 一键压测 + ``assumptions evaluate-gap-from-jobs`` 缺口闭环；
+8. 4.2-3 ``assumptions compile`` / ``tradeoff-presets`` 台账编译与三向预设 + ``solve no --assumption-ledger``。
 
 夹具见 :mod:`headless_support`（真实案例临时副本；``cases/`` 与 ``output/project.sqlite`` 均不被改动）。
 """
@@ -562,3 +563,158 @@ def test_cli_stress_test_from_no_and_gap_from_jobs(case_dir: Path, tmp_path: Pat
     )
     assert blocked.returncode != 0, blocked.stdout + blocked.stderr
     assert "JOB_NOT_FOUND" in blocked.stderr + blocked.stdout
+
+
+# ---------------------------------------------------------------- 9 4.2-3 台账编译与内联台账驱动
+
+
+def _cli_ledger_payload(project_id: str, scenario_id: str) -> dict[str, Any]:
+    """4.2-3 全类型台账载荷（需求增减 + 候选站点取舍 + WACC / 目标模式 + AOP 目标）。"""
+    return {
+        "assumption_set": {
+            "project_id": project_id,
+            "scenario_id": scenario_id,
+            "assumption_set_id": "AS-423",
+            "name": "4.2-3 高管假设集",
+        },
+        "assumptions": [
+            {
+                "assumption_set_id": "AS-423",
+                "assumption_type": "DEMAND_CHANGE",
+                "scope": "GLOBAL",
+                "target_id": "*",
+                "multiplier": 1.5,
+            }
+        ],
+        "site_states": [
+            {"assumption_set_id": "AS-423", "site_id": "DC_01", "inclusion_type": "EXCLUDE"}
+        ],
+        "run_params": [
+            {
+                "assumption_set_id": "AS-423",
+                "wacc_annual_rate": 0.08,
+                "objective_mode": "MAX_PROFIT",
+            }
+        ],
+        "aop_targets": [
+            {"assumption_set_id": "AS-423", "metric": "revenue_cny", "target_value": 1000.0}
+        ],
+    }
+
+
+def test_cli_assumptions_compile_and_tradeoff_presets(case_dir: Path, tmp_path: Path) -> None:
+    """``assumptions compile`` 无状态编译预览（零 DB / 零求解）+ ``tradeoff-presets`` 三向预设。"""
+    cfg, project_id, scenario_id = prepare_project(case_dir, tmp_path)
+    runs = Path(cfg.runs_dir)
+    env = {
+        "ANYLO_PROJECT_DB": str(cfg.project_db),
+        "ANYLO_CASES_DIR": str(cfg.cases_dir),
+    }
+
+    payload = _cli_ledger_payload(project_id, scenario_id)
+    payload_path = tmp_path / "ledger_423.json"
+    payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    compiled = _json_stdout(
+        _run_cli(
+            ["assumptions", "compile", "--payload", str(payload_path), "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    assert compiled["assumption_set_confirmed"] is False
+    assert compiled["assumption_version_hash"]
+    assert compiled["variant"] == {
+        "demand_multiplier": 1.5,
+        "candidate_site_states": {"DC_01": "EXCLUDE"},
+    }
+    assert compiled["config"] == {"objective_mode": "MAX_PROFIT", "wacc_annual_rate": 0.08}
+    assert {item["effect"] for item in compiled["applied_assumptions"]} == {"APPLIED"}
+
+    # 同一站点既 INCLUDE 又 EXCLUDE → fail-closed（不静默按顺序覆盖）
+    conflict = json.loads(json.dumps(payload))
+    conflict["site_states"] = [
+        {"assumption_set_id": "AS-423", "site_id": "DC_01", "inclusion_type": "INCLUDE"},
+        {"assumption_set_id": "AS-423", "site_id": "DC_01", "inclusion_type": "EXCLUDE"},
+    ]
+    conflict_path = tmp_path / "ledger_423_conflict.json"
+    conflict_path.write_text(json.dumps(conflict, ensure_ascii=False), encoding="utf-8")
+    blocked = _run_cli(
+        ["assumptions", "compile", "--payload", str(conflict_path), "--json"],
+        runs_dir=runs,
+        extra_env=env,
+    )
+    assert blocked.returncode != 0, blocked.stdout + blocked.stderr
+    # 统一校验先拦重复主键（E_DUPLICATE_KEY）；编译器另有第二道 ASSUMPTION_CONFLICT 兜底
+    blocked_text = blocked.stderr + blocked.stdout
+    assert "ASSUMPTION" in blocked_text or "E_DUPLICATE_KEY" in blocked_text
+
+    described = _json_stdout(
+        _run_cli(["assumptions", "tradeoff-presets", "--json"], runs_dir=runs, extra_env=env)
+    )
+    presets = {item["preset_id"]: item for item in described["presets"]}
+    assert set(presets) == {"PROFIT_FIRST", "CASH_FIRST", "DELIVERY_RESILIENCE"}
+    assert presets["CASH_FIRST"]["pending_params"] == ["wacc_annual_rate"]
+    assert described["variants"] == []
+
+    params_path = tmp_path / "tradeoff_params.json"
+    params_path.write_text(
+        json.dumps({"params": {"wacc_annual_rate": 0.08, "min_service_level": 0.95}}),
+        encoding="utf-8",
+    )
+    materialized = _json_stdout(
+        _run_cli(
+            ["assumptions", "tradeoff-presets", "--payload", str(params_path), "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    assert [item["variant_id"] for item in materialized["variants"]] == [
+        "tradeoff_profit_first",
+        "tradeoff_cash_first",
+        "tradeoff_delivery_resilience",
+    ]
+    assert materialized["variants"][1]["config"]["wacc_annual_rate"] == 0.08
+
+
+def test_cli_solve_no_with_inline_assumption_ledger(case_dir: Path, tmp_path: Path) -> None:
+    """``solve no --assumption-ledger``：无状态沙盘内联台账改变目标值并显式标注未确认。"""
+    cfg, project_id, scenario_id = prepare_project(case_dir, tmp_path)
+    runs = Path(cfg.runs_dir)
+    env = {
+        "ANYLO_PROJECT_DB": str(cfg.project_db),
+        "ANYLO_CASES_DIR": str(cfg.cases_dir),
+    }
+
+    base_args = [
+        "solve",
+        "no",
+        str(case_dir),
+        "--level",
+        "L0",
+        "--config",
+        json.dumps(SOLVE_CONFIG),
+        "--json",
+    ]
+    plain = _json_stdout(_run_cli(base_args, runs_dir=runs, extra_env=env))
+    assert "assumption_set_id" not in plain["result"]
+
+    ledger = _cli_ledger_payload(project_id, scenario_id)
+    ledger["site_states"] = []
+    ledger["run_params"] = []
+    ledger_path = tmp_path / "inline_ledger.json"
+    ledger_path.write_text(json.dumps(ledger, ensure_ascii=False), encoding="utf-8")
+
+    driven = _json_stdout(
+        _run_cli(
+            [*base_args[:-1], "--assumption-ledger", str(ledger_path), "--json"],
+            runs_dir=runs,
+            extra_env=env,
+        )
+    )
+    result = driven["result"]
+    assert result["assumption_set_id"] == "AS-423"
+    assert result["assumption_set_confirmed"] is False
+    assert result["assumption_version_hash"]
+    assert result["variant"]["demand_multiplier"] == 1.5
+    assert result["objective_total"] != plain["result"]["objective_total"]

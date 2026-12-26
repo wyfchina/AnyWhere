@@ -47,6 +47,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy.exc import OperationalError
 
+from engine.assumption_compiler import AssumptionCompileError, validate_assumption_block
 from engine.headless.inputs import (
     BundleView,
     InputMaterializeError,
@@ -378,6 +379,24 @@ def _base_payload(job_type: str, level: str | None, source: Mapping[str, Any] | 
     }
 
 
+def _assumption_payload_fields(request: Mapping[str, Any]) -> dict[str, Any]:
+    """把请求里的假设集留痕块校验后转成 ``result.json`` 字段（缺省不写任何键，行为不变）。"""
+    raw = request.get("assumption")
+    if raw in (None, {}):
+        return {}
+    try:
+        block = validate_assumption_block(raw)
+    except AssumptionCompileError as exc:
+        raise JobExecutionError("ASSUMPTION_INVALID", exc.message) from exc
+    return {
+        "assumption_set_id": block["assumption_set_id"],
+        "assumption_version_hash": block["assumption_version_hash"],
+        "assumption_set_confirmed": block["assumption_set_confirmed"],
+        "applied_assumptions": block["applied_assumptions"],
+        "assumption_merge_conflicts": block["merge_conflicts"],
+    }
+
+
 def run_no_job(
     request: Mapping[str, Any],
     job_dir: Path,
@@ -399,6 +418,8 @@ def run_no_job(
         raise JobExecutionError("VARIANT_INVALID", str(exc)) from exc
     payload = _base_payload("NO_SOLVE" if solve else "NO_VALIDATE", level, source)
     payload["variant"] = applied or None
+    # 4.2-3：台账驱动求解的版本哈希与逐条留痕（未传 assumption 时不写任何键）
+    payload.update(_assumption_payload_fields(request))
 
     ir = compile_no_ir(bundle, config, level, source, extra=extra)
     payload["input_sha256"] = ir.fingerprint()

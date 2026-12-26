@@ -1,0 +1,86 @@
+===== NO/DES 核心回归 A 组：NO 引擎 / kernel / cutover / 路径还原 / KPI 门禁 / 假设刷新 / 解耦（原始日志 regression-no-core.log） =====
+........................................................................ [ 33%]
+........................................................................ [ 66%]
+........................................................................ [ 99%]
+.                                                                        [100%]
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+tests/test_engine_decoupling.py::test_universal_exporter_works_on_heterogeneous_case
+  C:\AI\Anylo\tests\test_engine_decoupling.py:171: DeprecationWarning: 案例 hetero_case 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(case_dir, "shock")
+
+tests/test_engine_decoupling.py::test_universal_exporter_works_on_heterogeneous_case
+tests/test_engine_decoupling.py::test_scenario_overlay_derives_shock_and_mitigation
+tests/test_engine_decoupling.py::test_parse_real_alx_results_and_compare
+tests/test_engine_decoupling.py::test_parse_real_alx_results_and_compare
+tests/test_engine_decoupling.py::test_parse_real_alx_results_and_compare
+tests/test_engine_decoupling.py::test_parse_real_alx_results_and_compare
+tests/test_engine_decoupling.py::test_parse_real_alx_results_and_compare
+  C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\openpyxl\styles\stylesheet.py:237: UserWarning: Workbook contains no default style, apply openpyxl's default
+    warn("Workbook contains no default style, apply openpyxl's default")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+217 passed, 14 warnings in 64.85s (0:01:04)
+
+
+===== NO/DES 核心回归 B 组：DES 引擎/实验/基准 + 4.1-1 缺口 + 4.1-2/4.2-3 台账与编译器 + 4.2-1 GFA + 4.2-2 桥接/适配 + coordinator + manifest + 求解后端 + 输入校验 + 运行门禁（原始日志 regression-des-ledger-core.log） =====
+........................................................................ [ 25%]
+........................................................................ [ 50%]
+........................................................................ [ 75%]
+.....................................................................    [100%]
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+tests/test_des_engine.py::test_des_3node_exact_hand_verified_conservation
+  C:\AI\Anylo\tests\test_des_engine.py:195: DeprecationWarning: 案例 mini_1798286250315468300 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_des_engine.py::test_des_replenishment_policies_and_periodic_review
+  C:\AI\Anylo\tests\test_des_engine.py:195: DeprecationWarning: 案例 mini_1798286250481451900 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_des_engine.py::test_des_sourcing_policies_and_disruption_failover
+  C:\AI\Anylo\tests\test_des_engine.py:195: DeprecationWarning: 案例 mini_1798286250749670900 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_des_engine.py::test_des_production_policies_and_batch_rounding
+  C:\AI\Anylo\tests\test_des_engine.py:195: DeprecationWarning: 案例 mini_1798286251072047800 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_des_engine.py::test_des_no_split_orders_and_ftl_consolidation
+  C:\AI\Anylo\tests\test_des_engine.py:195: DeprecationWarning: 案例 mini_1798286251260160100 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_des_engine.py::test_des_no_split_orders_and_ftl_consolidation
+  C:\AI\Anylo\tests\test_des_engine.py:195: DeprecationWarning: 案例 mini_1798286251425038800 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_des_engine.py: 61 warnings
+tests/test_des_benchmarks.py: 149 warnings
+  C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\openpyxl\styles\stylesheet.py:237: UserWarning: Workbook contains no default style, apply openpyxl's default
+    warn("Workbook contains no default style, apply openpyxl's default")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+285 passed, 222 warnings in 480.98s (0:08:00)
+

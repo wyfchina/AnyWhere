@@ -35,6 +35,15 @@
   复用 ``engine/no/postprocess/job_financials.py`` 把已解 NO job（可选附带 DES job）确定性
   适配成 ``PlanFinancials`` 再走 4.1-1 ``evaluate_financial_gap``：经营缺口绝不改写
   ``kpi_publishable``，口径残缺只走 ``gap_publishable`` / ``gap_gate_reason``。
+* **Phase 4 / 4.2-3 台账自动驱动求解**：``engine/assumption_compiler.py`` 是零 DB、零求解的
+  确定性编译器（台账五表 → overlay 变体字典 + ``NoRunConfig`` 配置覆盖 + 结构化
+  ``applied_assumptions``），冲突 / 非法值一律 ``422 ASSUMPTION_COMPILE_ERROR``（不按顺序静默
+  覆盖），空明细或全默认条目不产生任何覆盖键（零变更恒等）。有状态 ``/batches`` 传
+  ``assumption_set_id`` 时先过确认门禁再把该版本编译结果作为**公共商业假设底座**注入每个子任务
+  （变体 / 矩阵作策略叠加，逐条冲突记入 ``merge_conflicts``），``result.json`` 写
+  ``assumption_set_id`` / ``assumption_version_hash`` / ``applied_assumptions``；无状态
+  ``/no/solve`` 支持可选内联 ``assumption_ledger``（标注 ``assumption_set_confirmed=false``）；
+  ``/assumptions/compile`` 与 ``/assumptions/tradeoff-presets`` 为无状态计算型端点。
 """
 
 from __future__ import annotations
@@ -51,6 +60,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from engine.assumption_compiler import (
+    AssumptionCompilation,
+    AssumptionCompileError,
+    build_assumption_block,
+    compile_assumption_frames,
+    merge_ledger_with_variant,
+    tradeoff_batch_variants,
+    tradeoff_presets,
+)
 from engine.assumption_gate import (
     AssumptionPayloadError,
     aop_target_from_frame,
@@ -532,6 +550,11 @@ async def solve_no(
         "config": _config_overrides(payload),
         "include_paths": include_paths,
     }
+
+    # 4.2-3 无状态沙盘：可选内联假设台账（不要求入库确认，结果显式标注
+    # assumption_set_confirmed=false）；编译口径与有状态 /batches 完全一致。
+    _apply_stateless_ledger(job_request, payload)
+
     row = coordinator.submit_job(
         job_request,
         job_type="NO_SOLVE",
@@ -635,27 +658,52 @@ def _build_batch_requests(
     level: str,
     variants: list[dict[str, Any]],
     include_paths: bool,
+    assumption: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """展开变体并生成子任务请求列表（CLI 批跑复用，与端点口径一致）。"""
+    """展开变体并生成子任务请求列表（CLI 批跑复用，与端点口径一致）。
+
+    4.2-3：给出 ``assumption``（``_stateful_assumption_context`` 的产物）时，把台账编译出的
+    overlay / config 作为**公共商业假设底座**注入每个子任务，并在请求里附带
+    ``assumption`` 留痕块（子进程写入 ``result.json``）；缺省时行为与既有契约完全一致。
+    """
     base_config = _config_overrides(payload)
     requests: list[dict[str, Any]] = []
     for variant in variants:
-        merged_config = dict(base_config)
-        merged_config.update(dict(variant.get("config") or {}))
-        requests.append(
-            {
-                "job_type": "NO_SOLVE",
-                "level": level,
-                "input": {
-                    "db_path": str(cfg.project_db),
-                    "project_id": project_id,
-                    "scenario_id": scenario_id,
-                },
-                "config": merged_config,
-                "variant": {key: value for key, value in variant.items() if key != "config"},
-                "include_paths": include_paths,
-            }
-        )
+        block: dict[str, Any] | None = None
+        if assumption is None:
+            merged_config = dict(base_config)
+            merged_config.update(dict(variant.get("config") or {}))
+            request_variant = {key: value for key, value in variant.items() if key != "config"}
+        else:
+            compilation: AssumptionCompilation = assumption["compilation"]
+            try:
+                merged = merge_ledger_with_variant(compilation, variant, base_config=base_config)
+            except AssumptionCompileError as exc:
+                raise _compile_error(exc) from exc
+            merged_config = merged.config
+            request_variant = merged.variant
+            block = build_assumption_block(
+                assumption_set_id=str(assumption["assumption_set_id"]),
+                version_hash=str(assumption["version_hash"]),
+                confirmed=bool(assumption["confirmed"]),
+                applied_assumptions=compilation.applied_assumptions,
+                merge_conflicts=merged.merge_conflicts,
+            )
+        request: dict[str, Any] = {
+            "job_type": "NO_SOLVE",
+            "level": level,
+            "input": {
+                "db_path": str(cfg.project_db),
+                "project_id": project_id,
+                "scenario_id": scenario_id,
+            },
+            "config": merged_config,
+            "variant": request_variant,
+            "include_paths": include_paths,
+        }
+        if block is not None:
+            request["assumption"] = block
+        requests.append(request)
     return requests
 
 
@@ -685,15 +733,13 @@ async def create_batch(
 
     # 4.1-2 假设集门禁（可选）：一旦提供 assumption_set_id 即强制校验版本哈希 + 确认状态，
     # 无任何绕过开关；缺省时行为与既有契约完全一致。
+    # 4.2-3：过门禁后把该假设集当前版本编译成 overlay / config，作为本次批跑的公共商业假设底座。
     assumption_set_id = str(payload.get("assumption_set_id") or "").strip()
+    assumption_context: dict[str, Any] | None = None
     if assumption_set_id:
-        try:
-            decision = evaluate_assumption_gate(
-                cfg.project_db, project_id, scenario_id, assumption_set_id
-            )
-        except KeyError as exc:
-            raise _not_found(project_id, scenario_id, assumption_set_id) from exc
-        _raise_assumption_gate(decision)
+        assumption_context = _stateful_assumption_context(
+            cfg, project_id, scenario_id, assumption_set_id
+        )
 
     timeout_seconds = payload.get("timeout_seconds")
     max_threads = payload.get("max_threads")
@@ -707,6 +753,7 @@ async def create_batch(
         level=level,
         variants=variants,
         include_paths=include_paths,
+        assumption=assumption_context,
     )
 
     batch = coordinator.submit_batch(
@@ -1147,6 +1194,169 @@ def _frames_payload(frames: Mapping[str, pd.DataFrame]) -> dict[str, list[dict[s
         "assumption_set": frames["business_assumption_sets"].to_dict(orient="records"),
         "assumptions": frames["business_assumptions"].to_dict(orient="records"),
         "aop_targets": frames["aop_targets"].to_dict(orient="records"),
+        # 4.2-3：候选站点取舍与运行口径参数（Q8-A 新增独立表）
+        "site_states": frames["business_assumption_site_states"].to_dict(orient="records"),
+        "run_params": frames["business_assumption_run_params"].to_dict(orient="records"),
+    }
+
+
+def _compile_error(exc: AssumptionCompileError) -> HTTPException:
+    """台账编译冲突 / 非法值一律 ``422``（无绕过开关）。"""
+    return HTTPException(status_code=422, detail=exc.to_dict())
+
+
+def _compile_or_422(frames: Mapping[str, pd.DataFrame]) -> AssumptionCompilation:
+    try:
+        return compile_assumption_frames(frames)
+    except AssumptionCompileError as exc:
+        raise _compile_error(exc) from exc
+
+
+def _stateful_assumption_context(
+    cfg: AppConfig, project_id: str, scenario_id: str, assumption_set_id: str
+) -> dict[str, Any]:
+    """有状态：先过假设集确认门禁（零绕过），再把当前版本编译成 overlay / config。"""
+    try:
+        decision = evaluate_assumption_gate(
+            cfg.project_db, project_id, scenario_id, assumption_set_id
+        )
+    except KeyError as exc:
+        raise _not_found(project_id, scenario_id, assumption_set_id) from exc
+    _raise_assumption_gate(decision)
+    frames = load_assumption_frames(cfg.project_db, project_id, scenario_id, assumption_set_id)
+    return {
+        "compilation": _compile_or_422(frames),
+        "assumption_set_id": assumption_set_id,
+        "version_hash": decision.version_hash,
+        "confirmed": True,
+    }
+
+
+def _stateless_ledger_compilation(payload: Mapping[str, Any]) -> tuple[AssumptionCompilation, str, str]:
+    """无状态：内联台账载荷 → ``(编译结果, 假设集编码, 版本哈希)``；不要求入库确认。"""
+    frames, _report = _normalize_or_422(payload)
+    header = frames["business_assumption_sets"].to_dict(orient="records")[0]
+    compilation = _compile_or_422(frames)
+    return compilation, str(header["assumption_set_id"]), compute_assumption_set_hash(frames)
+
+
+def _preview_variant(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    """编译预览用的可选变体（字段白名单与 ``/batches`` 一致，未知字段 ``422``）。"""
+    raw = payload.get("variant")
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise HTTPException(
+            status_code=422, detail={"error": "VARIANT_INVALID", "message": "variant 必须是对象"}
+        )
+    unknown = sorted(set(raw) - set(VARIANT_FIELDS) - {"config"})
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "VARIANT_INVALID",
+                "message": f"variant 含未知字段：{unknown}（可选 {list(VARIANT_FIELDS)} + config）",
+            },
+        )
+    return dict(raw)
+
+
+def _preview_config(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    raw = payload.get("config")
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise HTTPException(
+            status_code=422, detail={"error": "CONFIG_INVALID", "message": "config 必须是对象"}
+        )
+    return dict(raw)
+
+
+def _apply_stateless_ledger(job_request: dict[str, Any], payload: Mapping[str, Any]) -> None:
+    """无状态沙盘：把请求里的内联 ``assumption_ledger`` 编译后注入 job 请求（就地修改）。
+
+    端点 ``/no/solve`` 与 CLI ``LocalBackend.solve_no`` 共用本函数，口径不另立。
+    ZIP / multipart 通道的标量走查询参数或表单字段，因此这里与 ``_config_overrides`` 一致地
+    接受 JSON 字符串（非法 JSON 一律 ``422``，绝不静默忽略）。
+    """
+    ledger_payload = payload.get("assumption_ledger")
+    if ledger_payload is None:
+        return
+    if isinstance(ledger_payload, str):
+        try:
+            ledger_payload = json.loads(ledger_payload)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "ASSUMPTION_PAYLOAD_INVALID",
+                    "message": f"assumption_ledger 不是合法 JSON：{exc}",
+                },
+            ) from exc
+    if not isinstance(ledger_payload, Mapping):
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "ASSUMPTION_PAYLOAD_INVALID", "message": "assumption_ledger 必须是对象"},
+        )
+    compilation, ledger_set_id, ledger_hash = _stateless_ledger_compilation(ledger_payload)
+    try:
+        merged = merge_ledger_with_variant(compilation, None, base_config=job_request.get("config"))
+    except AssumptionCompileError as exc:
+        raise _compile_error(exc) from exc
+    job_request["config"] = merged.config
+    if merged.variant:
+        job_request["variant"] = merged.variant
+    job_request["assumption"] = build_assumption_block(
+        assumption_set_id=ledger_set_id,
+        version_hash=ledger_hash,
+        confirmed=False,
+        applied_assumptions=compilation.applied_assumptions,
+        merge_conflicts=merged.merge_conflicts,
+    )
+
+
+def assumption_compile_body(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """无状态台账编译预览：内联台账 → overlay / config + 逐条留痕（零 DB、零求解）。"""
+    compilation, assumption_set_id, version_hash = _stateless_ledger_compilation(payload)
+    variant = _preview_variant(payload)
+    base_config = _preview_config(payload)
+    try:
+        merged = merge_ledger_with_variant(compilation, variant, base_config=base_config)
+    except AssumptionCompileError as exc:
+        raise _compile_error(exc) from exc
+    return {
+        "ok": True,
+        "assumption_set_id": assumption_set_id,
+        "assumption_version_hash": version_hash,
+        "assumption_set_confirmed": False,
+        "variant": merged.variant,
+        "config": merged.config,
+        "applied_assumptions": [dict(item) for item in compilation.applied_assumptions],
+        "merge_conflicts": [dict(item) for item in merged.merge_conflicts],
+        "note": "无状态编译预览：未写入工程库、未要求确认、未执行求解",
+    }
+
+
+def tradeoff_presets_body(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """三向经营权衡预设（利润优先 / 现金流优先 / 交付韧性优先）；数值槽位必须显式给出。"""
+    params = payload.get("params")
+    if params is not None and not isinstance(params, Mapping):
+        raise HTTPException(
+            status_code=422, detail={"error": "PARAMS_INVALID", "message": "params 必须是对象"}
+        )
+    try:
+        presets = tradeoff_presets(params)
+        variants = tradeoff_batch_variants(params) if params is not None else []
+    except AssumptionCompileError as exc:
+        raise _compile_error(exc) from exc
+    return {
+        "ok": True,
+        "presets": presets,
+        "variants": variants,
+        "note": (
+            "预设只组合既有 NoRunConfig 旋钮，不改 NO 内核、不臆造数值；"
+            "未给 params 时只返回描述与必填槽位"
+        ),
     }
 
 
@@ -1406,6 +1616,20 @@ async def evaluate_gap_stateless(request: Request) -> dict[str, Any]:
     """无状态沙盘 AOP 缺口评估（载荷自带 AOP 目标；输出标注 ``assumption_set_confirmed = false``）。"""
     payload = await _read_optional_json(request)
     return assumption_gap_body_stateless(payload)
+
+
+@router.post("/assumptions/compile")
+async def compile_assumption_set(request: Request) -> dict[str, Any]:
+    """无状态台账编译预览（内联台账 → overlay / config + 逐条留痕；零 DB、零求解、不要求确认）。"""
+    payload = await _read_optional_json(request)
+    return assumption_compile_body(payload)
+
+
+@router.post("/assumptions/tradeoff-presets")
+async def get_tradeoff_presets(request: Request) -> dict[str, Any]:
+    """三向经营权衡预设（利润优先 / 现金流优先 / 交付韧性优先）；数值槽位缺参 ``422``。"""
+    payload = await _read_optional_json(request)
+    return tradeoff_presets_body(payload)
 
 
 @router.put("/assumptions/{assumption_set_id}")

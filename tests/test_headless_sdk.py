@@ -13,7 +13,9 @@
 6. ``stress_test_des`` 的 OTIF 置信带与 TTR 分布；
 7. 上下文管理器与注入 ``httpx.BaseTransport`` 的无端口调用；
 8. 4.1-2 假设台账与缺口评估；4.2-1 ``apply_gfa``；
-9. 4.2-2 ``stress_test_des_from_no`` 一键压测 + ``evaluate_financial_gap_from_jobs`` 缺口闭环。
+9. 4.2-2 ``stress_test_des_from_no`` 一键压测 + ``evaluate_financial_gap_from_jobs`` 缺口闭环；
+10. 4.2-3 ``compile_assumption_set`` / ``get_tradeoff_presets`` 台账编译与三向预设 +
+    ``solve_no(assumption_ledger=...)`` 内联台账沙盘。
 
 夹具见 :mod:`headless_support`（临时工程库 / 临时案例库；``output/project.sqlite`` 不被触碰）。
 """
@@ -625,3 +627,108 @@ def test_sdk_stress_des_from_no_and_gap_from_jobs(server: _Server, case_dir: Pat
             )
         assert invalid.value.status_code == 422
         assert invalid.value.error_code == "DES_JOB_INVALID"
+
+
+# ---------------------------------------------------------------- 10 4.2-3 台账编译与内联台账驱动
+
+
+def _sdk_ledger_payload(server: _Server, assumption_set_id: str = "AS-423") -> dict[str, Any]:
+    """4.2-3 全类型台账（需求增减 + 候选站点取舍 + WACC / 目标模式 + AOP 目标）。"""
+    return {
+        "assumption_set": {
+            "project_id": server.project_id,
+            "scenario_id": server.scenario_id,
+            "assumption_set_id": assumption_set_id,
+            "name": "SDK 4.2-3 假设集",
+        },
+        "assumptions": [
+            {
+                "assumption_set_id": assumption_set_id,
+                "assumption_type": "DEMAND_CHANGE",
+                "scope": "GLOBAL",
+                "target_id": "*",
+                "multiplier": 1.5,
+            }
+        ],
+        "site_states": [
+            {
+                "assumption_set_id": assumption_set_id,
+                "site_id": "DC_01",
+                "inclusion_type": "EXCLUDE",
+            }
+        ],
+        "run_params": [
+            {
+                "assumption_set_id": assumption_set_id,
+                "wacc_annual_rate": 0.08,
+                "objective_mode": "MAX_PROFIT",
+            }
+        ],
+        "aop_targets": [
+            {
+                "assumption_set_id": assumption_set_id,
+                "metric": "revenue_cny",
+                "target_value": 1000.0,
+            }
+        ],
+    }
+
+
+def test_sdk_compile_assumption_set_and_tradeoff_presets(server: _Server) -> None:
+    """SDK：无状态台账编译预览 + 三向经营权衡预设（缺参 fail-closed）。"""
+    with _client(server) as client:
+        compiled = client.compile_assumption_set(_sdk_ledger_payload(server))
+        assert compiled["assumption_set_confirmed"] is False
+        assert compiled["assumption_version_hash"]
+        assert compiled["variant"] == {
+            "demand_multiplier": 1.5,
+            "candidate_site_states": {"DC_01": "EXCLUDE"},
+        }
+        assert compiled["config"] == {"objective_mode": "MAX_PROFIT", "wacc_annual_rate": 0.08}
+
+        described = client.get_tradeoff_presets()
+        presets = {item["preset_id"]: item for item in described["presets"]}
+        assert set(presets) == {"PROFIT_FIRST", "CASH_FIRST", "DELIVERY_RESILIENCE"}
+        assert presets["CASH_FIRST"]["pending_params"] == ["wacc_annual_rate"]
+        assert described["variants"] == []
+
+        materialized = client.get_tradeoff_presets(
+            {"wacc_annual_rate": 0.08, "min_service_level": 0.95}
+        )
+        assert [item["variant_id"] for item in materialized["variants"]] == [
+            "tradeoff_profit_first",
+            "tradeoff_cash_first",
+            "tradeoff_delivery_resilience",
+        ]
+        assert materialized["variants"][1]["config"]["wacc_annual_rate"] == 0.08
+
+        with pytest.raises(AnyloGateBlockedError) as missing:
+            client.get_tradeoff_presets({"wacc_annual_rate": 0.08})
+        assert missing.value.status_code == 422
+        assert missing.value.error_code == "ASSUMPTION_COMPILE_ERROR"
+
+
+def test_sdk_solve_no_with_inline_assumption_ledger(server: _Server, case_dir: Path) -> None:
+    """SDK：``solve_no(assumption_ledger=...)`` 无状态沙盘内联台账，结果显式标注未确认。"""
+    with _client(server) as client:
+        plain = client.solve_no(
+            case_path=case_dir, level="L0", config=SOLVE_CONFIG, sync=True
+        )
+        assert "assumption_set_id" not in plain["result"]
+
+        ledger = _sdk_ledger_payload(server)
+        ledger["site_states"] = []
+        ledger["run_params"] = []
+        driven = client.solve_no(
+            case_path=case_dir,
+            level="L0",
+            config=SOLVE_CONFIG,
+            assumption_ledger=ledger,
+            sync=True,
+        )
+        result = driven["result"]
+        assert result["assumption_set_id"] == "AS-423"
+        assert result["assumption_set_confirmed"] is False
+        assert result["assumption_version_hash"]
+        assert result["variant"]["demand_multiplier"] == 1.5
+        assert result["objective_total"] != plain["result"]["objective_total"]

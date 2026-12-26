@@ -285,23 +285,30 @@ class LocalBackend:
         config: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
         max_threads: int | None = None,
+        assumption_ledger: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         router = self._router
         payload, zip_bytes = _case_payload(target)
         payload.update({"level": level, "include_paths": include_paths})
         if config:
             payload["config"] = dict(config)
+        if assumption_ledger is not None:
+            payload["assumption_ledger"] = dict(assumption_ledger)
         level = self._guard(router._resolve_level, payload)
         input_spec = self._guard(router._prepare_job_input, payload, zip_bytes, self._cfg)
 
+        job_request: dict[str, Any] = {
+            "job_type": "NO_SOLVE",
+            "level": level,
+            "input": input_spec,
+            "config": router._config_overrides(payload),
+            "include_paths": include_paths,
+        }
+        # 4.2-3：无状态沙盘内联台账（与 /no/solve 端点共用同一编译注入实现）
+        self._guard(router._apply_stateless_ledger, job_request, payload)
+
         row = self.coordinator.submit_job(
-            {
-                "job_type": "NO_SOLVE",
-                "level": level,
-                "input": input_spec,
-                "config": router._config_overrides(payload),
-                "include_paths": include_paths,
-            },
+            job_request,
             job_type="NO_SOLVE",
             timeout_seconds=None if timeout_seconds is None else float(timeout_seconds),
             max_threads=None if max_threads is None else int(max_threads),
@@ -330,10 +337,17 @@ class LocalBackend:
         include_paths = router._as_bool(payload.get("include_paths"))
         # P3.3 运行硬门禁（零绕过）
         self._guard(router.enforce_run_gate, self._cfg, project_id, scenario_id)
-        # 4.1-2 假设集门禁（可选；一旦提供即强制，无绕过开关）
+        # 4.1-2 假设集门禁 + 4.2-3 台账驱动（可选；一旦提供即强制，无绕过开关）
         assumption_set_id = str(payload.get("assumption_set_id") or "").strip()
+        assumption_context: Mapping[str, Any] | None = None
         if assumption_set_id:
-            self._enforce_assumption_gate(project_id, scenario_id, assumption_set_id)
+            assumption_context = self._guard(
+                router._stateful_assumption_context,
+                self._cfg,
+                project_id,
+                scenario_id,
+                assumption_set_id,
+            )
         requests = router._build_batch_requests(
             self._cfg,
             payload,
@@ -342,6 +356,7 @@ class LocalBackend:
             level=level,
             variants=variants,
             include_paths=include_paths,
+            assumption=assumption_context,
         )
         batch = self.coordinator.submit_batch(
             requests,
@@ -485,6 +500,20 @@ class LocalBackend:
             )
         return self._guard(self._router.assumption_gap_body_stateless, payload)
 
+    # ------------------------------------------------------------------ 4.2-3 台账编译
+
+    def assumptions_compile(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """无状态台账编译预览（内联台账 → overlay / config + 逐条留痕；零 DB、零求解）。"""
+        return self._guard(self._router.assumption_compile_body, payload)
+
+    def assumptions_tradeoff_presets(
+        self, params: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """三向经营权衡预设；给出 ``params`` 时物化数值槽位（缺参 fail-closed）。"""
+        return self._guard(
+            self._router.tradeoff_presets_body, {} if params is None else {"params": dict(params)}
+        )
+
     # ------------------------------------------------------------------ 4.2-2 NO → DES 桥接
 
     def stress_test_des_from_no(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -620,6 +649,7 @@ class RemoteBackend:
         config: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
         max_threads: int | None = None,
+        assumption_ledger: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         return self._guard(
             self._client.solve_no,
@@ -627,6 +657,7 @@ class RemoteBackend:
             level=level,
             include_paths=include_paths,
             config=config,
+            assumption_ledger=assumption_ledger,
             sync=True,
             timeout_seconds=timeout_seconds,
             max_threads=max_threads,
@@ -769,6 +800,16 @@ class RemoteBackend:
             scenario_id=scenario_id,
             assumption_set_id=assumption_set_id,
         )
+
+    # ------------------------------------------------------------------ 4.2-3 台账编译
+
+    def assumptions_compile(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return self._guard(self._client.compile_assumption_set, payload)
+
+    def assumptions_tradeoff_presets(
+        self, params: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return self._guard(self._client.get_tradeoff_presets, params)
 
     # ------------------------------------------------------------------ 4.2-1 GFA 一键入口
 
@@ -949,6 +990,7 @@ def _cmd_validate(args: argparse.Namespace, backend: Any) -> int:
 
 def _cmd_solve_no(args: argparse.Namespace, backend: Any) -> int:
     config = json.loads(args.config) if args.config else None
+    ledger = _load_json_object(args.assumption_ledger, what="内联假设台账") if args.assumption_ledger else None
     body = backend.solve_no(
         args.path,
         level=args.level,
@@ -956,9 +998,20 @@ def _cmd_solve_no(args: argparse.Namespace, backend: Any) -> int:
         config=config,
         timeout_seconds=args.timeout_seconds,
         max_threads=args.max_threads,
+        assumption_ledger=ledger,
     )
     written = _persist(args.out_dir, body, backend)
-    _emit(body, as_json=args.json, lines=[*_summarize_solve(body), *[f"[anylo] 已写出：{i}" for i in written]])
+    lines = [*_summarize_solve(body)]
+    result = body.get("result") or {}
+    if result.get("assumption_set_id"):
+        lines.append(
+            f"[anylo] 台账驱动（无状态沙盘）：set={result.get('assumption_set_id')}"
+            f" version_hash={result.get('assumption_version_hash')}"
+            f" confirmed={result.get('assumption_set_confirmed')}"
+            f" applied={len(result.get('applied_assumptions') or ())}"
+        )
+    lines.extend(f"[anylo] 已写出：{item}" for item in written)
+    _emit(body, as_json=args.json, lines=lines)
     return EXIT_OK
 
 
@@ -1045,6 +1098,38 @@ def _cmd_assumptions(args: argparse.Namespace, backend: Any) -> int:
             f" version_hash={body.get('version_hash')}"
             f" assumption_set_confirmed={body.get('assumption_set_confirmed')}"
         ]
+    elif action == "compile":
+        body = backend.assumptions_compile(payload)
+        lines = [
+            f"[anylo] 台账编译预览（无状态）：set={body.get('assumption_set_id')}"
+            f" version_hash={body.get('assumption_version_hash')}"
+            f" assumption_set_confirmed={body.get('assumption_set_confirmed')}"
+        ]
+        for field, value in (body.get("variant") or {}).items():
+            lines.append(f"  · overlay {field}={value}")
+        for field, value in (body.get("config") or {}).items():
+            lines.append(f"  · config {field}={value}")
+        for item in body.get("applied_assumptions") or ():
+            lines.append(
+                f"  - {item.get('assumption_type')}/{item.get('scope')}/{item.get('target_id')}"
+                f" → {item.get('field')}={item.get('value')}（{item.get('effect')}）"
+            )
+        for item in body.get("merge_conflicts") or ():
+            lines.append(
+                f"  ! 冲突 {item.get('channel')}.{item.get('field')}：台账={item.get('ledger_value')}"
+                f" 覆盖方={item.get('override_value')} 胜出={item.get('winner')}"
+            )
+    elif action == "tradeoff-presets":
+        params = payload.get("params") if isinstance(payload.get("params"), Mapping) else (
+            payload if payload else None
+        )
+        body = backend.assumptions_tradeoff_presets(params)
+        lines = [f"[anylo] 三向经营权衡预设：materialized={body.get('presets') and body['presets'][0].get('materialized')}"]
+        for item in body.get("presets") or ():
+            lines.append(
+                f"  - {item.get('preset_id')}（{item.get('label')}）config={item.get('config')}"
+                f" 必填={item.get('required_params')} 待填={item.get('pending_params')}"
+            )
     elif action in {"put", "get", "confirm"}:
         if not (args.project_id and args.scenario_id and args.assumption_set_id):
             raise CliError(
@@ -1215,6 +1300,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_solve_no.add_argument("--level", default="L0", choices=["L0", "L1", "L2", "L3"])
     p_solve_no.add_argument("--include-paths", action="store_true", help="输出全路径 4 视图")
     p_solve_no.add_argument("--config", help="NO 配置覆盖（JSON 字符串）")
+    p_solve_no.add_argument(
+        "--assumption-ledger",
+        help="4.2-3 内联假设台账 JSON 文件（无状态沙盘；不要求入库确认）",
+    )
     p_solve_no.add_argument("--timeout-seconds", type=float)
     p_solve_no.add_argument("--max-threads", type=int)
     p_solve_no.set_defaults(func=_cmd_solve_no)
@@ -1249,7 +1338,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_stress_from_no.add_argument("--max-threads", type=int)
     p_stress_from_no.set_defaults(func=_cmd_stress_des_from_no)
 
-    p_assumptions = sub.add_parser("assumptions", help="商业假设台账 / AOP 目标 / 缺口评估（4.1-2）")
+    p_assumptions = sub.add_parser("assumptions", help="商业假设台账 / AOP 目标 / 缺口评估（4.1-2 / 4.2-3）")
     assumptions_sub = p_assumptions.add_subparsers(dest="action", required=True)
     for action, help_text in (
         ("validate", "无状态沙盘校验假设集载荷（不写库、不要求确认）"),
@@ -1261,6 +1350,8 @@ def build_parser() -> argparse.ArgumentParser:
             "evaluate-gap-from-jobs",
             "AOP 缺口评估（方案 = 已解 NO job / 附带 DES job；给出 --assumption-set-id 走有状态门禁）",
         ),
+        ("compile", "4.2-3 无状态台账编译预览（台账 → overlay / config + 逐条留痕）"),
+        ("tradeoff-presets", "4.2-3 三向经营权衡预设（利润 / 现金流 / 交付韧性优先）"),
     ):
         p_action = assumptions_sub.add_parser(action, parents=[common], help=help_text)
         p_action.add_argument("--payload", help="假设集 / 缺口评估入参 JSON 文件")

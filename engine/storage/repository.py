@@ -36,7 +36,9 @@ from engine.storage.models import (
     Base,
     BomRow,
     BusinessAssumptionRow,
+    BusinessAssumptionRunParamRow,
     BusinessAssumptionSetRow,
+    BusinessAssumptionSiteStateRow,
     ChangeoverRow,
     DemandOrderRow,
     DistributionEdgeRow,
@@ -3378,10 +3380,12 @@ def list_headless_batch_items(db_url_or_path: str | Path, batch_id: str) -> list
 # 字段规则唯一来源为 engine/schema_registry.py；本节只做持久化映射。
 # ---------------------------------------------------------------------------
 
-#: 假设集三张规范表名（与 registry.BUSINESS_ASSUMPTION_TABLE_NAMES 一致）
+#: 假设集规范表名（与 registry.BUSINESS_ASSUMPTION_TABLE_NAMES 一致；4.2-3 扩到五张）
 ASSUMPTION_SET_TABLE = "business_assumption_sets"
 ASSUMPTION_DETAIL_TABLE = "business_assumptions"
 AOP_TARGET_TABLE = "aop_targets"
+ASSUMPTION_SITE_STATE_TABLE = "business_assumption_site_states"
+ASSUMPTION_RUN_PARAM_TABLE = "business_assumption_run_params"
 
 _ASSUMPTION_SET_COLUMNS: tuple[str, ...] = (
     "project_id",
@@ -3407,6 +3411,21 @@ _AOP_TARGET_COLUMNS: tuple[str, ...] = (
     "target_value",
     "period",
     "note",
+)
+_ASSUMPTION_SITE_STATE_COLUMNS: tuple[str, ...] = (
+    "assumption_set_id",
+    "site_id",
+    "inclusion_type",
+    "initially_open",
+    "note",
+    "source",
+)
+_ASSUMPTION_RUN_PARAM_COLUMNS: tuple[str, ...] = (
+    "assumption_set_id",
+    "wacc_annual_rate",
+    "objective_mode",
+    "note",
+    "source",
 )
 
 
@@ -3444,13 +3463,34 @@ def _aop_target_row_dict(row: AopTargetRow) -> dict[str, Any]:
     }
 
 
+def _assumption_site_state_row_dict(row: BusinessAssumptionSiteStateRow) -> dict[str, Any]:
+    return {
+        "assumption_set_id": row.assumption_set_id,
+        "site_id": row.site_id,
+        "inclusion_type": row.inclusion_type,
+        "initially_open": None if row.initially_open is None else bool(row.initially_open),
+        "note": row.note,
+        "source": row.source,
+    }
+
+
+def _assumption_run_param_row_dict(row: BusinessAssumptionRunParamRow) -> dict[str, Any]:
+    return {
+        "assumption_set_id": row.assumption_set_id,
+        "wacc_annual_rate": None if row.wacc_annual_rate is None else float(row.wacc_annual_rate),
+        "objective_mode": row.objective_mode,
+        "note": row.note,
+        "source": row.source,
+    }
+
+
 def load_business_assumption_set(
     db_url_or_path: str | Path,
     project_id: str,
     scenario_id: str,
     assumption_set_id: str,
 ) -> dict[str, pd.DataFrame] | None:
-    """读取假设集三张表（头 / 明细 / AOP 目标）；假设集不存在时返回 ``None``。"""
+    """读取假设集五张表（头 / 明细 / AOP 目标 / 站点取舍 / 运行口径参数）；不存在返回 ``None``。"""
     engine = init_project_db(db_url_or_path)
     try:
         with Session(engine) as session:
@@ -3481,6 +3521,24 @@ def load_business_assumption_set(
                 )
                 .order_by(AopTargetRow.id)
             ).all()
+            site_states = session.scalars(
+                select(BusinessAssumptionSiteStateRow)
+                .where(
+                    BusinessAssumptionSiteStateRow.project_id == project_id,
+                    BusinessAssumptionSiteStateRow.scenario_id == scenario_id,
+                    BusinessAssumptionSiteStateRow.assumption_set_id == assumption_set_id,
+                )
+                .order_by(BusinessAssumptionSiteStateRow.id)
+            ).all()
+            run_params = session.scalars(
+                select(BusinessAssumptionRunParamRow)
+                .where(
+                    BusinessAssumptionRunParamRow.project_id == project_id,
+                    BusinessAssumptionRunParamRow.scenario_id == scenario_id,
+                    BusinessAssumptionRunParamRow.assumption_set_id == assumption_set_id,
+                )
+                .order_by(BusinessAssumptionRunParamRow.id)
+            ).all()
             return {
                 ASSUMPTION_SET_TABLE: pd.DataFrame(
                     [_assumption_set_row_dict(row) for row in headers],
@@ -3493,6 +3551,14 @@ def load_business_assumption_set(
                 AOP_TARGET_TABLE: pd.DataFrame(
                     [_aop_target_row_dict(row) for row in targets],
                     columns=list(_AOP_TARGET_COLUMNS),
+                ),
+                ASSUMPTION_SITE_STATE_TABLE: pd.DataFrame(
+                    [_assumption_site_state_row_dict(row) for row in site_states],
+                    columns=list(_ASSUMPTION_SITE_STATE_COLUMNS),
+                ),
+                ASSUMPTION_RUN_PARAM_TABLE: pd.DataFrame(
+                    [_assumption_run_param_row_dict(row) for row in run_params],
+                    columns=list(_ASSUMPTION_RUN_PARAM_COLUMNS),
                 ),
             }
     finally:
@@ -3507,9 +3573,10 @@ def save_business_assumption_set(
     *,
     frames: Mapping[str, pd.DataFrame],
 ) -> dict[str, Any]:
-    """整集覆盖写入假设集（头一行 + 明细 + AOP 目标）；只写本切片 3 张新表。
+    """整集覆盖写入假设集（头一行 + 明细 + AOP 目标 + 站点取舍 + 运行口径参数）。
 
-    作用域字段与请求不一致时 **fail-closed**（抛 ``ValueError``），不做静默改写。
+    只写本切片新增的独立表；作用域字段与请求不一致时 **fail-closed**（抛 ``ValueError``），
+    不做静默改写。
     """
     header_df = frames.get(ASSUMPTION_SET_TABLE)
     if header_df is None or len(header_df) != 1:
@@ -3526,7 +3593,14 @@ def save_business_assumption_set(
 
     detail_df = frames.get(ASSUMPTION_DETAIL_TABLE)
     target_df = frames.get(AOP_TARGET_TABLE)
-    for name, frame in ((ASSUMPTION_DETAIL_TABLE, detail_df), (AOP_TARGET_TABLE, target_df)):
+    site_state_df = frames.get(ASSUMPTION_SITE_STATE_TABLE)
+    run_param_df = frames.get(ASSUMPTION_RUN_PARAM_TABLE)
+    for name, frame in (
+        (ASSUMPTION_DETAIL_TABLE, detail_df),
+        (AOP_TARGET_TABLE, target_df),
+        (ASSUMPTION_SITE_STATE_TABLE, site_state_df),
+        (ASSUMPTION_RUN_PARAM_TABLE, run_param_df),
+    ):
         if frame is None or frame.empty or "assumption_set_id" not in frame.columns:
             continue
         mismatched = {str(value) for value in frame["assumption_set_id"].tolist()} - {
@@ -3549,6 +3623,20 @@ def save_business_assumption_set(
                     AopTargetRow.project_id == project_id,
                     AopTargetRow.scenario_id == scenario_id,
                     AopTargetRow.assumption_set_id == assumption_set_id,
+                )
+            )
+            session.execute(
+                delete(BusinessAssumptionSiteStateRow).where(
+                    BusinessAssumptionSiteStateRow.project_id == project_id,
+                    BusinessAssumptionSiteStateRow.scenario_id == scenario_id,
+                    BusinessAssumptionSiteStateRow.assumption_set_id == assumption_set_id,
+                )
+            )
+            session.execute(
+                delete(BusinessAssumptionRunParamRow).where(
+                    BusinessAssumptionRunParamRow.project_id == project_id,
+                    BusinessAssumptionRunParamRow.scenario_id == scenario_id,
+                    BusinessAssumptionRunParamRow.assumption_set_id == assumption_set_id,
                 )
             )
             session.execute(
@@ -3597,6 +3685,34 @@ def save_business_assumption_set(
                         )
                     )
                     target_count += 1
+            site_state_count = 0
+            if site_state_df is not None and not site_state_df.empty:
+                for record in site_state_df.to_dict("records"):
+                    session.add(
+                        BusinessAssumptionSiteStateRow(
+                            project_id=project_id,
+                            scenario_id=scenario_id,
+                            **{
+                                column: _sanitize_scalar(record.get(column))
+                                for column in _ASSUMPTION_SITE_STATE_COLUMNS
+                            },
+                        )
+                    )
+                    site_state_count += 1
+            run_param_count = 0
+            if run_param_df is not None and not run_param_df.empty:
+                for record in run_param_df.to_dict("records"):
+                    session.add(
+                        BusinessAssumptionRunParamRow(
+                            project_id=project_id,
+                            scenario_id=scenario_id,
+                            **{
+                                column: _sanitize_scalar(record.get(column))
+                                for column in _ASSUMPTION_RUN_PARAM_COLUMNS
+                            },
+                        )
+                    )
+                    run_param_count += 1
             session.commit()
             return {
                 "project_id": project_id,
@@ -3604,6 +3720,8 @@ def save_business_assumption_set(
                 "assumption_set_id": assumption_set_id,
                 "assumptions": detail_count,
                 "aop_targets": target_count,
+                "site_states": site_state_count,
+                "run_params": run_param_count,
             }
     finally:
         engine.dispose()

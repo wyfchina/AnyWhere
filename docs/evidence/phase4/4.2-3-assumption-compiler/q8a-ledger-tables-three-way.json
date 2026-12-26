@@ -1,0 +1,190 @@
+{
+  "generated_at": "2026-12-26T11:27:54.996574+00:00",
+  "source_db": "output/project.sqlite",
+  "source_fingerprint_before": {
+    "sha256": "57005a9906e52374f50d37458dd9382b3cf1693638fcfb1c2910c604fa633bf4",
+    "size_bytes": 35422208,
+    "mtime": "2026-12-25T01:46:23.913292+00:00"
+  },
+  "hash_version": "p423-assumption-v2",
+  "new_tables_423": [
+    "business_assumption_site_states",
+    "business_assumption_run_params"
+  ],
+  "prior_tables_412": [
+    "business_assumption_sets",
+    "business_assumptions",
+    "aop_targets",
+    "assumption_set_confirmations"
+  ],
+  "baseline_table_count": 39,
+  "baseline_ledger_tables_present": [],
+  "upgrade": {
+    "added_tables": [
+      "aop_targets",
+      "assets_constraints",
+      "assumption_set_confirmations",
+      "business_assumption_run_params",
+      "business_assumption_sets",
+      "business_assumption_site_states",
+      "business_assumptions",
+      "facility_capacity_tiers",
+      "headless_batch_items",
+      "headless_batches",
+      "headless_jobs",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "new_tables_423_added": [
+      "business_assumption_site_states",
+      "business_assumption_run_params"
+    ],
+    "prior_tables_412_added": [
+      "business_assumption_sets",
+      "business_assumptions",
+      "aop_targets",
+      "assumption_set_confirmations"
+    ],
+    "other_orm_tables_added": [
+      "assets_constraints",
+      "facility_capacity_tiers",
+      "headless_batch_items",
+      "headless_batches",
+      "headless_jobs",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "existing_table_diff": {},
+    "table_count_after": 59
+  },
+  "round_trip": {
+    "saved": {
+      "project_id": "P_Q8A",
+      "scenario_id": "BASE",
+      "assumption_set_id": "AS_Q8A",
+      "assumptions": 2,
+      "aop_targets": 2,
+      "site_states": 1,
+      "run_params": 1
+    },
+    "loaded_frames": [
+      "aop_targets",
+      "business_assumption_run_params",
+      "business_assumption_sets",
+      "business_assumption_site_states",
+      "business_assumptions"
+    ],
+    "loaded_site_states": 1,
+    "loaded_run_params": 1,
+    "pending": {
+      "reason_code": "NOT_CONFIRMED",
+      "status_code": 409
+    },
+    "confirmed": {
+      "reason_code": "OK",
+      "status_code": 200,
+      "version_hash": "d00063b12f7aaceda1de347613394055f1cd75aeea9ab471c9bddcfbc52c26a0"
+    },
+    "after_confirm": {
+      "reason_code": "OK",
+      "status_code": 200
+    },
+    "after_modify": {
+      "reason_code": "DATA_CHANGED",
+      "status_code": 409
+    },
+    "confirmation_row_present": true,
+    "compiled_variant": {
+      "demand_multiplier": 1.1,
+      "tariff_multiplier": 1.05,
+      "candidate_site_states": {
+        "PLT_NORTH": "EXCLUDE"
+      },
+      "initially_open": {
+        "PLT_NORTH": false
+      }
+    },
+    "compiled_config": {
+      "wacc_annual_rate": 0.08,
+      "objective_mode": "MAX_PROFIT"
+    },
+    "compiled_applied_count": 6,
+    "existing_table_diff_after_write": {}
+  },
+  "rollback": {
+    "dropped_tables": [
+      "aop_targets",
+      "assets_constraints",
+      "assumption_set_confirmations",
+      "business_assumption_run_params",
+      "business_assumption_sets",
+      "business_assumption_site_states",
+      "business_assumptions",
+      "facility_capacity_tiers",
+      "headless_batch_items",
+      "headless_batches",
+      "headless_jobs",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "diff_vs_baseline": {},
+    "identical_to_baseline": true,
+    "table_count": 39
+  },
+  "rebuild": {
+    "added_tables": [
+      "aop_targets",
+      "assets_constraints",
+      "assumption_set_confirmations",
+      "business_assumption_run_params",
+      "business_assumption_sets",
+      "business_assumption_site_states",
+      "business_assumptions",
+      "facility_capacity_tiers",
+      "headless_batch_items",
+      "headless_batches",
+      "headless_jobs",
+      "no_business_rules",
+      "no_carbon_factors",
+      "no_outage_windows",
+      "no_piecewise_rates",
+      "no_planning_buckets",
+      "no_revenue_rates",
+      "no_safety_stock_targets",
+      "no_tariffs",
+      "site_facility_options"
+    ],
+    "existing_table_diff": {},
+    "table_count_after": 59,
+    "new_tables_empty": true
+  },
+  "source_fingerprint_after": {
+    "sha256": "57005a9906e52374f50d37458dd9382b3cf1693638fcfb1c2910c604fa633bf4",
+    "size_bytes": 35422208,
+    "mtime": "2026-12-25T01:46:23.913292+00:00"
+  },
+  "source_untouched": true,
+  "failures": [],
+  "passed": true
+}

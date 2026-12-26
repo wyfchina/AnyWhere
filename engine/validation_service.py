@@ -470,6 +470,19 @@ def _validate_record(
         if _is_empty(when_val) or str(when_val) != str(cr.when_equals):
             continue
         then_val = values.get(cr.then_field)
+        if cr.then_in is not None:
+            # 4.2-3：取值集合约束（空值不判定，由必填规则处理）
+            if _is_empty(then_val):
+                continue
+            if str(then_val) not in {str(item) for item in cr.then_in}:
+                add(
+                    cr.then_field,
+                    cr.code,
+                    f"{cr.message}（{cr.then_field}={then_val!r}）",
+                    cr.severity,
+                    cr.hint,
+                )
+            continue
         if _is_empty(then_val):
             continue
         try:

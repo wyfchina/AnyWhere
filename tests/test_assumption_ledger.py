@@ -58,7 +58,14 @@ from engine.storage.repository import (
     save_business_assumption_set,
 )
 
-NEW_TABLES = ("business_assumption_sets", "business_assumptions", "aop_targets")
+NEW_TABLES = (
+    "business_assumption_sets",
+    "business_assumptions",
+    "aop_targets",
+    # 4.2-3：Q8-A 只增不改的两张独立表（候选站点取舍 / 运行口径参数）
+    "business_assumption_site_states",
+    "business_assumption_run_params",
+)
 NEW_ORM_TABLES = (*NEW_TABLES, "assumption_set_confirmations")
 
 
@@ -97,16 +104,27 @@ def _payload(**overrides: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------- 1 registry 登记
 
 
-def test_registry_registers_three_tables_and_enums() -> None:
-    """三张假设集表已登记且**未**混入首期批准表；枚举与计算层指标口径一致。"""
+def test_registry_registers_ledger_tables_and_enums() -> None:
+    """假设集五表已登记且**未**混入首期批准表；枚举与计算层指标口径一致。
+
+    4.2-3 显式登记的断言变更（原 ``test_registry_registers_three_tables_and_enums``）：
+    表集合由三张扩为五张、``ASSUMPTION_TYPES`` / ``ASSUMPTION_SCOPES`` 扩为 4.2-3 口径。
+    """
     assert set(registry.BUSINESS_ASSUMPTION_TABLE_NAMES) == set(NEW_TABLES)
     names = set(registry.list_table_names())
     assert set(NEW_TABLES) <= names
     assert not set(NEW_TABLES) & set(registry.APPROVED_TABLE_NAMES)
 
     assert registry.ASSUMPTION_SET_STATUSES == ("DRAFT", "ACTIVE", "ARCHIVED")
-    assert registry.ASSUMPTION_TYPES == ("RAW_MATERIAL_PRICE",)
-    assert registry.ASSUMPTION_SCOPES == ("GLOBAL", "BY_RAW_SKU")
+    assert registry.ASSUMPTION_TYPES == ("RAW_MATERIAL_PRICE", "DEMAND_CHANGE", "TARIFF_RATE")
+    assert registry.ASSUMPTION_SCOPES == ("GLOBAL", "BY_RAW_SKU", "BY_PERIOD")
+    assert registry.ASSUMPTION_OBJECTIVE_MODES == ("MIN_COST", "MAX_PROFIT")
+    # 类型 ↔ 作用域配对是唯一真相源，条件规则由它程序化派生
+    assert registry.ASSUMPTION_TYPE_SCOPES == {
+        "RAW_MATERIAL_PRICE": ("GLOBAL", "BY_RAW_SKU"),
+        "DEMAND_CHANGE": ("GLOBAL", "BY_PERIOD"),
+        "TARIFF_RATE": ("GLOBAL",),
+    }
     assert set(registry.AOP_METRICS) == {
         METRIC_REVENUE,
         METRIC_GROSS_PROFIT,
@@ -118,6 +136,47 @@ def test_registry_registers_three_tables_and_enums() -> None:
     meta = registry.describe_table_meta("aop_targets")
     rules = {rule["code"]: rule for rule in meta["conditional_rules"]}
     assert rules["E_CONDITIONAL"]["then_le"] == 1.0
+
+    # 4.2-3：类型 ↔ 作用域条件规则按 ASSUMPTION_TYPE_SCOPES 派生（每类型一条）
+    detail_meta = registry.describe_table_meta("business_assumptions")
+    scope_rules = {
+        rule["when_equals"]: rule["then_in"]
+        for rule in detail_meta["conditional_rules"]
+        if rule.get("when_field") == "assumption_type" and rule.get("then_field") == "scope"
+    }
+    assert scope_rules == {
+        assumption_type: list(scopes)
+        for assumption_type, scopes in registry.ASSUMPTION_TYPE_SCOPES.items()
+    }
+
+
+def test_new_ledger_tables_are_additive_and_registry_driven() -> None:
+    """两张新表只做 Q8-A 新增；站点三态枚举与 registry 的选址枚举同源。"""
+    site_rule = registry.get_table("business_assumption_site_states")
+    param_rule = registry.get_table("business_assumption_run_params")
+    assert [field.name for field in site_rule.fields] == [
+        "assumption_set_id",
+        "site_id",
+        "inclusion_type",
+        "initially_open",
+        "note",
+        "source",
+    ]
+    assert [field.name for field in param_rule.fields] == [
+        "assumption_set_id",
+        "wacc_annual_rate",
+        "objective_mode",
+        "note",
+        "source",
+    ]
+    inclusion = next(f for f in site_rule.fields if f.name == "inclusion_type")
+    assert inclusion.enum == registry.FACILITY_INCLUSION_TYPES
+    mode = next(f for f in param_rule.fields if f.name == "objective_mode")
+    assert mode.enum == registry.ASSUMPTION_OBJECTIVE_MODES
+    wacc = next(f for f in param_rule.fields if f.name == "wacc_annual_rate")
+    assert wacc.ge == 0.0 and wacc.required is False
+    # Q8-A：两张新表都是独立新表，不与首期批准表或既有表列发生任何交集
+    assert not {site_rule.name, param_rule.name} & set(registry.APPROVED_TABLE_NAMES)
 
 
 def test_normalize_applies_registry_defaults() -> None:
@@ -316,6 +375,93 @@ def test_persistence_round_trip_leaves_existing_tables_untouched(tmp_path: Path)
         frames["aop_targets"].to_dict(orient="records")
     )
     assert load_business_assumption_set(db_path, "P1", "BASE", "AS-404") is None
+
+
+def _full_payload() -> dict[str, Any]:
+    """4.2-3 全类型载荷（明细乘子 + 站点取舍 + 运行口径参数 + AOP 目标）。"""
+    payload = _payload()
+    payload["assumptions"] = [
+        *payload["assumptions"],
+        {
+            "assumption_set_id": "AS1",
+            "assumption_type": "DEMAND_CHANGE",
+            "scope": "GLOBAL",
+            "target_id": "*",
+            "multiplier": 1.2,
+        },
+        {
+            "assumption_set_id": "AS1",
+            "assumption_type": "TARIFF_RATE",
+            "scope": "GLOBAL",
+            "target_id": "*",
+            "multiplier": 1.05,
+        },
+    ]
+    payload["site_states"] = [
+        {
+            "assumption_set_id": "AS1",
+            "site_id": "DC_02",
+            "inclusion_type": "CONSIDER",
+            "initially_open": False,
+            "note": "二期候选",
+        }
+    ]
+    payload["run_params"] = [
+        {"assumption_set_id": "AS1", "wacc_annual_rate": 0.08, "objective_mode": "MAX_PROFIT"}
+    ]
+    return payload
+
+
+def test_persistence_round_trip_with_all_ledger_tables(tmp_path: Path) -> None:
+    """4.2-3 五表整集覆盖写 + 往返一致；既有表结构逐列不变（Q8-A 只增不改）。"""
+    db_path = tmp_path / "project.sqlite"
+    engine = init_project_db(db_path)
+    engine.dispose()
+    before = _schema_snapshot(db_path, exclude=NEW_ORM_TABLES)
+
+    frames, report = normalize_assumption_frames(_full_payload())
+    assert report.blocking is False
+    saved = save_business_assumption_set(db_path, "P1", "BASE", "AS1", frames=frames)
+    assert saved["assumptions"] == 4
+    assert saved["aop_targets"] == 2
+    assert saved["site_states"] == 1
+    assert saved["run_params"] == 1
+
+    after = _schema_snapshot(db_path, exclude=NEW_ORM_TABLES)
+    assert after == before
+
+    loaded = load_business_assumption_set(db_path, "P1", "BASE", "AS1")
+    assert loaded is not None
+    for table in NEW_TABLES:
+        assert loaded[table].to_dict(orient="records") == frames[table].to_dict(orient="records"), table
+
+    # 版本哈希覆盖全部五表：站点取舍变化 → 哈希变化（确认后改动会被 DATA_CHANGED 拦住）
+    hash_before = compute_assumption_set_hash(loaded)
+    changed = _full_payload()
+    changed["site_states"][0]["inclusion_type"] = "EXCLUDE"
+    changed_frames, _ = normalize_assumption_frames(changed)
+    assert compute_assumption_set_hash(changed_frames) != hash_before
+
+
+def test_normalize_blocks_on_type_scope_mismatch() -> None:
+    """类型 ↔ 作用域错配由 registry 条件规则在确认前拦下（门禁侧 fail-closed）。"""
+    frames, report = normalize_assumption_frames(
+        _payload(
+            assumptions=[
+                {
+                    "assumption_set_id": "AS1",
+                    "assumption_type": "TARIFF_RATE",
+                    "scope": "BY_RAW_SKU",
+                    "target_id": "RM-01",
+                    "multiplier": 1.1,
+                }
+            ]
+        )
+    )
+    assert report.blocking is True
+    assert any(
+        issue.severity == registry.ERROR and issue.field == "scope" for issue in report.issues
+    )
 
 
 def test_save_rejects_scope_mismatch(tmp_path: Path) -> None:

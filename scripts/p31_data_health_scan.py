@@ -102,6 +102,21 @@ def check_conditional_rules(table: str, df: pd.DataFrame, source: str) -> list[d
             then_val = row.get(cr.then_field)
             if _is_empty(then_val):
                 continue
+            if cr.then_in is not None:
+                # 4.2-3：取值集合约束（与 engine.validation_service 同一口径）
+                if str(then_val) not in {str(item) for item in cr.then_in}:
+                    out.append(
+                        {
+                            "source": source,
+                            "table": table,
+                            "row_index": int(row_index) if isinstance(row_index, int) else str(row_index),
+                            "key": _row_key(table, row),
+                            "field": cr.then_field,
+                            "value": str(then_val),
+                            "rule": f"{cr.when_field}={cr.when_equals} 时 {cr.then_field} ∈ {list(cr.then_in)}",
+                        }
+                    )
+                continue
             num = _to_float(then_val)
             if num is None:
                 continue

@@ -300,8 +300,13 @@ class AnyloHeadlessClient:
         webhook_url: str | None = None,
         case_id: str | None = None,
         no_tables: Mapping[str, Any] | None = None,
+        assumption_ledger: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """单次 NO 求解（默认 ``sync=True`` 阻塞等待并返回完整结果）。"""
+        """单次 NO 求解（默认 ``sync=True`` 阻塞等待并返回完整结果）。
+
+        4.2-3：``assumption_ledger`` 为可选内联假设台账（无状态沙盘，不要求入库确认；
+        结果显式标注 ``assumption_set_confirmed = false``）。
+        """
         body, content = _split_case_input(tables=tables, case_path=case_path)
         scalars: dict[str, Any] = {
             "level": level,
@@ -310,6 +315,8 @@ class AnyloHeadlessClient:
         }
         if config is not None:
             scalars["config"] = dict(config)
+        if assumption_ledger is not None:
+            scalars["assumption_ledger"] = dict(assumption_ledger)
         if timeout_seconds is not None:
             scalars["timeout_seconds"] = timeout_seconds
         if max_threads is not None:
@@ -462,6 +469,24 @@ class AnyloHeadlessClient:
         """无状态沙盘校验假设集载荷（统一 registry 校验 + 版本哈希；不写库、不要求确认）。"""
         return self._json(
             self._request("POST", "/assumptions/validate", json_body=dict(payload))
+        )
+
+    def compile_assumption_set(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """4.2-3 无状态台账编译预览（内联台账 → overlay / config + 逐条留痕；零 DB、零求解）。"""
+        return self._json(
+            self._request("POST", "/assumptions/compile", json_body=dict(payload))
+        )
+
+    def get_tradeoff_presets(
+        self, params: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """4.2-3 三向经营权衡预设；给出 ``params`` 时物化数值槽位（缺参 ``422``）。"""
+        return self._json(
+            self._request(
+                "POST",
+                "/assumptions/tradeoff-presets",
+                json_body={} if params is None else {"params": dict(params)},
+            )
         )
 
     def put_assumption_set(

@@ -821,6 +821,7 @@ def test_existing_api_routes_untouched(api: _Api) -> None:
         f"{HEADLESS_PREFIX}/jobs/{{job_id}}/cancel",
         f"{HEADLESS_PREFIX}/jobs/{{job_id}}/manifest",
         f"{HEADLESS_PREFIX}/jobs/{{job_id}}/result",
+        f"{HEADLESS_PREFIX}/des/stress-test",  # 3.3 新增：DES 多 Replication 压测端点
     }
     assert all(path.startswith(HEADLESS_PREFIX) for path in headless_paths)
 

@@ -43,6 +43,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from sqlalchemy.exc import OperationalError
 
@@ -520,6 +521,36 @@ def run_des_stress_job(request: Mapping[str, Any], job_dir: Path) -> dict[str, A
 
     result = run_des_experiment(bundle, config=config, run_id=str(request.get("job_id") or ""))
 
+    otif_values = [float(item.get("otif_ratio") or 0.0) for item in result.replications_summary]
+    ttr_values = [float(item.get("alx_ttr_days") or 0.0) for item in result.replications_summary]
+    triggered_ttr = [
+        float(item.get("alx_ttr_days") or 0.0)
+        for item in result.replications_summary
+        if int(item.get("events_triggered_count") or 0) > 0
+    ]
+    otif_band = (
+        {
+            "mean": round(float(np.mean(otif_values)), 4),
+            "p10": round(float(np.percentile(otif_values, 10)), 4),
+            "p50": round(float(np.percentile(otif_values, 50)), 4),
+            "p90": round(float(np.percentile(otif_values, 90)), 4),
+        }
+        if otif_values
+        else None
+    )
+    ttr_band = (
+        {
+            "mean_days": round(float(np.mean(ttr_values)), 3),
+            "p50_days": round(float(np.percentile(ttr_values, 50)), 3),
+            "p90_days": round(float(np.percentile(ttr_values, 90)), 3),
+            "max_days": round(float(np.max(ttr_values)), 3),
+            "triggered_mean_days": round(float(np.mean(triggered_ttr)), 3) if triggered_ttr else 0.0,
+            "trigger_rate": round(len(triggered_ttr) / max(1, len(ttr_values)), 4),
+        }
+        if ttr_values
+        else None
+    )
+
     summary = {
         "run_id": str(result.run_id),
         "scenario_id": str(result.scenario_id),
@@ -547,6 +578,8 @@ def run_des_stress_job(request: Mapping[str, Any], job_dir: Path) -> dict[str, A
         "base_seed": int(config.base_seed),
         "parallel_mode": str(config.parallel_mode),
         "max_workers": int(config.max_workers),
+        "otif_band": otif_band,
+        "ttr_band": ttr_band,
     }
     payload.update(
         {

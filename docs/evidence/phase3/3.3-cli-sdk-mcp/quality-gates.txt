@@ -1,0 +1,6 @@
+kernel_py_total_lines=250
+kernel_py_limit=400
+project_sqlite_sha256=57005a9906e52374f50d37458dd9382b3cf1693638fcfb1c2910c604fa633bf4
+project_sqlite_bytes=35422208
+git_branch=feat/phase3-headless-server
+git_head_before_3_3_commit=519d897

@@ -15,6 +15,8 @@
 3.2 挂 ``/api/v1/headless/*`` OpenAPI 路由，3.3 提供 CLI / SDK / MCP Server。
 """
 
+from typing import Any
+
 from engine.headless.auth import (
     ANYLO_API_TOKENS_ENV,
     LOOPBACK_HOSTS,
@@ -96,4 +98,29 @@ __all__ = [
     "verify_deterministic_rerun",
     "write_manifest",
     "write_no_tables",
+    # 3.3 SDK（惰性导出：避免 worker 子进程启动时加载 httpx / pandas）
+    "AnyloAuthError",
+    "AnyloError",
+    "AnyloGateBlockedError",
+    "AnyloHeadlessClient",
+    "AnyloJobFailedError",
 ]
+
+#: 3.3 SDK 符号 → 所属模块（惰性加载）
+_SDK_EXPORTS = {
+    "AnyloAuthError": "engine.headless.client",
+    "AnyloError": "engine.headless.client",
+    "AnyloGateBlockedError": "engine.headless.client",
+    "AnyloHeadlessClient": "engine.headless.client",
+    "AnyloJobFailedError": "engine.headless.client",
+}
+
+
+def __getattr__(name: str) -> Any:
+    """按需加载 3.3 SDK 符号（``from engine.headless import AnyloHeadlessClient``）。"""
+    module_name = _SDK_EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+
+    return getattr(importlib.import_module(module_name), name)

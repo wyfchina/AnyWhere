@@ -1,9 +1,11 @@
-"""Phase 3 / 3.2：版本化 Headless OpenAPI（``/api/v1/headless/*``）。
+"""Phase 3 / 3.2：版本化 Headless OpenAPI（``/api/v1/headless/*``），3.3 增补 DES 压测端点。
 
 把 3.1 的 :class:`engine.headless.coordinator.HeadlessJobCoordinator`、
 ``run_manifest.json`` 与 :class:`engine.headless.auth.ApiTokenPolicy` 暴露为企业级无头 REST API。
-**不改动既有 ``/api/*`` 路由**（本路由挂在 ``/api`` 下的 ``/v1/headless`` 前缀），
-也**不提前做 3.3 的 CLI / SDK / MCP**。
+**不改动既有 ``/api/*`` 路由**（本路由挂在 ``/api`` 下的 ``/v1/headless`` 前缀）。
+3.3 的 CLI（``engine.headless.cli``）/ SDK（``engine.headless.client``）/ MCP Server
+（``engine.headless.mcp_server``）复用本模块的同一套硬门禁实现（``_prepare_job_input`` /
+``_build_batch_requests`` 等），不另立口径、不提供绕过路径。
 
 口径要点：
 
@@ -31,6 +33,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
+from engine.des.contracts import DesConfig
 from engine.headless.auth import ApiTokenPolicy, AuthDecision
 from engine.headless.coordinator import HeadlessJobCoordinator
 from engine.headless.inputs import (
@@ -342,6 +345,37 @@ def _enforce_zero_error(report: Any) -> None:
         )
 
 
+def _prepare_job_input(
+    payload: Mapping[str, Any],
+    zip_bytes: bytes | None,
+    cfg: AppConfig,
+    *,
+    project_id: str = "",
+    scenario_id: str = "",
+) -> dict[str, Any]:
+    """装配任务输入规格（CLI / MCP 复用同一套硬门禁，零绕过）。
+
+    * 有状态（同时给出 ``project_id`` 与 ``scenario_id``）：先过 P3.3 运行硬门禁；
+    * 无状态：物化案例 → 规范校验 → 零 ``ERROR`` 硬门禁。
+    """
+    if project_id or scenario_id:
+        if not project_id or not scenario_id:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "BAD_REQUEST", "message": "有状态模式需同时提供 project_id 与 scenario_id"},
+            )
+        enforce_run_gate(cfg, project_id, scenario_id)
+        return {
+            "db_path": str(cfg.project_db),
+            "project_id": project_id,
+            "scenario_id": scenario_id,
+        }
+    work_dir = _new_input_dir(cfg)
+    input_spec, report = _load_and_validate(payload, zip_bytes, work_dir)
+    _enforce_zero_error(report)
+    return input_spec
+
+
 def _resolve_level(payload: Mapping[str, Any]) -> str:
     level = str(payload.get("level") or "L0").upper()
     if level not in NO_LEVELS:
@@ -532,6 +566,39 @@ def _expand_variants(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
     return variants
 
 
+def _build_batch_requests(
+    cfg: AppConfig,
+    payload: Mapping[str, Any],
+    *,
+    project_id: str,
+    scenario_id: str,
+    level: str,
+    variants: list[dict[str, Any]],
+    include_paths: bool,
+) -> list[dict[str, Any]]:
+    """展开变体并生成子任务请求列表（CLI 批跑复用，与端点口径一致）。"""
+    base_config = _config_overrides(payload)
+    requests: list[dict[str, Any]] = []
+    for variant in variants:
+        merged_config = dict(base_config)
+        merged_config.update(dict(variant.get("config") or {}))
+        requests.append(
+            {
+                "job_type": "NO_SOLVE",
+                "level": level,
+                "input": {
+                    "db_path": str(cfg.project_db),
+                    "project_id": project_id,
+                    "scenario_id": scenario_id,
+                },
+                "config": merged_config,
+                "variant": {key: value for key, value in variant.items() if key != "config"},
+                "include_paths": include_paths,
+            }
+        )
+    return requests
+
+
 @router.post("/batches")
 async def create_batch(
     request: Request,
@@ -556,29 +623,19 @@ async def create_batch(
     # P3.3 运行硬门禁：ERROR / csv_sync_pending / 未确认 / DATA_CHANGED 一律 409/422 拒绝
     enforce_run_gate(cfg, project_id, scenario_id)
 
-    base_config = _config_overrides(payload)
     timeout_seconds = payload.get("timeout_seconds")
     max_threads = payload.get("max_threads")
     include_paths = _as_bool(payload.get("include_paths"))
 
-    requests: list[dict[str, Any]] = []
-    for variant in variants:
-        merged_config = dict(base_config)
-        merged_config.update(dict(variant.get("config") or {}))
-        requests.append(
-            {
-                "job_type": "NO_SOLVE",
-                "level": level,
-                "input": {
-                    "db_path": str(cfg.project_db),
-                    "project_id": project_id,
-                    "scenario_id": scenario_id,
-                },
-                "config": merged_config,
-                "variant": {key: value for key, value in variant.items() if key != "config"},
-                "include_paths": include_paths,
-            }
-        )
+    requests = _build_batch_requests(
+        cfg,
+        payload,
+        project_id=project_id,
+        scenario_id=scenario_id,
+        level=level,
+        variants=variants,
+        include_paths=include_paths,
+    )
 
     batch = coordinator.submit_batch(
         requests,
@@ -822,3 +879,111 @@ def get_result(
             detail={"error": "RESULT_NOT_READY", "status": row["status"], "job_id": job_id},
         )
     return _result_response(row, include_tables=include_tables)
+
+
+# ---------------------------------------------------------------------------
+# 3.3：DES 多 Replication 随机压测
+# ---------------------------------------------------------------------------
+
+
+def _des_config_overrides(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """装配 ``DesConfig`` 覆盖（``des_config`` + 顶层 ``replications`` / ``seed``），提前 fail-closed。"""
+    raw = payload.get("des_config")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "CONFIG_INVALID", "message": f"des_config 不是合法 JSON：{exc}"},
+            ) from exc
+    if raw is not None and not isinstance(raw, Mapping):
+        raise HTTPException(
+            status_code=422, detail={"error": "CONFIG_INVALID", "message": "des_config 必须是对象"}
+        )
+    overrides = dict(raw or {})
+    if payload.get("replications") is not None:
+        try:
+            overrides["n_replications"] = int(payload["replications"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "CONFIG_INVALID", "message": f"replications 必须是整数：{exc}"},
+            ) from exc
+    if payload.get("seed") is not None:
+        try:
+            overrides["base_seed"] = int(payload["seed"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "CONFIG_INVALID", "message": f"seed 必须是整数：{exc}"},
+            ) from exc
+    try:
+        DesConfig(**overrides)
+    except Exception as exc:  # noqa: BLE001 - 非法参数一律 422（与 worker 侧口径一致）
+        raise HTTPException(
+            status_code=422, detail={"error": "CONFIG_INVALID", "message": f"DesConfig 构造失败：{exc}"}
+        ) from exc
+    return overrides
+
+
+@router.post("/des/stress-test")
+async def des_stress_test(
+    request: Request,
+    cfg: AppConfig = Depends(get_app_config),
+    coordinator: HeadlessJobCoordinator = Depends(get_coordinator),
+    notifier: WebhookNotifier | None = Depends(get_notifier),
+) -> Any:
+    """DES 多 Replication 随机压测：有状态（运行硬门禁）或无状态（零 ERROR 硬门禁）。
+
+    产出 OTIF P10/P50/P90 置信带、TTR 分布与 ``run_manifest.json``；默认异步 ``202``，
+    ``sync=true`` 阻塞等待并返回完整结果（任务非 ``SUCCEEDED`` → ``409``）。
+    """
+    payload, zip_bytes = await _read_input(request)
+    webhook_url = _resolve_webhook(payload)
+    idempotency_key = _idempotency_key(request, payload)
+    sync = _as_bool(payload.get("sync"))
+    timeout_seconds = payload.get("timeout_seconds")
+    max_threads = payload.get("max_threads")
+    des_config = _des_config_overrides(payload)
+
+    project_id = str(payload.get("project_id") or "")
+    scenario_id = str(payload.get("scenario_id") or "")
+    input_spec = _prepare_job_input(
+        payload, zip_bytes, cfg, project_id=project_id, scenario_id=scenario_id
+    )
+
+    job_request: dict[str, Any] = {
+        "job_type": "DES_STRESS",
+        "input": input_spec,
+        "des_config": des_config,
+    }
+    row = coordinator.submit_job(
+        job_request,
+        job_type="DES_STRESS",
+        idempotency_key=idempotency_key,
+        timeout_seconds=None if timeout_seconds is None else float(timeout_seconds),
+        max_threads=None if max_threads is None else int(max_threads),
+    )
+    job_id = str(row["job_id"])
+    if row.get("created"):
+        _register_webhook(notifier, job_id, webhook_url)
+
+    if not sync:
+        return JSONResponse(
+            status_code=202,
+            content={
+                "job_id": job_id,
+                "status": row["status"],
+                "created": bool(row.get("created")),
+                "idempotency_key": idempotency_key,
+                "links": _job_links(job_id),
+            },
+        )
+
+    wait_seconds = float(timeout_seconds) + 60.0 if timeout_seconds else 3600.0
+    final = coordinator.wait_for(job_id, timeout_seconds=wait_seconds)
+    body = _result_response(final, include_tables=False)
+    if str(final["status"]) != "SUCCEEDED":
+        return JSONResponse(status_code=409, content={"error": f"JOB_{final['status']}", **body})
+    return body

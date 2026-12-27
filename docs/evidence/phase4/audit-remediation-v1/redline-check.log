@@ -1,0 +1,37 @@
+=== 红线复核 2026-12-27 12:14:32 ===
+--- branch/head ---
+fix/audit-remediation-v1
+e3d5577b3fe384c3af3a515a648df7537f516547
+--- output/project.sqlite ---
+sha256=57005A9906E52374F50D37458DD9382B3CF1693638FCFB1C2910C604FA633BF4
+bytes=35422208
+expected=57005A9906E52374F50D37458DD9382B3CF1693638FCFB1C2910C604FA633BF4 / 35422208
+--- kernel.py ---
+lines=225
+git diff kernel:
+
+--- cases/ 改动 ---
+
+(空=无改动)
+--- MCP 只读自检 ---
+TOOL_COUNT=6
+TOOLS={'name': 'diagnose_infeasibility', 'title': '诊断不可行冲突', 'description': '对不可行案例返回结构化中文 IIS（极小冲突子系统）定位与调整建议：冲突约束（含类别 / 期 / 站点 / SKU / 中文描述 / 建议动作）、变量界限与备注；案例可行时如实返回可行结论与目标值。只计算：不修改工程库主数据。', 'inputSchema': {'type': 'object', 'properties': {'case_path': {'type': 'string', 'minLength': 1, 'description': '案例目录或 .zip 案例包的绝对路径（保留 case.yaml 计划期口径与 scenarios 覆盖）'}, 'level': {'type': 'string', 'enum': ['L0', 'L1', 'L2', 'L3'], 'default': 'L0'}, 'config': {'type': 'object', 'description': 'NO 配置覆盖（如强制全额履约以复现不可行）', 'additionalProperties': True}}, 'required': ['case_path'], 'additionalProperties': False}},{'name': 'evaluate_financial_gap', 'title': '评估 AOP 缺口与权衡卡', 'description': '对 1..N 套已解方案评估 AOP 缺口，输出缺口瀑布与权衡卡（经营状态 / gap_publishable / 行动建议）。只计算：不修改工程库主数据，也不改写 NoPlanResult.kpi_publishable。给出 assumption_set_id 时走有状态门禁（版本哈希 + 确认状态，未确认 / 确认后被改即阻断）；缺省为无状态沙盘，输出标注 assumption_set_confirmed = false。', 'inputSchema': {'type': 'object', 'properties': {'payload': {'type': 'object', 'minProperties': 1, 'description': '缺口评估入参：plans（方案财务口径列表）+ 可选 baseline_plan_id / on_track_tolerance / at_risk_tolerance；无状态模式还需带假设集载荷（含 aop_targets）', 'additionalProperties': True}, 'project_id': {'type': 'string', 'description': '有状态模式：工程 ID'}, 'scenario_id': {'type': 'string', 'description': '有状态模式：情景 ID'}, 'assumption_set_id': {'type': 'string', 'description': '有状态模式：假设集 ID'}}, 'required': ['payload'], 'additionalProperties': False}},{'name': 'run_no_scenario', 'title': '执行 NO 情景优化', 'description': '执行 NO-L0~L3 网络优化（网络设计 / 计划），返回目标分解（cost_breakdown）、服务水平、全路径 4 视图行数摘要、kpi_publishable 与 run_manifest 摘要。只计算：不修改工程库主数据。', 'inputSchema': {'type': 'object', 'properties': {'case_path': {'type': 'string', 'minLength': 1, 'description': '案例目录或 .zip 案例包的绝对路径（保留 case.yaml 计划期口径与 scenarios 覆盖）'}, 'level': {'type': 'string', 'enum': ['L0', 'L1', 'L2', 'L3'], 'default': 'L0', 'description': 'NO 层级：L0 战略网络 / L1 计划 / L2 排程 / L3 详细'}, 'include_paths': {'type': 'boolean', 'default': False, 'description': '是否重建并输出全路径 4 视图（path_detail / gross_margin / product_profitability / destination_profitability）'}, 'config': {'type': 'object', 'description': 'NO 配置覆盖（如 period_days / num_periods / time_limit_seconds / solver_preference）', 'additionalProperties': True}}, 'required': ['case_path'], 'additionalProperties': False}},{'name': 'stress_test_des', 'title': 'DES 随机压测', 'description': '执行 DES 多 Replication 离散事件随机压测，返回 OTIF P10/P50/P90 置信带、TTR（恢复时间）分布与 run_manifest 摘要。只计算：不修改工程库主数据。', 'inputSchema': {'type': 'object', 'properties': {'case_path': {'type': 'string', 'minLength': 1, 'description': '案例目录或 .zip 案例包的绝对路径（保留 case.yaml 计划期口径与 scenarios 覆盖）'}, 'replications': {'type': 'integer', 'minimum': 1, 'maximum': 200, 'description': '复制次数（默认 DesConfig 的 10）'}, 'seed': {'type': 'integer', 'description': '基础随机种子（默认 42）'}, 'des_config': {'type': 'object', 'description': 'DesConfig 覆盖（如 enable_disruptions / record_traces / parallel_mode / max_workers）', 'additionalProperties': True}}, 'required': ['case_path'], 'additionalProperties': False}},{'name': 'validate_assumption_set', 'title': '校验商业假设集', 'description': '按 schema_registry 统一规则校验商业假设集载荷（假设集头 / 假设明细 / AOP 目标），返回单元格级 ValidationReport 与确定性版本哈希。只读：不写工程库、不要求确认，输出显式标注 assumption_set_confirmed = false。', 'inputSchema': {'type': 'object', 'properties': {'payload': {'type': 'object', 'minProperties': 1, 'description': '假设集载荷：assumption_set / assumptions / aop_targets（记录列表）', 'additionalProperties': True}}, 'required': ['payload'], 'additionalProperties': False}},{'name': 'validate_network', 'title': '校验网络案例', 'description': '校验 Anylo 案例 / 案例包（网络与主数据规范），返回结构化 ValidationReport（单元格级 table / row_id / field / severity / code / message / hint）。只读：不写入工程库、不执行求解；存在任一 ERROR 时返回阻断报告。', 'inputSchema': {'type': 'object', 'properties': {'case_path': {'type': 'string', 'minLength': 1, 'description': '案例目录或 .zip 案例包的绝对路径（保留 case.yaml 计划期口径与 scenarios 覆盖）'}, 'case_id': {'type': 'string', 'description': '可选：覆盖案例 ID'}}, 'required': ['case_path'], 'additionalProperties': False}}
+ASSERT_READ_ONLY=PASS
+=== 收尾复核 2026-12-27 12:57:16 ===
+BRANCH=
+fix/audit-remediation-v1
+HEAD=
+e3d5577b3fe384c3af3a515a648df7537f516547
+SQLITE_SHA256=
+57005A9906E52374F50D37458DD9382B3CF1693638FCFB1C2910C604FA633BF4
+SQLITE_BYTES=
+35422208
+KERNEL_TOTAL_LINES=
+250
+KERNEL_NONEMPTY_LINES=
+225
+KERNEL_DIFF_EMPTY=
+True
+CASES_STATUS_EMPTY=
+True
+UNCOMMITTED=yes (未提交、未推送、未合入 main)

@@ -1,0 +1,211 @@
+........................................................................ [  8%]
+........................................................................ [ 17%]
+........................................................................ [ 25%]
+........................................................................ [ 34%]
+...................F.................................................... [ 43%]
+....................................................F................... [ 51%]
+........................................................................ [ 60%]
+........................................................................ [ 68%]
+........................................................................ [ 77%]
+........................................................................ [ 86%]
+........................................................................ [ 94%]
+...........................................                              [100%]
+================================== FAILURES ===================================
+__________ test_ledger_drives_batches_and_leaves_version_hash_trail ___________
+
+api = _Api(client=<starlette.testclient.TestClient object at 0x00000284608B6300>, app=<fastapi.applications.FastAPI object a...dinator object at 0x000002845EFE5760>, notifier=<engine.headless.webhook.WebhookNotifier object at 0x000002846364D880>)
+
+    def test_ledger_drives_batches_and_leaves_version_hash_trail(api: _Api) -> None:
+        """台账真实驱动 ``/batches``：目标值随台账变化，``result.json`` 带版本哈希与逐条留痕。"""
+        scope = {"project_id": api.project_id, "scenario_id": api.scenario_id}
+        base_body = {
+            **scope,
+            "level": "L0",
+            "config": _SOLVE_CONFIG,
+            "include_paths": False,
+        }
+    
+        baseline = api.client.post(
+            f"{HEADLESS_PREFIX}/batches", json={**base_body, "variants": [{"variant_id": "base"}]}
+        )
+        assert baseline.status_code == 202, baseline.text
+        baseline_job = _wait_job_terminal(api.client, str(baseline.json()["jobs"][0]))
+>       assert baseline_job["status"] == "SUCCEEDED", baseline_job
+E       AssertionError: {'artifact_dir': 'C:\\Users\\吴一帆\\AppData\\Local\\Temp\\pytest-of-吴一帆\\pytest-1744\\test_ledger_drives_batches_and0\\r...'batch_id': 'BATCH_a3434f1e57074dd5', 'created_at': '2026-12-27T03:49:08.186155', 'error_code': 'REQUEST_MISSING', ...}
+E       assert 'FAILED' == 'SUCCEEDED'
+E         
+E         - SUCCEEDED
+E         + FAILED
+
+tests\test_headless_api.py:1493: AssertionError
+______________________ test_web_api_zero_case_hardcoding ______________________
+
+    def test_web_api_zero_case_hardcoding() -> None:
+        forbidden = (
+            "PLT_SZ",
+            "PLT_TJ",
+            "DC_SH",
+            "DC_BJ",
+            "DC_WH",
+            "CUST_SH",
+            "LINE_SZ_1",
+            "SKU_A1",
+            "RM_01",
+            "SUP_01",
+            "sandbox_24w",
+        )
+        api_dir = ROOT / "web" / "api"
+        hits: list[str] = []
+        for py_file in api_dir.rglob("*.py"):
+            text = py_file.read_text(encoding="utf-8")
+            for tok in forbidden:
+                if tok in text:
+                    hits.append(f"{py_file.relative_to(ROOT)} -> {tok}")
+    
+        ui_src = ROOT / "web" / "ui" / "src"
+        if ui_src.is_dir():
+            for ext in ("*.ts", "*.tsx", "*.css"):
+                for ui_file in ui_src.rglob(ext):
+                    text = ui_file.read_text(encoding="utf-8")
+                    for tok in forbidden:
+                        if tok in text:
+                            hits.append(f"{ui_file.relative_to(ROOT)} -> {tok}")
+>       assert not hits, f"web 存在案例硬编码违例: {hits}"
+E       AssertionError: web 存在案例硬编码违例: ['web\\ui\\src\\components\\executive\\executiveLabels.ts -> RM_01']
+E       assert not ['web\\ui\\src\\components\\executive\\executiveLabels.ts -> RM_01']
+
+tests\test_m41_api.py:358: AssertionError
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+tests/test_contracts.py: 1 warning
+tests/test_des_benchmarks.py: 149 warnings
+tests/test_des_engine.py: 61 warnings
+tests/test_engine_decoupling.py: 7 warnings
+tests/test_graph_edges_universality.py: 2 warnings
+tests/test_m21_storage_lmo_sqlite.py: 68 warnings
+tests/test_m23_orchestrator.py: 5 warnings
+tests/test_m33_calibration.py: 5 warnings
+tests/test_m41_api.py: 143 warnings
+tests/test_m_s1_sop_18m.py: 2 warnings
+tests/test_m_s2_sop_alx_calibration.py: 3 warnings
+tests/test_p3c3_alx_export_policy.py: 7 warnings
+tests/test_pure_distribution_pipelines.py: 2 warnings
+  C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\openpyxl\styles\stylesheet.py:237: UserWarning: Workbook contains no default style, apply openpyxl's default
+    warn("Workbook contains no default style, apply openpyxl's default")
+
+tests/test_des_engine.py::test_des_3node_exact_hand_verified_conservation
+  C:\AI\Anylo\tests\test_des_engine.py:195: DeprecationWarning: 案例 mini_1798343139813423300 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_des_engine.py::test_des_replenishment_policies_and_periodic_review
+  C:\AI\Anylo\tests\test_des_engine.py:195: DeprecationWarning: 案例 mini_1798343139965090100 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_des_engine.py::test_des_sourcing_policies_and_disruption_failover
+  C:\AI\Anylo\tests\test_des_engine.py:195: DeprecationWarning: 案例 mini_1798343140119479200 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_des_engine.py::test_des_production_policies_and_batch_rounding
+  C:\AI\Anylo\tests\test_des_engine.py:195: DeprecationWarning: 案例 mini_1798343140306518400 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_des_engine.py::test_des_no_split_orders_and_ftl_consolidation
+  C:\AI\Anylo\tests\test_des_engine.py:195: DeprecationWarning: 案例 mini_1798343140442713700 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_des_engine.py::test_des_no_split_orders_and_ftl_consolidation
+  C:\AI\Anylo\tests\test_des_engine.py:195: DeprecationWarning: 案例 mini_1798343140547955000 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_engine_decoupling.py::test_universal_exporter_works_on_heterogeneous_case
+  C:\AI\Anylo\tests\test_engine_decoupling.py:171: DeprecationWarning: 案例 hetero_case 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(case_dir, "shock")
+
+tests/test_headless_sdk.py::test_sdk_validate_ok_and_gate_blocked
+  C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\websockets\legacy\__init__.py:6: DeprecationWarning: websockets.legacy is deprecated; see https://websockets.readthedocs.io/en/stable/howto/upgrade.html for upgrade instructions
+    warnings.warn(  # deprecated in 14.0 - 2024-11-09
+
+tests/test_headless_sdk.py::test_sdk_validate_ok_and_gate_blocked
+  C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\uvicorn\protocols\websockets\websockets_impl.py:17: DeprecationWarning: websockets.server.WebSocketServerProtocol is deprecated
+    from websockets.server import WebSocketServerProtocol
+
+tests/test_m22_shopfloor_solvers.py::test_python_shopfloor_adapter_determinism_and_mechanisms
+  C:\AI\Anylo\tests\test_m22_shopfloor_solvers.py:158: DeprecationWarning: 案例 lmo_hetero 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(cdir, "shock")
+
+tests/test_m22_shopfloor_solvers.py::test_interplant_fast_and_vrp_milk_run_with_dock_queue
+  C:\AI\Anylo\tests\test_m22_shopfloor_solvers.py:184: DeprecationWarning: 案例 lmo_hetero 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(cdir, "shock")
+
+tests/test_m23_orchestrator.py::test_fast_loop_convergence_and_db_persistence
+  C:\AI\Anylo\tests\test_m23_orchestrator.py:115: DeprecationWarning: 案例 hetero_m23 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    h_bundle = load_case_scenario(h_dir, "baseline")
+
+tests/test_m_s1_sop_18m.py::test_hetero_sop_strategies_conflict_and_hybrid_granularity
+  C:\AI\Anylo\tests\test_m_s1_sop_18m.py:170: DeprecationWarning: 案例 sop_hetero 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(cdir, "baseline")
+
+tests/test_m_s1_sop_18m.py::test_alx_no_and_gfa_exporters_ooxml_and_no_template_leak
+  C:\AI\Anylo\tests\test_m_s1_sop_18m.py:218: DeprecationWarning: 案例 sop_hetero 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(cdir, "baseline")
+
+tests/test_m_s2_sop_alx_calibration.py::test_representative_week_calibration_propagation
+  C:\AI\Anylo\tests\test_m_s2_sop_alx_calibration.py:62: DeprecationWarning: 案例 sop_hetero 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(cdir, "baseline")
+
+tests/test_m_s2_sop_alx_calibration.py::test_monthly_snapshot_rolling_sop
+  C:\AI\Anylo\tests\test_m_s2_sop_alx_calibration.py:90: DeprecationWarning: 案例 sop_hetero 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(cdir, "baseline")
+
+tests/test_m_s4_erp_tactical_loop.py::test_sql_and_file_erp_connectors_plus_circuit_breaker
+  C:\AI\Anylo\tests\test_m_s4_erp_tactical_loop.py:40: DeprecationWarning: 案例 sop_hetero 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    bundle = load_case_scenario(cdir, "baseline")
+
+tests/test_m_s4_erp_tactical_loop.py::test_frozen_zone_anti_churn_and_infeasible_chinese_diagnostics
+  C:\AI\Anylo\tests\test_m_s4_erp_tactical_loop.py:186: DeprecationWarning: 案例 sop_hetero 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    h_bundle = load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_legacy_invariance_plan_none_equals_empty_plan
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1798344567264512800 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_safety_stock_carrying_cost_basis_a_and_split
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1798344567407557500 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_dos_zero_demand_pair_skipped_and_annotated
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1798344567492465100 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_independent_batch_takes_effect_in_engine
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1798344567571385700 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_explicit_periodic_review_blocks_event_driven_replenishment
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1798344567635089300 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_target_below_reorder_point_is_clamped_and_recorded
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1798344567704735600 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+tests/test_p3c3_policy_engine.py::test_three_replenishment_rules_and_mixed_plan_conserve
+  C:\AI\Anylo\tests\test_p3c3_policy_engine.py:192: DeprecationWarning: 案例 mini_1798344567760920600 尚未迁移至纯图边表 (supply_edges.csv / manufacturing_edges.csv / distribution_edges.csv)，已按旧格式严格无兜底模式在内存中转换为图边（兼容路径将在后续版本移除）。
+    return load_case_scenario(cdir, "baseline")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_headless_api.py::test_ledger_drives_batches_and_leaves_version_hash_trail
+FAILED tests/test_m41_api.py::test_web_api_zero_case_hardcoding - AssertionEr...
+2 failed, 833 passed, 486 warnings in 6636.53s (1:50:36)

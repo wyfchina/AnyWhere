@@ -147,7 +147,7 @@ from engine.no.postprocess.job_financials import (
     build_gap_inputs_from_jobs,
     plan_financials_payload,
 )
-from engine.routing import GfaConfig, run_greenfield_analysis
+from engine.routing import GfaConfig, RoutingProviderUnavailableError, run_greenfield_analysis
 from engine.run_gate import evaluate_run_gate
 from engine.scenario_loader import load_case_scenario
 from engine.storage.repository import (
@@ -1865,7 +1865,20 @@ def gfa_apply_body(
         graphhopper_url=payload.get("graphhopper_url"),
         osrm_url=payload.get("osrm_url"),
     )
-    result = run_greenfield_analysis(bundle, config=gfa_cfg, routing_service=routing_service)
+    try:
+        result = run_greenfield_analysis(bundle, config=gfa_cfg, routing_service=routing_service)
+    except RoutingProviderUnavailableError as exc:
+        # 用户显式指定真实路网（如 routing_mode="graphhopper"）但服务不可达：
+        # fail-closed 返回 503，绝不以球面近似（haversine）返回 200 并写库
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "ROUTING_PROVIDER_UNAVAILABLE",
+                "message": str(exc),
+                "provider": exc.provider,
+                "reason": exc.reason,
+            },
+        ) from exc
 
     try:
         plan = build_gfa_apply_plan(

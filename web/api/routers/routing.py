@@ -14,6 +14,7 @@ from engine.routing import (
     OsrmProvider,
     RoutingBackendName,
     RoutingProfile,
+    RoutingProviderUnavailableError,
     run_gfa_k_sweep,
     run_greenfield_analysis,
 )
@@ -117,7 +118,19 @@ def compute_and_optionally_apply_od_matrix(
     site_to_i = {sid: i for i, sid in enumerate(uniq_sites)}
     site_coords = [coords_by_site[sid] for sid in uniq_sites]
 
-    mat = rsvc.get_matrix(site_coords, site_coords, profile=req.profile, mode=req.routing_mode)
+    try:
+        mat = rsvc.get_matrix(site_coords, site_coords, profile=req.profile, mode=req.routing_mode)
+    except RoutingProviderUnavailableError as exc:
+        # 调用方显式指定真实路网但服务不可达：fail-closed，绝不静默降级为球面近似
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "ROUTING_PROVIDER_UNAVAILABLE",
+                "message": str(exc),
+                "provider": exc.provider,
+                "reason": exc.reason,
+            },
+        ) from exc
 
     comparisons: list[dict[str, Any]] = []
     updated_rows = lanes_df.to_dict("records")
@@ -167,6 +180,7 @@ def compute_and_optionally_apply_od_matrix(
         "profile": mat.profile,
         "cache_hits": mat.cache_hits,
         "cache_misses": mat.cache_misses,
+        "degradation_warning": mat.degradation_warning,
         "lanes_evaluated": len(comparisons),
         "applied": bool(req.apply_to_scenario and persisted_info is not None),
         "write_back_csv": bool(req.write_back_csv),
@@ -201,12 +215,24 @@ def run_standalone_gfa(
         solver_preference=req.solver_preference,
         include_route_polylines=req.include_route_polylines,
     )
-    res = run_greenfield_analysis(bundle, config=gfa_cfg, routing_service=rsvc)
-    sweep = (
-        run_gfa_k_sweep(bundle, config=gfa_cfg, k_min=req.k_min, k_max=req.k_max, routing_service=rsvc)
-        if req.run_k_sweep
-        else []
-    )
+    try:
+        res = run_greenfield_analysis(bundle, config=gfa_cfg, routing_service=rsvc)
+        sweep = (
+            run_gfa_k_sweep(bundle, config=gfa_cfg, k_min=req.k_min, k_max=req.k_max, routing_service=rsvc)
+            if req.run_k_sweep
+            else []
+        )
+    except RoutingProviderUnavailableError as exc:
+        # 调用方显式指定真实路网但服务不可达：fail-closed，绝不静默降级为球面近似
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "ROUTING_PROVIDER_UNAVAILABLE",
+                "message": str(exc),
+                "provider": exc.provider,
+                "reason": exc.reason,
+            },
+        ) from exc
     return {
         "project_id": req.project_id,
         "scenario_id": req.scenario_id,

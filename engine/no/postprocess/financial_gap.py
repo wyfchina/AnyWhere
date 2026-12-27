@@ -33,9 +33,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from engine.no.contracts import NoPlanResult
@@ -56,6 +57,17 @@ STATUS_ON_TRACK = "ON_TRACK"
 STATUS_AT_RISK = "AT_RISK"
 STATUS_GAP_EXCEEDED = "GAP_EXCEEDED"
 STATUS_UNKNOWN = "UNKNOWN"
+#: 已设 AOP 目标但存在未判定项 / 口径残缺：口径不全，待补证（绝不报 ON_TRACK）
+STATUS_INCOMPLETE = "INCOMPLETE"
+
+#: 指标判定态：严格区分「未设目标」与「已设目标但缺实际值 / 口径残缺」
+JUDGE_NOT_TARGETED = "NOT_TARGETED"
+JUDGE_JUDGED = "JUDGED"
+JUDGE_DATA_MISSING = "DATA_MISSING"
+JUDGE_CALIBER_GAP = "CALIBER_GAP"
+
+#: 已设目标但无法判定的两种态（未设目标不算）
+_UNJUDGED_STATES: tuple[str, ...] = (JUDGE_DATA_MISSING, JUDGE_CALIBER_GAP)
 
 _STATUS_RANK: dict[str, int] = {
     STATUS_ON_TRACK: 0,
@@ -194,6 +206,9 @@ class MetricGap:
     shortfall_ratio: float | None
     status: str
     note: str = ""
+    #: 判定态：``NOT_TARGETED`` 未设目标 / ``JUDGED`` 已判定 /
+    #: ``DATA_MISSING`` 已设目标但缺实际值 / ``CALIBER_GAP`` 已设目标但口径残缺
+    judge_state: str = JUDGE_JUDGED
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -206,6 +221,7 @@ class MetricGap:
             "shortfall_ratio": self.shortfall_ratio,
             "status": self.status,
             "note": self.note,
+            "judge_state": self.judge_state,
         }
 
 
@@ -242,8 +258,9 @@ class PlanTradeoffCard:
     business_status: str
     metrics: tuple[MetricGap, ...]
     waterfall: tuple[WaterfallSegment, ...]
-    #: 可加段合计（= 毛利缺口，目标 − 实际）
-    waterfall_total_cny: float
+    #: 可加段合计（= 毛利缺口，目标 − 实际）；**无任何可加段（无毛利口径）时为 ``None``**，
+    #: 绝不退化为 0（真实毛利缺口恰为 0.0 时仍返回 0.0）
+    waterfall_total_cny: float | None
     gross_profit_shortfall_cny: float | None
     working_capital_shortfall_cny: float | None
     otif_shortfall: float | None
@@ -260,6 +277,9 @@ class PlanTradeoffCard:
     kpi_publishable: bool | None
     kpi_gate_reason: str
     notes: tuple[str, ...]
+    #: 已设 AOP 目标的指标数与其中**已判定**的指标数（口径不全时禁止宣称达标）
+    judged_target_count: int = 0
+    total_target_count: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -285,6 +305,8 @@ class PlanTradeoffCard:
             "kpi_publishable": self.kpi_publishable,
             "kpi_gate_reason": self.kpi_gate_reason,
             "notes": list(self.notes),
+            "judged_target_count": self.judged_target_count,
+            "total_target_count": self.total_target_count,
         }
 
 
@@ -327,9 +349,29 @@ def _metric_gap(
     direction = _METRIC_DIRECTIONS[metric]
     label = _METRIC_LABELS[metric]
     if target_value is None:
-        return MetricGap(metric, direction, None, actual_value, None, None, STATUS_UNKNOWN, "未设 AOP 目标，不判定")
+        return MetricGap(
+            metric,
+            direction,
+            None,
+            actual_value,
+            None,
+            None,
+            STATUS_UNKNOWN,
+            "未设 AOP 目标，不判定",
+            JUDGE_NOT_TARGETED,
+        )
     if actual_value is None:
-        return MetricGap(metric, direction, float(target_value), None, None, None, STATUS_UNKNOWN, "缺少实际值，无法判定")
+        return MetricGap(
+            metric,
+            direction,
+            float(target_value),
+            None,
+            None,
+            None,
+            STATUS_UNKNOWN,
+            "缺少实际值，无法判定",
+            JUDGE_DATA_MISSING,
+        )
 
     target = float(target_value)
     actual = float(actual_value)
@@ -345,6 +387,7 @@ def _metric_gap(
             None,
             status,
             "目标为 0，按绝对缺口判定（不计算比例）",
+            JUDGE_JUDGED,
         )
 
     ratio = shortfall / abs(target)
@@ -354,7 +397,9 @@ def _metric_gap(
         status = STATUS_AT_RISK
     else:
         status = STATUS_GAP_EXCEEDED
-    return MetricGap(metric, direction, target, actual, shortfall, ratio, status, f"{label}口径判定")
+    return MetricGap(
+        metric, direction, target, actual, shortfall, ratio, status, f"{label}口径判定", JUDGE_JUDGED
+    )
 
 
 def _waterfall(target: AopTarget, plan: PlanFinancials) -> tuple[WaterfallSegment, ...]:
@@ -471,6 +516,13 @@ def _actions(
 ) -> tuple[str, ...]:
     """确定性规则生成行动建议（非 AI，可复算）。"""
     actions: list[str] = []
+    unjudged = [item for item in metrics.values() if item.judge_state in _UNJUDGED_STATES]
+    if unjudged:
+        labels = "、".join(_METRIC_LABELS.get(item.metric, item.metric) for item in unjudged)
+        actions.append(
+            f"待补齐口径：{labels}已设 AOP 目标但缺少可用实际值或口径残缺（{len(unjudged)} 项），"
+            "补齐前不给出经营结论，也不得据此建议沿用现有方案"
+        )
     gp = metrics[METRIC_GROSS_PROFIT]
     if gp.status in (STATUS_AT_RISK, STATUS_GAP_EXCEEDED) and gp.shortfall is not None:
         top = _top_cost_item(plan.cost_structure)
@@ -505,10 +557,22 @@ def _actions(
 
 
 def _business_status(metrics: Sequence[MetricGap]) -> str:
-    judged = [item.status for item in metrics if item.status != STATUS_UNKNOWN]
+    """经营状态：已判定项取最差风险；全部达标但仍有未判定的已设目标项时报 ``INCOMPLETE``。
+
+    * 已有 ``GAP_EXCEEDED`` / ``AT_RISK`` → 保留最差风险状态（绝不掩盖已知未达标项）；
+    * 已判定项均达标但仍有未判定的已设目标项 → ``INCOMPLETE``（绝不可报 ``ON_TRACK``）；
+    * 没有任何已判定项 → ``UNKNOWN``（不宣称达标）。
+    """
+    judged = [item.status for item in metrics if item.judge_state == JUDGE_JUDGED]
+    unjudged = [item for item in metrics if item.judge_state in _UNJUDGED_STATES]
     if not judged:
         return STATUS_UNKNOWN
-    return max(judged, key=lambda status: _STATUS_RANK[status])
+    worst = max(judged, key=lambda status: _STATUS_RANK[status])
+    if worst in (STATUS_AT_RISK, STATUS_GAP_EXCEEDED):
+        return worst
+    if unjudged:
+        return STATUS_INCOMPLETE
+    return STATUS_ON_TRACK
 
 
 def _dedupe(items: Sequence[str]) -> list[str]:
@@ -554,19 +618,25 @@ def evaluate_financial_gap(
     target_values = target.as_dict()
 
     cards: list[PlanTradeoffCard] = []
+    total_target_count = sum(1 for metric in _METRIC_DIRECTIONS if target_values[metric] is not None)
     for plan in plans:
-        metrics_map = {
-            metric: _metric_gap(
+        metrics_map: dict[str, MetricGap] = {}
+        for metric in _METRIC_DIRECTIONS:
+            gap = _metric_gap(
                 metric,
                 target_values[metric],
                 getattr(plan, _METRIC_PLAN_ATTRS[metric]),
                 float(on_track_tolerance),
                 float(at_risk_tolerance),
             )
-            for metric in _METRIC_DIRECTIONS
-        }
+            if target_values[metric] is not None and str(plan.caliber_gaps.get(metric) or "").strip():
+                # 已设目标但口径残缺：即使 actual 有值（0 / 部分正值）也不得计入「已判定」
+                gap = replace(gap, judge_state=JUDGE_CALIBER_GAP)
+            metrics_map[metric] = gap
         metrics = tuple(metrics_map[metric] for metric in _METRIC_DIRECTIONS)
         waterfall = _waterfall(target, plan)
+        additive = [item for item in waterfall if item.additive]
+        judged_target_count = sum(1 for item in metrics if item.judge_state == JUDGE_JUDGED)
 
         reasons: list[str] = []
         for metric, label in _METRIC_LABELS.items():
@@ -588,7 +658,9 @@ def evaluate_financial_gap(
                 business_status=_business_status(metrics),
                 metrics=metrics,
                 waterfall=waterfall,
-                waterfall_total_cny=float(sum(item.amount for item in waterfall if item.additive)),
+                waterfall_total_cny=(
+                    float(sum(item.amount for item in additive)) if additive else None
+                ),
                 gross_profit_shortfall_cny=metrics_map[METRIC_GROSS_PROFIT].shortfall,
                 working_capital_shortfall_cny=metrics_map[METRIC_WORKING_CAPITAL].shortfall,
                 otif_shortfall=metrics_map[METRIC_OTIF].shortfall,
@@ -611,6 +683,8 @@ def evaluate_financial_gap(
                 kpi_publishable=plan.kpi_publishable,
                 kpi_gate_reason=plan.kpi_gate_reason,
                 notes=tuple(plan.notes),
+                judged_target_count=judged_target_count,
+                total_target_count=total_target_count,
             )
         )
 
@@ -644,14 +718,34 @@ def _delta(value: float | None, baseline_value: float | None) -> float | None:
 # ---------------------------------------------------------------------------
 
 
-def _sum_column(frame: pd.DataFrame, column: str) -> float | None:
+def _finite_numeric_column(
+    frame: pd.DataFrame, column: str, *, table: str
+) -> tuple[pd.Series | None, str]:
+    """逐行校验数值列的**完整性与有限性**；任一缺失 / 非有限值一律拒绝，绝不按 0 跳过。
+
+    返回 ``(数值序列, 原因)``：通过时原因为空串；否则返回 ``None`` 与中文原因
+    （写明表名、列名、缺失 / 非有限行数与首个出错行号）。
+    """
     if column not in frame.columns:
-        return None
-    try:
-        series = pd.to_numeric(frame[column], errors="raise")
-    except (TypeError, ValueError):
-        return None
-    return float(series.sum())
+        return None, f"{table} 明细缺少 {column} 列"
+    series = pd.to_numeric(frame[column], errors="coerce").astype(float)
+    bad = (series.isna() | ~np.isfinite(series.to_numpy())).to_numpy()
+    if bool(bad.any()):
+        count = int(bad.sum())
+        first = int(np.flatnonzero(bad)[0]) + 1
+        return None, (
+            f"{table} 明细的 {column} 列有 {count} 行缺失或非有限值（首个出错行号 {first}），"
+            "拒绝按 0 跳过"
+        )
+    return series, ""
+
+
+def _validated_sum(frame: pd.DataFrame, column: str, *, table: str) -> tuple[float | None, str]:
+    """按 :func:`_finite_numeric_column` 校验后求和；校验不通过一律返回 ``None`` + 原因。"""
+    series, reason = _finite_numeric_column(frame, column, table=table)
+    if series is None:
+        return None, reason
+    return float(series.sum()), ""
 
 
 def _band_value(band: Any, key: str) -> float | None:
@@ -678,83 +772,98 @@ def _add_caliber(caliber: dict[str, str], metric: str, reason: str) -> None:
     caliber[metric] = f"{existing}；{reason}"
 
 
-def _time_weighted_occupancy(per_period: pd.DataFrame) -> float | None:
-    """按 ``period_days`` 做时间加权平均；缺天数（或非正）时按期间数求均值。
+def _occupancy_by_period(
+    frame: pd.DataFrame, occupancy: pd.Series, *, table: str
+) -> tuple[float | None, str, str]:
+    """按 ``period`` 汇总占用额并做时间加权平均（存量口径）。
 
-    库存资金占用是**存量**：逐期全网占用额不能直接全表求和（否则等于把各期存量
-    重复累加），必须先按 ``period`` 汇总再做时间加权。
+    返回 ``(占用额, 口径残缺原因, 披露说明)``：
+
+    * 含 ``period_days`` 列时逐行校验有效性（缺失 / 非有限 / 非正 / 同一期间天数不一致
+      一律 fail-closed 报口径残缺），并做**时间加权平均**；
+    * **确无该列**时才按期间数等权平均，并在披露说明中显式写明。
     """
-    if per_period.empty:
-        return None
-    occupancy = pd.to_numeric(per_period["occupancy"], errors="raise").astype(float)
-    days: pd.Series | None = None
-    if "period_days" in per_period.columns:
-        try:
-            candidate = pd.to_numeric(per_period["period_days"], errors="raise").astype(float)
-        except (TypeError, ValueError):
-            candidate = None
-        if candidate is not None and bool((candidate > 0).all()):
-            days = candidate
-    if days is None or float(days.sum()) <= _TOLERANCE:
-        return float(occupancy.mean())
-    return float((occupancy * days).sum() / float(days.sum()))
+    work = pd.DataFrame({"period": frame["period"].astype(str), "occupancy": occupancy.astype(float)})
+    if "period_days" not in frame.columns:
+        grouped = work.groupby("period", as_index=False).agg({"occupancy": "sum"})
+        if grouped.empty:
+            return None, "", ""
+        return (
+            float(grouped["occupancy"].mean()),
+            "",
+            "缺少 period_days 列，按期间数等权平均（非时间加权）",
+        )
+
+    days, reason = _finite_numeric_column(frame, "period_days", table=table)
+    if days is None:
+        return None, f"营运资金口径残缺：{reason}", ""
+    non_positive = (days <= 0).to_numpy()
+    if bool(non_positive.any()):
+        count = int(non_positive.sum())
+        first = int(np.flatnonzero(non_positive)[0]) + 1
+        return None, (
+            f"营运资金口径残缺：{table} 明细的 period_days 列有 {count} 行非正"
+            f"（首个出错行号 {first}），时间加权不可判定"
+        ), ""
+    work["period_days"] = days.to_numpy()
+    grouped = work.groupby("period", as_index=False).agg(
+        occupancy=("occupancy", "sum"),
+        days_min=("period_days", "min"),
+        days_max=("period_days", "max"),
+    )
+    conflict = (grouped["days_min"] != grouped["days_max"]).to_numpy()
+    if bool(conflict.any()):
+        periods = "、".join(str(item) for item in grouped.loc[conflict, "period"].tolist())
+        return None, (
+            f"营运资金口径残缺：{table} 明细同一期间的 period_days 不一致（期间 {periods}），"
+            "时间加权不可判定"
+        ), ""
+    total_days = float(grouped["days_min"].sum())
+    if total_days <= _TOLERANCE:
+        return None, "营运资金口径残缺：period_days 合计为 0，时间加权不可判定", ""
+    weighted = float((grouped["occupancy"] * grouped["days_min"]).sum() / total_days)
+    return weighted, "", "按 period_days 时间加权平均"
 
 
-def _occupancy_from_working_capital(frame: pd.DataFrame) -> tuple[float | None, str]:
+def _occupancy_from_working_capital(frame: pd.DataFrame) -> tuple[float | None, str, str]:
     """从 ``working_capital`` 明细按期间汇总期末库存货值并做时间加权平均。"""
     for column in ("period", "ending_qty", "unit_value_cny"):
         if column not in frame.columns:
-            return None, f"营运资金口径残缺：working_capital 明细缺少 {column} 列"
-    try:
-        qty = pd.to_numeric(frame["ending_qty"], errors="raise").astype(float)
-        value = pd.to_numeric(frame["unit_value_cny"], errors="raise").astype(float)
-    except (TypeError, ValueError):
-        return None, "营运资金口径残缺：working_capital 明细的 ending_qty / unit_value_cny 含非数值"
-
-    work = pd.DataFrame({"period": frame["period"].astype(str), "occupancy": qty * value})
-    if "period_days" in frame.columns:
-        try:
-            work["period_days"] = pd.to_numeric(frame["period_days"], errors="raise").astype(float)
-        except (TypeError, ValueError):
-            work = work.drop(columns=["period_days"])
-
-    agg: dict[str, str] = {"occupancy": "sum"}
-    if "period_days" in work.columns:
-        # 同一期间内 period_days 应一致；取 max 仅为稳健，不改变正常口径
-        agg["period_days"] = "max"
-    grouped = work.groupby("period", as_index=False).agg(agg)
-    return _time_weighted_occupancy(grouped), ""
+            return None, f"营运资金口径残缺：working_capital 明细缺少 {column} 列", ""
+    qty, reason = _finite_numeric_column(frame, "ending_qty", table="working_capital")
+    if qty is None:
+        return None, f"营运资金口径残缺：{reason}", ""
+    value, reason = _finite_numeric_column(frame, "unit_value_cny", table="working_capital")
+    if value is None:
+        return None, f"营运资金口径残缺：{reason}", ""
+    return _occupancy_by_period(frame, qty * value, table="working_capital")
 
 
 def _occupancy_from_inventory(
     frame: pd.DataFrame,
     unit_values: Mapping[str, float],
-) -> tuple[float | None, str]:
+) -> tuple[float | None, str, str]:
     """从 ``inventory`` 明细 + 传入 ``unit_values`` 计算库存资金占用额（存量）。"""
     for column in ("period", "sku_id", "ending_qty"):
         if column not in frame.columns:
-            return None, f"营运资金口径残缺：inventory 明细缺少 {column} 列"
+            return None, f"营运资金口径残缺：inventory 明细缺少 {column} 列", ""
     try:
         lookup = {str(key): float(value) for key, value in unit_values.items()}
     except (TypeError, ValueError):
-        return None, "营运资金口径残缺：unit_values 含非数值"
+        return None, "营运资金口径残缺：unit_values 含非数值", ""
     if any(not math.isfinite(value) for value in lookup.values()):
-        return None, "营运资金口径残缺：unit_values 含非有限数"
+        return None, "营运资金口径残缺：unit_values 含非有限数", ""
 
     skus = frame["sku_id"].astype(str)
     missing = sorted(set(skus) - set(lookup))
     if missing:
-        return None, f"营运资金口径残缺：unit_values 未覆盖 SKU {missing}，库存资金占用额不可判定"
-    try:
-        qty = pd.to_numeric(frame["ending_qty"], errors="raise").astype(float)
-    except (TypeError, ValueError):
-        return None, "营运资金口径残缺：inventory 明细的 ending_qty 含非数值"
+        return None, f"营运资金口径残缺：unit_values 未覆盖 SKU {missing}，库存资金占用额不可判定", ""
+    qty, reason = _finite_numeric_column(frame, "ending_qty", table="inventory")
+    if qty is None:
+        return None, f"营运资金口径残缺：{reason}", ""
 
-    work = pd.DataFrame(
-        {"period": frame["period"].astype(str), "occupancy": qty * skus.map(lookup).astype(float)}
-    )
-    grouped = work.groupby("period", as_index=False).agg({"occupancy": "sum"})
-    return _time_weighted_occupancy(grouped), ""
+    occupancy = qty * skus.map(lookup).astype(float)
+    return _occupancy_by_period(frame, occupancy, table="inventory")
 
 
 def plan_financials_from_no_result(
@@ -773,7 +882,11 @@ def plan_financials_from_no_result(
 
     口径残缺一律记入 ``caliber_gaps``（中文原因），不静默按 0 顶替：
 
-    * ``revenue`` 明细缺失 / 为空 / ``revenue_cny`` 列非数值 → 收入口径残缺；
+    * 关键数值列（``revenue_cny`` / ``profit_cny`` / ``ending_qty`` / ``unit_value_cny`` /
+      ``working_capital_cost_cny`` / ``period_days`` 等）聚合前**逐行校验完整性与有限性**：
+      任一缺失或非有限值一律拒绝（返回 ``None`` 并登记表名、列名、行数与首个出错行号），
+      绝不按 0 跳过；真实 0 值与有效负值合法；
+    * ``revenue`` 明细缺失 / 为空 → 收入口径残缺；
     * 毛利无法核算全网经营利润（``cost_breakdown`` 为空且无非空全路径还原）→ 毛利口径残缺，
       **不退回** revenue 表的标准单位价差；
     * ``working_capital`` 明细缺失（``wacc_annual_rate = 0`` 时不产出）且未提供
@@ -798,13 +911,9 @@ def plan_financials_from_no_result(
             "（IR 未登记收入单价或未覆盖任何需求行时该表不产出 / 为空），收入不可用作 AOP 缺口",
         )
     else:
-        revenue_cny = _sum_column(revenue_frame, "revenue_cny")
-        if revenue_cny is None:
-            _add_caliber(
-                caliber,
-                METRIC_REVENUE,
-                "财务口径残缺：revenue 明细缺少 revenue_cny 列或含非数值",
-            )
+        revenue_cny, reason = _validated_sum(revenue_frame, "revenue_cny", table="revenue")
+        if reason:
+            _add_caliber(caliber, METRIC_REVENUE, f"财务口径残缺：{reason}")
 
     if reconstruction is not None:
         for note in getattr(reconstruction, "notes", ()) or ():
@@ -847,13 +956,9 @@ def plan_financials_from_no_result(
                     "（已剔除「收入」负项，MIN_COST 与 MAX_PROFIT 均适用），非标准单位价差"
                 )
     elif detail is not None and not detail.empty:
-        total = _sum_column(detail, "profit_cny")
-        if total is None:
-            _add_caliber(
-                caliber,
-                METRIC_GROSS_PROFIT,
-                "毛利口径残缺：全路径还原 path_detail 缺少 profit_cny 列或含非数值",
-            )
+        total, reason = _validated_sum(detail, "profit_cny", table="全路径还原 path_detail")
+        if reason:
+            _add_caliber(caliber, METRIC_GROSS_PROFIT, f"毛利口径残缺：{reason}")
         else:
             gross_profit_cny = total
             notes.append("毛利口径：cost_breakdown 为空，取全路径还原 path_detail.profit_cny 合计")
@@ -870,13 +975,22 @@ def plan_financials_from_no_result(
     working_capital_cost_cny: float | None = None
     wc_frame = tables.get("working_capital")
     if isinstance(wc_frame, pd.DataFrame) and not wc_frame.empty:
-        working_capital_cny, reason = _occupancy_from_working_capital(wc_frame)
+        working_capital_cny, reason, occupancy_note = _occupancy_from_working_capital(wc_frame)
         if reason:
             _add_caliber(caliber, METRIC_WORKING_CAPITAL, reason)
         else:
-            working_capital_cost_cny = _sum_column(wc_frame, "working_capital_cost_cny")
+            cost, cost_reason = _validated_sum(
+                wc_frame, "working_capital_cost_cny", table="working_capital"
+            )
+            if cost_reason:
+                _add_caliber(
+                    caliber, METRIC_WORKING_CAPITAL, f"营运资金口径残缺：{cost_reason}"
+                )
+            else:
+                working_capital_cost_cny = cost
             notes.append(
-                "库存资金占用额口径：按 period 汇总期末库存货值后按 period_days 时间加权平均（存量）；"
+                "库存资金占用额口径：按 period 汇总期末库存货值后"
+                f"{occupancy_note or '按 period_days 时间加权平均'}（存量）；"
                 "营运资金成本为全期合计（流量）"
             )
     else:
@@ -886,13 +1000,16 @@ def plan_financials_from_no_result(
             and isinstance(inventory_frame, pd.DataFrame)
             and not inventory_frame.empty
         ):
-            working_capital_cny, reason = _occupancy_from_inventory(inventory_frame, unit_values)
+            working_capital_cny, reason, occupancy_note = _occupancy_from_inventory(
+                inventory_frame, unit_values
+            )
             if reason:
                 _add_caliber(caliber, METRIC_WORKING_CAPITAL, reason)
             else:
                 notes.append(
                     "库存资金占用额口径：wacc_annual_rate = 0 无 working_capital 明细，"
-                    "按 inventory 期末数量 × 传入 unit_values 逐期汇总后按期间数求均值（存量）；"
+                    "按 inventory 期末数量 × 传入 unit_values 逐期汇总后"
+                    f"{occupancy_note or '按 period_days 时间加权平均'}（存量）；"
                     "营运资金成本未计"
                 )
         else:
@@ -907,9 +1024,13 @@ def plan_financials_from_no_result(
     cost_structure: dict[str, float] = {}
     if detail is not None and not detail.empty:
         for column in _COST_COLUMNS:
-            total = _sum_column(detail, column)
-            if total is not None:
-                cost_structure[column] = total
+            if column not in detail.columns:
+                continue
+            total, reason = _validated_sum(detail, column, table="全路径还原 path_detail")
+            if reason:
+                _add_caliber(caliber, METRIC_GROSS_PROFIT, f"毛利口径残缺：{reason}")
+                continue
+            cost_structure[column] = total
 
     otif_band = des_summary.get("otif_band") if isinstance(des_summary, Mapping) else None
     ttr_band = des_summary.get("ttr_band") if isinstance(des_summary, Mapping) else None

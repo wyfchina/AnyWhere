@@ -2050,6 +2050,8 @@ export interface GapMetricItem {
   shortfall_ratio: number | null
   status: string
   note: string
+  /** 判定态：NOT_TARGETED 未设目标 / JUDGED 已判定 / DATA_MISSING 缺实际值 / CALIBER_GAP 口径残缺 */
+  judge_state?: string
 }
 
 export interface GapWaterfallSegment {
@@ -2068,7 +2070,8 @@ export interface GapTradeoffCard {
   business_status: string
   metrics: GapMetricItem[]
   waterfall: GapWaterfallSegment[]
-  waterfall_total_cny: number
+  /** 可加段合计；无任何可加段（无毛利口径）时为 null，绝不显示 ¥0 */
+  waterfall_total_cny: number | null
   gross_profit_shortfall_cny: number | null
   working_capital_shortfall_cny: number | null
   otif_shortfall: number | null
@@ -2085,6 +2088,9 @@ export interface GapTradeoffCard {
   kpi_publishable: boolean | null
   kpi_gate_reason: string
   notes: string[]
+  /** 已设 AOP 目标的指标数与其中已判定的指标数（口径不全时禁止宣称达标） */
+  judged_target_count?: number
+  total_target_count?: number
 }
 
 export interface GapReportResponse {

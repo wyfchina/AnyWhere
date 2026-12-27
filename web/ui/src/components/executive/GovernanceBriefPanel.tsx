@@ -1,8 +1,22 @@
 import type { ReactNode } from 'react'
 import type { ExecutiveBriefResponse, ExecutiveReviewResponse } from '../../api/types'
-import { COMPLIANCE_STATUS_TEXT, ROLE_LABEL, SEVERITY_TEXT, planIdText } from './executiveLabels'
+import {
+  COMPLIANCE_STATUS_TEXT,
+  ROLE_LABEL,
+  SEVERITY_TEXT,
+  businessText,
+  planIdText,
+} from './executiveLabels'
 import type { ExecutiveMode } from './executiveState'
 import { TechDetails } from './TechDetails'
+
+/**
+ * 主界面业务句子呈现：先把夹带的技术标识映射为中文业务词，再映射内部方案标识。
+ * 只做呈现映射；判定、数值与状态一律取后端返回值，原始技术全文仍留在「查看技术细节」。
+ */
+function biz(text: string | null | undefined): string {
+  return planIdText(businessText(text))
+}
 
 export interface GovernanceBriefPanelProps {
   mode: ExecutiveMode
@@ -119,12 +133,12 @@ export function GovernanceBriefPanel({
                     </span>
                     <span className="font-medium text-[var(--text-primary)]">{item.title}</span>
                   </div>
-                  <div className="mt-1 text-[var(--text-secondary)]">{planIdText(item.summary)}</div>
+                  <div className="mt-1 text-[var(--text-secondary)]">{biz(item.summary)}</div>
                   <div className="mt-1 text-[var(--text-primary)]">
-                    需要回答：{planIdText(item.question)}
+                    需要回答：{biz(item.question)}
                   </div>
                   <div className="mt-1 text-[var(--text-secondary)]">
-                    建议动作：{planIdText(item.suggested_action)}
+                    建议动作：{biz(item.suggested_action)}
                   </div>
                 </li>
               ))}
@@ -149,13 +163,13 @@ export function GovernanceBriefPanel({
                   ) : null}
                 </div>
                 <div className="mt-1 grid gap-1 text-[var(--text-secondary)] md:grid-cols-3">
-                  <div>什么时候触发：{planIdText(item.when_triggered)}</div>
-                  <div>系统会做什么：{planIdText(item.system_action)}</div>
-                  <div>现场怎么处理：{planIdText(item.field_guidance)}</div>
+                  <div>什么时候触发：{biz(item.when_triggered)}</div>
+                  <div>系统会做什么：{biz(item.system_action)}</div>
+                  <div>现场怎么处理：{biz(item.field_guidance)}</div>
                 </div>
                 <div className="mt-1 text-[var(--text-secondary)]">
-                  实际值：{planIdText(item.observed_value_text)}；阈值：
-                  {planIdText(item.threshold_text)}
+                  实际值：{biz(item.observed_value_text)}；阈值：
+                  {biz(item.threshold_text)}
                 </div>
                 {item.technical_detail ? (
                   <TechDetails>
@@ -181,19 +195,19 @@ export function GovernanceBriefPanel({
                   </span>
                 </div>
                 <div className="mt-1 text-[var(--text-secondary)]">
-                  隐含前提：{planIdText(item.implicit_assumption)}
+                  隐含前提：{biz(item.implicit_assumption)}
                 </div>
                 <div className="mt-1 text-[var(--text-secondary)]">
-                  反证依据：{planIdText(item.falsification_evidence)}
+                  反证依据：{biz(item.falsification_evidence)}
                 </div>
                 <div className="mt-1 text-[var(--text-secondary)]">
-                  失效后果：{planIdText(item.failure_consequence)}
+                  失效后果：{biz(item.failure_consequence)}
                 </div>
                 <div className="mt-1 text-[var(--text-secondary)]">
-                  建议验证：{planIdText(item.suggested_experiment)}
+                  建议验证：{biz(item.suggested_experiment)}
                 </div>
                 <div className="mt-1 text-[var(--text-primary)]">
-                  需要决策人回答：{planIdText(item.question_for_owner)}
+                  需要决策人回答：{biz(item.question_for_owner)}
                 </div>
                 {item.technical_detail ? (
                   <TechDetails>
@@ -219,24 +233,24 @@ export function GovernanceBriefPanel({
                   </span>
                 </div>
                 <div className="mt-1 text-[var(--text-secondary)]">
-                  {planIdText(item.impact_summary)}
+                  {biz(item.impact_summary)}
                 </div>
                 {item.verified_facts.length > 0 ? (
                   <div className="mt-1 text-[var(--text-secondary)]">
-                    已核验事实：{planIdText(item.verified_facts.join('；'))}
+                    已核验事实：{biz(item.verified_facts.join('；'))}
                   </div>
                 ) : null}
                 {item.hypotheses_to_verify.length > 0 ? (
                   <div className="mt-1 text-[var(--text-secondary)]">
-                    待核查假设：{planIdText(item.hypotheses_to_verify.join('；'))}
+                    待核查假设：{biz(item.hypotheses_to_verify.join('；'))}
                   </div>
                 ) : null}
                 <div className="mt-1 text-[var(--text-secondary)]">
-                  建议动作：{planIdText(item.recommended_action)}
+                  建议动作：{biz(item.recommended_action)}
                 </div>
                 {item.uncertainty_note ? (
                   <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                    {planIdText(item.uncertainty_note)}
+                    {biz(item.uncertainty_note)}
                   </div>
                 ) : null}
                 <TechDetails>
@@ -261,15 +275,15 @@ export function GovernanceBriefPanel({
               >
                 <div className="font-medium text-[var(--text-primary)]">{item.title}</div>
                 <div className="mt-1 text-[var(--text-secondary)]">
-                  {planIdText(item.mechanism_explanation)}
+                  {biz(item.mechanism_explanation)}
                 </div>
                 {item.candidate_levers.length > 0 ? (
                   <div className="mt-1 text-[var(--text-secondary)]">
-                    可选抓手：{planIdText(item.candidate_levers.join('；'))}
+                    可选抓手：{biz(item.candidate_levers.join('；'))}
                   </div>
                 ) : null}
                 <div className="mt-1 text-[11px] text-[var(--text-muted)]">
-                  适用证据：{planIdText(item.applicable_evidence)}
+                  适用证据：{biz(item.applicable_evidence)}
                 </div>
               </li>
             ))}
@@ -278,13 +292,13 @@ export function GovernanceBriefPanel({
           {/* 门控摘要 + 隔离审计（技术细节） */}
           <div className="mt-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface-muted)] p-3 text-xs">
             <div className="text-[var(--text-secondary)]">
-              质询门控状态：{planIdText(review.gate_summary.gate_label)}；必答{' '}
+              质询门控状态：{biz(review.gate_summary.gate_label)}；必答{' '}
               {review.gate_summary.mandatory_count} 项、提醒 {review.gate_summary.warn_count} 项、异常{' '}
               {review.gate_summary.anomaly_count} 项。
             </div>
             {review.gate_summary.blocking_reason ? (
               <div className="mt-1 text-[var(--text-secondary)]">
-                说明：{planIdText(review.gate_summary.blocking_reason)}
+                说明：{biz(review.gate_summary.blocking_reason)}
               </div>
             ) : null}
             <TechDetails>

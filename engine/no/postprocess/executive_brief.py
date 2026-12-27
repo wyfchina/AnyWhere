@@ -32,6 +32,14 @@ _STATUS_TEXT: dict[str, str] = {
     "AT_RISK": "有风险",
     "GAP_EXCEEDED": "未达标",
     "UNKNOWN": "无法判定",
+    "INCOMPLETE": "口径不全，待补证",
+}
+
+_JUDGE_STATE_TEXT: dict[str, str] = {
+    "NOT_TARGETED": "未设目标",
+    "JUDGED": "已判定",
+    "DATA_MISSING": "已设目标但缺实际值，待补口径",
+    "CALIBER_GAP": "已设目标但口径残缺，待补证",
 }
 
 _METRIC_LABELS: dict[str, str] = {
@@ -86,6 +94,11 @@ def _num(value: Any) -> float | None:
 
 def _money(value: float | None) -> str:
     return "无口径" if value is None else f"¥{value:,.0f}"
+
+
+def _waterfall_total_text(value: float | None) -> str:
+    """可加段合计展示：``None``（无任何可加段 / 无毛利口径）一律显示为「无法计算」，绝不显示 ¥0。"""
+    return "缺少毛利口径，无法计算" if value is None else f"¥{value:,.0f}"
 
 
 def _pct(value: float | None) -> str:
@@ -234,6 +247,7 @@ def _plan_card(
             continue
         key = str(metric.get("metric") or "")
         status = str(metric.get("status") or "UNKNOWN")
+        judge_state = str(metric.get("judge_state") or "JUDGED")
         actual = _num(metric.get("actual"))
         target = _num(metric.get("target"))
         shortfall = _num(metric.get("shortfall"))
@@ -244,6 +258,8 @@ def _plan_card(
                 "label": _METRIC_LABELS.get(key, str(metric.get("label") or key)),
                 "status": status,
                 "status_text": _STATUS_TEXT.get(status, status),
+                "judge_state": judge_state,
+                "judge_state_text": _JUDGE_STATE_TEXT.get(judge_state, judge_state),
                 "target_text": "未设目标" if target is None else (_pct(target) if is_ratio else _money(target)),
                 "actual_text": "无口径" if actual is None else (_pct(actual) if is_ratio else _money(actual)),
                 "shortfall_text": "—" if shortfall is None else (_pct(shortfall) if is_ratio else _money(shortfall)),
@@ -252,6 +268,14 @@ def _plan_card(
         )
 
     status_code = str(card.get("business_status") or "UNKNOWN")
+    judged_target_count = int(_num(card.get("judged_target_count")) or 0)
+    total_target_count = int(_num(card.get("total_target_count")) or 0)
+    pending_target_count = max(total_target_count - judged_target_count, 0)
+    judge_progress_text = (
+        f"{judged_target_count}/{total_target_count} 项已判定，{pending_target_count} 项待补口径"
+        if total_target_count
+        else "未设任何 AOP 目标，不判定"
+    )
     overlay = ev.get("des_overlay")
     overlay = overlay if isinstance(overlay, Mapping) else {}
     excluded_sites = [str(x) for x in (overlay.get("excluded_site_ids") or [])]
@@ -264,6 +288,9 @@ def _plan_card(
         "label": str(card.get("label") or plan_id),
         "business_status": status_code,
         "business_status_text": _STATUS_TEXT.get(status_code, status_code),
+        "judged_target_count": judged_target_count,
+        "total_target_count": total_target_count,
+        "judge_progress_text": judge_progress_text,
         "headline": {
             "revenue_cny": revenue,
             "revenue_text": _money(revenue),
@@ -283,7 +310,7 @@ def _plan_card(
         "metrics": metrics,
         "waterfall": _waterfall(card),
         "waterfall_total_cny": _num(card.get("waterfall_total_cny")),
-        "waterfall_total_text": _money(_num(card.get("waterfall_total_cny"))),
+        "waterfall_total_text": _waterfall_total_text(_num(card.get("waterfall_total_cny"))),
         "actions": [str(item) for item in (card.get("actions") or [])],
         "gates": {
             "kpi": _gate_block(card.get("kpi_publishable"), card.get("kpi_gate_reason")),
@@ -757,7 +784,10 @@ def render_executive_brief_html(brief: ExecutiveBrief | Mapping[str, Any]) -> st
                 "营运资金占用与 OTIF 下界为非可加项，单独提示、不并入金额合计。</div>"
             )
         else:
-            parts.append("<p class=\"kv\">该方案无缺口瀑布段。</p>")
+            parts.append(
+                f"<p class=\"kv\">该方案无缺口瀑布段；可加段合计（毛利缺口）："
+                f"{_esc(card['waterfall_total_text'])}。</p>"
+            )
 
     # 四、备选方案权衡卡
     parts.append("<h2>四、备选方案权衡卡</h2>")
@@ -774,14 +804,19 @@ def render_executive_brief_html(brief: ExecutiveBrief | Mapping[str, Any]) -> st
             f"<td>{_esc(head['ttr_text'])}</td></tr></table>"
         )
         parts.append("<div class=\"kv\">库存资金占用（存量）与营运资金成本（占用额×资金成本）分列呈现，不合并。</div>")
+        parts.append(
+            f"<div class=\"kv\">经营状态：{_esc(card['business_status_text'])} · "
+            f"口径判定进度：{_esc(card['judge_progress_text'])}</div>"
+        )
         if card["metrics"]:
-            parts.append("<table><tr><th>指标</th><th>目标</th><th>实际</th><th>缺口</th><th>判定</th></tr>")
+            parts.append("<table><tr><th>指标</th><th>目标</th><th>实际</th><th>缺口</th><th>判定</th><th>判定态</th></tr>")
             for metric in card["metrics"]:
                 parts.append(
                     "<tr>"
                     f"<td>{_esc(metric['label'])}</td><td>{_esc(metric['target_text'])}</td>"
                     f"<td>{_esc(metric['actual_text'])}</td><td>{_esc(metric['shortfall_text'])}</td>"
-                    f"<td>{_esc(metric['status_text'])}</td></tr>"
+                    f"<td>{_esc(metric['status_text'])}</td>"
+                    f"<td>{_esc(metric['judge_state_text'])}</td></tr>"
                 )
             parts.append("</table>")
         parts.append("<p><strong>行动建议（确定性规则）：</strong></p><ul>")
@@ -936,6 +971,7 @@ def write_executive_brief_xlsx(brief: ExecutiveBrief | Mapping[str, Any], out_pa
             "KPI 门禁",
             "经营缺口门禁",
             "行动建议",
+            "口径判定进度",
         ]
     )
     for card in data["plan_cards"]:
@@ -956,6 +992,7 @@ def write_executive_brief_xlsx(brief: ExecutiveBrief | Mapping[str, Any], out_pa
                 card["gates"]["kpi"]["text"],
                 card["gates"]["gap"]["text"],
                 "；".join(card["actions"]),
+                card["judge_progress_text"],
             ]
         )
 
@@ -973,7 +1010,18 @@ def write_executive_brief_xlsx(brief: ExecutiveBrief | Mapping[str, Any], out_pa
                     row["basis"] or row["note"],
                 ]
             )
-        ws_wf.append([card["plan_id"], "可加段合计（毛利缺口）", card["waterfall_total_cny"], "CNY", "合计", ""])
+        ws_wf.append(
+            [
+                card["plan_id"],
+                "可加段合计（毛利缺口）",
+                card["waterfall_total_cny"]
+                if card["waterfall_total_cny"] is not None
+                else "缺少毛利口径，无法计算",
+                "CNY",
+                "合计",
+                "",
+            ]
+        )
 
     ws_gates = wb.create_sheet("双门禁")
     ws_gates.append(["方案编号", "KPI 门禁状态", "KPI 门禁原因", "经营缺口门禁状态", "经营缺口门禁原因"])

@@ -1,5 +1,5 @@
 import type { AssumptionGateDecision, GapReportResponse } from '../../api/types'
-import { gateBadge, planIdText } from './executiveLabels'
+import { businessText, gateBadge, planIdText } from './executiveLabels'
 import type { ExecutiveMode } from './executiveState'
 import { TechDetails } from './TechDetails'
 
@@ -54,7 +54,7 @@ export function DualGatePanel({ mode, gap, assumptionGate }: DualGatePanelProps)
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-[var(--text-primary)]">假设集确认门禁</span>
             <Badge flag={assumptionGate.passed ? true : false} />
-            <span className="text-[var(--text-secondary)]">{assumptionGate.message}</span>
+            <span className="text-[var(--text-secondary)]">{businessText(assumptionGate.message)}</span>
           </div>
           <div className="mt-1.5 text-[var(--text-secondary)]">
             什么时候触发：假设集保存后未确认，或确认后又被改动。系统会做什么：拦住所有正式流程。
@@ -84,7 +84,7 @@ export function DualGatePanel({ mode, gap, assumptionGate }: DualGatePanelProps)
                     <Badge flag={card.kpi_publishable} />
                   </div>
                   <div className="mt-1 text-xs text-[var(--text-secondary)]">
-                    {planIdText(card.kpi_gate_reason) || '后端未给出原因说明'}
+                    {planIdText(businessText(card.kpi_gate_reason)) || '后端未给出原因说明'}
                   </div>
                 </div>
                 <div>
@@ -93,7 +93,7 @@ export function DualGatePanel({ mode, gap, assumptionGate }: DualGatePanelProps)
                     <Badge flag={card.gap_publishable} />
                   </div>
                   <div className="mt-1 text-xs text-[var(--text-secondary)]">
-                    {planIdText(card.gap_gate_reason) || '后端未给出原因说明'}
+                    {planIdText(businessText(card.gap_gate_reason)) || '后端未给出原因说明'}
                   </div>
                 </div>
               </div>
@@ -101,6 +101,8 @@ export function DualGatePanel({ mode, gap, assumptionGate }: DualGatePanelProps)
                 <div>方案标识：{card.plan_id}</div>
                 <div>模型计算可发布性原始值：{String(card.kpi_publishable)}</div>
                 <div>缺口口径可发布性原始值：{String(card.gap_publishable)}</div>
+                <div>模型计算可发布性原因原文：{card.kpi_gate_reason}</div>
+                <div>缺口口径可发布性原因原文：{card.gap_gate_reason}</div>
               </TechDetails>
             </div>
           ))}

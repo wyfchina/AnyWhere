@@ -49,6 +49,23 @@ function describeError(err: unknown): string {
   return '请求失败'
 }
 
+/**
+ * 原始后端报错全文：只收进「查看技术细节」折叠块，主界面一律显示中文业务提示。
+ * 返回 null 表示没有可展示的技术原文（例如纯前端提示）。
+ */
+function describeErrorDetail(err: unknown): string | null {
+  if (err instanceof ApiError) {
+    const parts = [`状态码 ${err.status}`, err.message ?? '']
+    if (err.detail !== undefined && err.detail !== null) {
+      parts.push(typeof err.detail === 'string' ? err.detail : JSON.stringify(err.detail))
+    }
+    const text = parts.filter((part) => Boolean(part)).join('\n')
+    return text || null
+  }
+  if (err instanceof Error) return err.message || null
+  return null
+}
+
 /** 后端 422 校验报告（存在 ERROR 时后端在 detail.report 里给出逐条问题）。 */
 function reportFromError(err: unknown): HeadlessValidationReport | null {
   if (!(err instanceof ApiError)) return null
@@ -173,8 +190,23 @@ export function ExecutiveWorkspace({
     review: false,
     brief: false,
   })
-  const [error, setError] = useState<string | null>(null)
+  const [error, setErrorText] = useState<string | null>(null)
+  const [errorDetail, setErrorDetail] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
+  /**
+   * 统一错误入口：主界面只显示中文业务提示，原始后端报错全文收进「查看技术细节」。
+   * 传字符串（前端提示 / 清空）时一并清掉上一条技术原文，避免展示陈旧报错。
+   */
+  const setError = (text: string | null, detail: string | null = null) => {
+    setErrorText(text)
+    setErrorDetail(detail)
+  }
+
+  /** 后端报错 → 中文业务提示 + 原始全文（折叠展示）。 */
+  const reportError = (err: unknown) => {
+    setError(describeError(err), describeErrorDetail(err))
+  }
 
   // 情景默认值跟随外部列表（首次加载或切换工程后）
   useEffect(() => {
@@ -204,7 +236,7 @@ export function ExecutiveWorkspace({
           res.presets.filter((preset) => preset.required_params.length === 0).map((p) => p.preset_id),
         )
       } catch (err) {
-        if (!cancelled) setError(describeError(err))
+        if (!cancelled) reportError(err)
       }
     })()
     return () => {
@@ -301,7 +333,7 @@ export function ExecutiveWorkspace({
             }
           }
         } catch (err) {
-          if (!cancelled) setError(describeError(err))
+          if (!cancelled) reportError(err)
         }
       })()
     }, 3000)
@@ -358,7 +390,7 @@ export function ExecutiveWorkspace({
     } catch (err) {
       const failedReport = reportFromError(err)
       if (failedReport) setReport(failedReport)
-      setError(describeError(err))
+      reportError(err)
     } finally {
       setBusy((prev) => ({ ...prev, validate: false }))
     }
@@ -388,7 +420,7 @@ export function ExecutiveWorkspace({
     } catch (err) {
       const failedReport = reportFromError(err)
       if (failedReport) setReport(failedReport)
-      setError(describeError(err))
+      reportError(err)
     } finally {
       setBusy((prev) => ({ ...prev, save: false }))
     }
@@ -409,7 +441,7 @@ export function ExecutiveWorkspace({
       setDirty(false)
       setNotice('已读取工程库中保存的假设集版本。')
     } catch (err) {
-      setError(describeError(err))
+      reportError(err)
     } finally {
       setBusy((prev) => ({ ...prev, load: false }))
     }
@@ -428,7 +460,7 @@ export function ExecutiveWorkspace({
     } catch (err) {
       const failedReport = reportFromError(err)
       if (failedReport) setReport(failedReport)
-      setError(describeError(err))
+      reportError(err)
     } finally {
       setBusy((prev) => ({ ...prev, confirm: false }))
     }
@@ -507,7 +539,7 @@ export function ExecutiveWorkspace({
       setPlans(created.map((plan) => applyBatchToPlan(plan, detail)))
       setNotice('批跑已提交，进度会实时回填。')
     } catch (err) {
-      setError(describeError(err))
+      reportError(err)
     } finally {
       setBusy((prev) => ({ ...prev, batch: false }))
     }
@@ -520,7 +552,7 @@ export function ExecutiveWorkspace({
       const res = await apiClient.headlessListJobs({ status: 'SUCCEEDED' })
       setExistingJobs(res.jobs)
     } catch (err) {
-      setError(describeError(err))
+      reportError(err)
     } finally {
       setBusy((prev) => ({ ...prev, jobs: false }))
     }
@@ -561,7 +593,7 @@ export function ExecutiveWorkspace({
       setBrief(null)
       setHtmlBrief(null)
     } catch (err) {
-      setError(describeError(err))
+      reportError(err)
     } finally {
       setBusy((prev) => ({ ...prev, jobs: false }))
     }
@@ -591,7 +623,7 @@ export function ExecutiveWorkspace({
       )
       setNotice('压测任务已提交，完成后会自动回填准时交付率与恢复时间风险带。')
     } catch (err) {
-      setError(describeError(err))
+      reportError(err)
     } finally {
       setBusy((prev) => ({ ...prev, stress: false }))
     }
@@ -630,7 +662,7 @@ export function ExecutiveWorkspace({
       setHtmlBrief(null)
       setNotice('AOP 缺口评估完成。')
     } catch (err) {
-      setError(describeError(err))
+      reportError(err)
     } finally {
       setBusy((prev) => ({ ...prev, gap: false }))
     }
@@ -661,7 +693,7 @@ export function ExecutiveWorkspace({
       setReview(res)
       setNotice('分权式 AI 质询已生成。')
     } catch (err) {
-      setError(describeError(err))
+      reportError(err)
     } finally {
       setBusy((prev) => ({ ...prev, review: false }))
     }
@@ -696,7 +728,7 @@ export function ExecutiveWorkspace({
       if (fmt === 'html') setHtmlBrief(res)
       setNotice(fmt === 'html' ? '网页版简报已生成，可直接下载。' : '核对包已生成，可下载表格文件。')
     } catch (err) {
-      setError(describeError(err))
+      reportError(err)
     } finally {
       setBusy((prev) => ({ ...prev, brief: false }))
     }
@@ -790,6 +822,13 @@ export function ExecutiveWorkspace({
         {error ? (
           <div className="mt-3 rounded-[var(--radius-sm)] bg-[var(--danger-soft)] p-3 text-xs text-[var(--danger)]">
             {error}
+          </div>
+        ) : null}
+        {errorDetail ? (
+          <div className="mt-1 text-xs text-[var(--text-secondary)]">
+            <TechDetails>
+              <div className="whitespace-pre-wrap break-words">{errorDetail}</div>
+            </TechDetails>
           </div>
         ) : null}
         {notice ? (

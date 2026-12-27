@@ -1,0 +1,56 @@
+=== 红线复核 2026-12-27 17:14:50 ===
+--- branch/head ---
+BRANCH=fix/audit-remediation-v2
+HEAD=4572710d1ee2f7444b4b2afd261fbadeb21dd70b
+BASE_MAIN=4572710d1ee2f7444b4b2afd261fbadeb21dd70b
+--- output/project.sqlite ---
+sha256=57005A9906E52374F50D37458DD9382B3CF1693638FCFB1C2910C604FA633BF4
+bytes=35422208
+expected=57005A9906E52374F50D37458DD9382B3CF1693638FCFB1C2910C604FA633BF4 / 35422208
+SQLITE_OK=True
+--- engine/no/kernel.py ---
+KERNEL_TOTAL_LINES=225
+KERNEL_NONEMPTY_LINES=225
+KERNEL_DIFF_EMPTY=True
+--- cases/ 改动 ---
+CASES_STATUS_EMPTY=True
+--- 零 DDL（本轮 diff 内 CREATE/ALTER/DROP TABLE 命中数） ---
+DDL_HITS_IN_DIFF=0
+--- MCP 只读自检 ---
+TOOL_COUNT=6
+TOOLS=diagnose_infeasibility,evaluate_financial_gap,run_no_scenario,stress_test_des,validate_assumption_set,validate_network
+EXPECTED_SET_MATCH=True
+ASSERT_READ_ONLY=PASS
+MCP_EXIT=0
+--- headless 路由快照 ---
+HEADLESS_ROUTE_COUNT=28 (expected 28)
+HEADLESS_PATH_COUNT=27 (expected 27)
+ROUTE_COUNT_OK=True
+PATH_COUNT_OK=True
+SNAPSHOT=docs/evidence/phase4/4.4-executive-ui/headless-routes.json
+SNAPSHOT_ROUTE_COUNT=28
+SNAPSHOT_PATH_COUNT=27
+ROUTES_IDENTICAL_TO_SNAPSHOT=True
+ROUTES_EXIT=0
+--- 代理环境反事实（trust_env） ---
+ENV_HTTP_PROXY=http://127.0.0.1:7897
+ENV_HTTPS_PROXY=http://127.0.0.1:7897
+ENV_NO_PROXY=None
+LOOPBACK_BASE_URL=http://127.0.0.1:57246
+trust_env=True -> HTTP 502
+trust_env=False -> HTTP 200
+--- git status（未提交 / 未推送 / 未合入 main） ---
+ M engine/headless/cli.py
+ M engine/headless/client.py
+ M engine/routing/gfa.py
+ M tests/test_audit_remediation_routing.py
+ M web/api/routers/headless.py
+ M web/api/routers/routing.py
+?? docs/evidence/phase4/audit-remediation-v2/
+WORKTREE_HAS_UNCOMMITTED=True
+AHEAD_OF_MAIN=0
+=== kernel.py 行数复核（Python splitlines 口径，修正 PowerShell Measure-Object -Line 忽略空行） ===
+KERNEL_TOTAL_LINES=250
+KERNEL_NONEMPTY_LINES=225
+KERNEL_TOTAL_OK=True
+--- L0 基线指纹守护 ---

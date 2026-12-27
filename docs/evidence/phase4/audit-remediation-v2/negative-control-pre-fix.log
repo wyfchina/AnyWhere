@@ -1,0 +1,89 @@
+F.FF                                                                     [100%]
+================================== FAILURES ===================================
+_________ test_p13_v2_scenario_a_graphhopper_reachable_has_no_warning _________
+
+endpoint_api = _EndpointApi(client=<starlette.testclient.TestClient object at 0x000001F853EE6B10>, cfg=AppConfig(root_dir=WindowsPath...e'), headless_max_concurrency=2, headless_enabled=True), project_id='bm_t1_single_chain', scenario_id='BM_T1_Baseline')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001F853EE6C90>
+
+    def test_p13_v2_scenario_a_graphhopper_reachable_has_no_warning(
+        endpoint_api: _EndpointApi, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """场景 A：存在代理环境变量 + 回环 mock GraphHopper 可达 → 200 / graphhopper / 告警为 None。"""
+        _set_dead_proxy_env(monkeypatch)
+    
+        with _loopback_server(_MockGraphHopperHandler) as gh_url:
+            applied = endpoint_api.client.post(
+                f"{HEADLESS_PREFIX}/gfa/apply",
+                json=_headless_payload(endpoint_api, routing_mode="graphhopper", graphhopper_url=gh_url),
+            )
+            assert applied.status_code == 200, applied.text
+            body = applied.json()
+            assert body["gfa"]["routing_provider"] == "graphhopper"
+>           assert body["gfa"]["degradation_warning"] is None
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           KeyError: 'degradation_warning'
+
+tests\test_audit_remediation_routing.py:448: KeyError
+____________ test_p13_v2_scenario_c_auto_fallback_carries_warning _____________
+
+endpoint_api = _EndpointApi(client=<starlette.testclient.TestClient object at 0x000001F85664F980>, cfg=AppConfig(root_dir=WindowsPath...e'), headless_max_concurrency=2, headless_enabled=True), project_id='bm_t1_single_chain', scenario_id='BM_T1_Baseline')
+
+    def test_p13_v2_scenario_c_auto_fallback_carries_warning(
+        endpoint_api: _EndpointApi,
+    ) -> None:
+        """场景 C：auto 且不可达 → dry_run 两条路径均 200 / haversine / 降级告警非空。"""
+        routed = endpoint_api.client.post(
+            "/api/routing/gfa",
+            json=_routing_payload(
+                endpoint_api,
+                routing_mode="auto",
+                graphhopper_url=UNREACHABLE_URL,
+                osrm_url=UNREACHABLE_URL,
+            ),
+        )
+        assert routed.status_code == 200, routed.text
+        routed_payload = routed.json()
+        assert routed_payload["result"]["routing_provider"] == "haversine"
+>       assert routed_payload["result"]["degradation_warning"]
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'degradation_warning'
+
+tests\test_audit_remediation_routing.py:516: KeyError
+________________ test_sdk_loopback_base_url_ignores_env_proxy _________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001F85664F0B0>
+
+    def test_sdk_loopback_base_url_ignores_env_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+        """SDK 回环 base_url 在 HTTP_PROXY / HTTPS_PROXY 下不受代理干扰（远端口径不变）。"""
+        from engine.headless.client import AnyloHeadlessClient
+    
+        _set_dead_proxy_env(monkeypatch)
+    
+        with _loopback_server(_EchoJsonHandler) as base_url:
+            with AnyloHeadlessClient(base_url, timeout=10.0) as client:
+>               assert client._client.trust_env is False  # noqa: SLF001 - 审计口径即为客户端构造参数
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E               assert True is False
+E                +  where True = <httpx.Client object at 0x000001F8568C9E50>.trust_env
+E                +    where <httpx.Client object at 0x000001F8568C9E50> = <engine.headless.client.AnyloHeadlessClient object at 0x000001F8569FFBC0>._client
+
+tests\test_audit_remediation_routing.py:565: AssertionError
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_audit_remediation_routing.py::test_p13_v2_scenario_a_graphhopper_reachable_has_no_warning
+FAILED tests/test_audit_remediation_routing.py::test_p13_v2_scenario_c_auto_fallback_carries_warning
+FAILED tests/test_audit_remediation_routing.py::test_sdk_loopback_base_url_ignores_env_proxy
+3 failed, 1 passed, 9 deselected, 6 warnings in 53.18s

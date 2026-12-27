@@ -47,6 +47,7 @@ class GfaResult:
     service_coverage: list[dict[str, Any]]
     summary: dict[str, Any]
     notes: list[str] = field(default_factory=list)
+    degradation_warning: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -60,6 +61,7 @@ class GfaResult:
             "service_coverage": self.service_coverage,
             "summary": self.summary,
             "notes": self.notes,
+            "degradation_warning": self.degradation_warning,
         }
 
 
@@ -281,10 +283,14 @@ def _solve_gfa_from_matrix(
     routing_provider: str,
     routing_service: CachedRoutingService,
     t0: float,
+    degradation_warning: str | None = None,
 ) -> GfaResult:
     n_cand = len(candidates)
     n_cust = len(customers)
     notes: list[str] = []
+    if degradation_warning:
+        # 降级告警同时写入 notes，便于已读取 notes 的前端 / 日志自动呈现
+        notes.append(f"路网降级告警：{degradation_warning}")
 
     solver_name, is_mip, solver_warnings = resolve_solver_backend(
         cfg.solver_preference,
@@ -532,6 +538,7 @@ def _solve_gfa_from_matrix(
         service_coverage=service_cov,
         summary=summary,
         notes=notes,
+        degradation_warning=degradation_warning,
     )
 
 
@@ -560,6 +567,7 @@ def run_greenfield_analysis(
         routing_provider=mat.provider,
         routing_service=rsvc,
         t0=t0,
+        degradation_warning=mat.degradation_warning,
     )
 
 
@@ -602,6 +610,7 @@ def run_gfa_k_sweep(
             routing_provider=mat.provider,
             routing_service=rsvc,
             t0=t0,
+            degradation_warning=mat.degradation_warning,
         )
         sweep_rows.append(
             {

@@ -237,5 +237,6 @@ def run_standalone_gfa(
         "project_id": req.project_id,
         "scenario_id": req.scenario_id,
         "result": res.to_dict(),
+        "degradation_warning": res.degradation_warning,
         "k_sweep": sweep,
     }

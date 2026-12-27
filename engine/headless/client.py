@@ -22,6 +22,7 @@ import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import pandas as pd
@@ -36,6 +37,12 @@ HEADLESS_PREFIX = "/api/v1/headless"
 TERMINAL_STATUSES: frozenset[str] = frozenset({"SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT"})
 
 _CSV_TO_TABLE = {filename: name for name, filename in CASE_TABLE_CSV_FILES.items()}
+
+
+def _is_loopback_base_url(base_url: str) -> bool:
+    """本机回环地址判定（localhost / ::1 / 127.*），与 GraphHopperProvider 同口径。"""
+    host = (urlsplit(str(base_url)).hostname or "").lower()
+    return host in {"localhost", "::1"} or host.startswith("127.")
 
 
 # ---------------------------------------------------------------------------
@@ -178,9 +185,19 @@ class AnyloHeadlessClient:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         self._owns_client = client is None
-        self._client = client or httpx.Client(
-            base_url=self.base_url, timeout=timeout, headers=headers, transport=transport
-        )
+        if client is not None:
+            self._client = client
+        else:
+            kwargs: dict[str, Any] = {
+                "base_url": self.base_url,
+                "timeout": timeout,
+                "headers": headers,
+                "transport": transport,
+            }
+            if _is_loopback_base_url(self.base_url):
+                # 本机回环不走系统环境变量代理，避免本机开代理软件时访问本地服务报 502
+                kwargs["trust_env"] = False
+            self._client = httpx.Client(**kwargs)
 
     # ------------------------------------------------------------------ 生命周期
 

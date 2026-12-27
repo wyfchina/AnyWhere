@@ -1,0 +1,11 @@
+{
+  "base_url": "http://127.0.0.1:8123",
+  "project_id": "bm_t1_single_chain",
+  "scenario_id": "BM_T1_Baseline",
+  "project_db": "C:\\Users\\吴一帆\\AppData\\Local\\Temp\\anylo_e2e_44\\project.sqlite",
+  "cases_dir": "C:\\Users\\吴一帆\\AppData\\Local\\Temp\\anylo_e2e_44\\cases",
+  "runs_dir": "C:\\Users\\吴一帆\\AppData\\Local\\Temp\\anylo_e2e_44\\runs",
+  "exports_dir": "C:\\Users\\吴一帆\\AppData\\Local\\Temp\\anylo_e2e_44\\exports",
+  "ui_dist_dir": "C:\\AI\\Anylo\\web\\ui\\dist",
+  "headless_state_db": "C:\\Users\\吴一帆\\AppData\\Local\\Temp\\anylo_e2e_44\\headless_state.sqlite"
+}

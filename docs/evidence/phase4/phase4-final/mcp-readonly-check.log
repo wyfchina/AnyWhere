@@ -1,0 +1,8 @@
+TOOL_COUNT=6
+TOOL=validate_network
+TOOL=run_no_scenario
+TOOL=diagnose_infeasibility
+TOOL=stress_test_des
+TOOL=validate_assumption_set
+TOOL=evaluate_financial_gap
+ASSERT_READ_ONLY=PASS

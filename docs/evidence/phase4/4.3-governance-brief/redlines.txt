@@ -1,0 +1,31 @@
+== git log --oneline -3 ==
+b6ccdb1 feat(phase4): 4.2-3 商业假设台账全类型补齐 + 台账自动驱动求解（Q8-A 两张新表、确定性编译器、台账驱动 /batches 与无状态沙盘、三向权衡预设）
+a41d229 feat(phase4): 4.2-2 NO→DES 显式桥接 + 一键压测 + job 结果转缺口评估
+9bb6d49 feat(phase4): 4.2-1 GFA→NO 一键入口（候选站点+选址属性落库，车道待补清单不臆造，四入口暴露）
+== git status --porcelain ==
+ M engine/headless/cli.py
+ M engine/headless/client.py
+ M tests/test_headless_api.py
+ M tests/test_headless_cli.py
+ M tests/test_headless_sdk.py
+ M web/api/routers/headless.py
+?? docs/evidence/phase4/4.3-governance-brief/
+?? engine/ai_governance/executive.py
+?? engine/no/postprocess/executive_brief.py
+?? engine/no/postprocess/executive_evidence.py
+?? tests/test_executive_brief.py
+?? tests/test_executive_governance.py
+== git diff HEAD -- engine/no/kernel.py (应为空) ==
+== kernel.py 行数 ==
+250
+== output/project.sqlite sha256 / size ==
+57005A9906E52374F50D37458DD9382B3CF1693638FCFB1C2910C604FA633BF4
+35422208
+== git diff --stat HEAD ==
+ engine/headless/cli.py      | 192 ++++++++++++++++++++++++
+ engine/headless/client.py   |  56 +++++++
+ tests/test_headless_api.py  | 214 +++++++++++++++++++++++++++
+ tests/test_headless_cli.py  | 117 ++++++++++++++-
+ tests/test_headless_sdk.py  |  46 ++++++
+ web/api/routers/headless.py | 353 ++++++++++++++++++++++++++++++++++++++++++++
+ 6 files changed, 977 insertions(+), 1 deletion(-)

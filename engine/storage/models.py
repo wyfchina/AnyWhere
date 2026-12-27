@@ -1108,3 +1108,156 @@ class HeadlessBatchItemRow(Base):
         String(64), ForeignKey("headless_jobs.job_id", ondelete="CASCADE"), index=True
     )
     sequence: Mapped[int] = mapped_column(Integer, default=0)
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 / 4.1-2：商业假设台账与 AOP 目标（Q8-A：只增新表，不改任何既有表列）
+# 字段规则唯一来源为 engine/schema_registry.py；本处只是持久化映射。
+# ---------------------------------------------------------------------------
+
+
+class BusinessAssumptionSetRow(Base):
+    """商业假设集头（``business_assumption_sets``）。"""
+
+    __tablename__ = "business_assumption_sets"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id", "scenario_id", "assumption_set_id", name="uq_business_assumption_set"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128), index=True)
+    assumption_set_id: Mapped[str] = mapped_column(String(128), index=True)
+    name: Mapped[str] = mapped_column(String(256))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(16), default="DRAFT")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class BusinessAssumptionRow(Base):
+    """商业假设明细（``business_assumptions``）。"""
+
+    __tablename__ = "business_assumptions"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "scenario_id",
+            "assumption_set_id",
+            "assumption_type",
+            "scope",
+            "target_id",
+            name="uq_business_assumption",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128), index=True)
+    assumption_set_id: Mapped[str] = mapped_column(String(128), index=True)
+    assumption_type: Mapped[str] = mapped_column(String(32))
+    scope: Mapped[str] = mapped_column(String(16))
+    target_id: Mapped[str] = mapped_column(String(128))
+    multiplier: Mapped[float] = mapped_column(Float, default=1.0)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AopTargetRow(Base):
+    """AOP 经营目标（``aop_targets``）。"""
+
+    __tablename__ = "aop_targets"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id", "scenario_id", "assumption_set_id", "metric", name="uq_aop_target"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128), index=True)
+    assumption_set_id: Mapped[str] = mapped_column(String(128), index=True)
+    metric: Mapped[str] = mapped_column(String(32))
+    target_value: Mapped[float] = mapped_column(Float)
+    period: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class BusinessAssumptionSiteStateRow(Base):
+    """商业假设·候选站点取舍（``business_assumption_site_states``；4.2-3 Q8-A 新增表）。"""
+
+    __tablename__ = "business_assumption_site_states"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "scenario_id",
+            "assumption_set_id",
+            "site_id",
+            name="uq_business_assumption_site_state",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128), index=True)
+    assumption_set_id: Mapped[str] = mapped_column(String(128), index=True)
+    site_id: Mapped[str] = mapped_column(String(128))
+    inclusion_type: Mapped[str] = mapped_column(String(16))
+    initially_open: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class BusinessAssumptionRunParamRow(Base):
+    """商业假设·运行口径参数（``business_assumption_run_params``；4.2-3 Q8-A 新增表）。
+
+    同一（工程, 情景, 假设集）至多一行；``wacc_annual_rate`` 与 ``objective_mode`` 各自可空。
+    """
+
+    __tablename__ = "business_assumption_run_params"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "scenario_id",
+            "assumption_set_id",
+            name="uq_business_assumption_run_param",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128), index=True)
+    assumption_set_id: Mapped[str] = mapped_column(String(128), index=True)
+    wacc_annual_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    objective_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AssumptionSetConfirmationRow(Base):
+    """假设集版本确认记录（``assumption_set_confirmations``）。
+
+    - 每个（工程, 情景, 假设集）至多一行；重新确认即覆盖 ``version_hash`` 与确认时间；
+    - ``version_hash`` 为确认当时假设集内容（头 + 明细 + AOP 目标）的确定性快照哈希
+      （见 ``engine/assumption_gate.py``），有状态运行 / 缺口评估据此判定
+      「未确认 / 确认之后又被修改」；
+    - Q8-A：只增新表，不改任何既有表列。
+    """
+
+    __tablename__ = "assumption_set_confirmations"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id", "scenario_id", "assumption_set_id", name="uq_assumption_set_confirmation"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    scenario_id: Mapped[str] = mapped_column(String(128))
+    assumption_set_id: Mapped[str] = mapped_column(String(128))
+    version_hash: Mapped[str] = mapped_column(String(64))
+    validation_summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)

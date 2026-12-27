@@ -1,5 +1,9 @@
 import type {
   AlxOutputDirItem,
+  AssumptionConfirmResponse,
+  AssumptionLoadResponse,
+  AssumptionSaveResponse,
+  AssumptionValidateResponse,
   AsyncJob,
   ClusterPreviewResponse,
   CompareMode,
@@ -18,6 +22,9 @@ import type {
   EtlCheckResponse,
   ExampleProjectItem,
   ExcelImportResponse,
+  ExecutiveBriefResponse,
+  ExecutiveReviewResponse,
+  GapReportResponse,
   GfaResponse,
   GisNetworkResponse,
   GovernanceChallengeResponseItem,
@@ -25,6 +32,12 @@ import type {
   GovernanceReviewSummaryItem,
   GovernanceSignOffDecision,
   GovernanceSignOffRecord,
+  HeadlessBatchDetailResponse,
+  HeadlessBatchSubmitResponse,
+  HeadlessDesSubmitResponse,
+  HeadlessJobDetailResponse,
+  HeadlessJobListResponse,
+  HeadlessJobResultResponse,
   OdMatrixResponse,
   OperationsResponse,
   OperationalSnapshot,
@@ -59,6 +72,7 @@ import type {
   TimeseriesResponse,
   TraceChainResponse,
   TraceListResponse,
+  TradeoffPresetsResponse,
   UpdateTableResponse,
 } from './types'
 
@@ -102,6 +116,9 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
   return (await resp.json()) as T
 }
+
+/** Headless API 统一前缀（4.1–4.4 共用；鉴权由后端统一 Token / 回环策略处理）。 */
+const HEADLESS_BASE = '/api/v1/headless'
 
 export const apiClient = {
   listProjects: () => requestJson<{ projects: ProjectItem[] }>('/api/projects'),
@@ -818,4 +835,159 @@ export const apiClient = {
         body: JSON.stringify(payload),
       },
     ),
+
+  // -------------------------------------------------------------------------
+  // Phase 4 / 4.4：高管决策闭环（严格复用 4.1–4.3 既有 /api/v1/headless/* 端点；
+  // 前端不重写任何校验 / 缺口计算 / 门禁判定，判定一律取后端返回）
+  // -------------------------------------------------------------------------
+
+  /** 无状态沙盘校验假设集载荷（后端统一 registry 校验 + 版本哈希；不写库）。 */
+  headlessValidateAssumptions: (payload: Record<string, unknown>) =>
+    requestJson<AssumptionValidateResponse>(`${HEADLESS_BASE}/assumptions/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  /** 整集覆盖写入假设集（只写 4.1-2 新增独立表）。 */
+  headlessSaveAssumptionSet: (assumptionSetId: string, payload: Record<string, unknown>) =>
+    requestJson<AssumptionSaveResponse>(
+      `${HEADLESS_BASE}/assumptions/${encodeURIComponent(assumptionSetId)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  /** 读取已保存假设集五表 + 当前版本哈希与门禁判定（不写库）。 */
+  headlessLoadAssumptionSet: (assumptionSetId: string, scope: { project_id: string; scenario_id: string }) => {
+    const qs = new URLSearchParams({ project_id: scope.project_id, scenario_id: scope.scenario_id })
+    return requestJson<AssumptionLoadResponse>(
+      `${HEADLESS_BASE}/assumptions/${encodeURIComponent(assumptionSetId)}?${qs.toString()}`,
+    )
+  },
+
+  /** 确认假设集当前版本（存在 ERROR 时后端 422 拒绝，不写确认记录）。 */
+  headlessConfirmAssumptionSet: (
+    assumptionSetId: string,
+    scope: { project_id: string; scenario_id: string },
+  ) =>
+    requestJson<AssumptionConfirmResponse>(
+      `${HEADLESS_BASE}/assumptions/${encodeURIComponent(assumptionSetId)}/confirm`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(scope),
+      },
+    ),
+
+  /** 三向经营权衡预设（不给 params 只返回描述与必填槽位）。 */
+  headlessTradeoffPresets: (params?: Record<string, number>) =>
+    requestJson<TradeoffPresetsResponse>(`${HEADLESS_BASE}/assumptions/tradeoff-presets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params ? { params } : {}),
+    }),
+
+  /** 发起 NO 批跑（有状态：需工程输入版本已确认；传 assumption_set_id 时过假设集确认门禁）。 */
+  headlessSubmitBatch: (payload: Record<string, unknown>) =>
+    requestJson<HeadlessBatchSubmitResponse>(`${HEADLESS_BASE}/batches`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  headlessGetBatch: (batchId: string) =>
+    requestJson<HeadlessBatchDetailResponse>(
+      `${HEADLESS_BASE}/batches/${encodeURIComponent(batchId)}`,
+    ),
+
+  headlessListJobs: (params?: { status?: string; batch_id?: string }) => {
+    const qs = new URLSearchParams()
+    if (params?.status) qs.set('status', params.status)
+    if (params?.batch_id) qs.set('batch_id', params.batch_id)
+    const suffix = qs.toString()
+    return requestJson<HeadlessJobListResponse>(
+      `${HEADLESS_BASE}/jobs${suffix ? `?${suffix}` : ''}`,
+    )
+  },
+
+  headlessGetJob: (jobId: string) =>
+    requestJson<HeadlessJobDetailResponse>(`${HEADLESS_BASE}/jobs/${encodeURIComponent(jobId)}`),
+
+  headlessGetJobResult: (jobId: string) =>
+    requestJson<HeadlessJobResultResponse>(`${HEADLESS_BASE}/jobs/${encodeURIComponent(jobId)}/result`),
+
+  /** NO → DES 一键压测（异步 202 + job_id）。 */
+  headlessSubmitDesFromNo: (payload: Record<string, unknown>) =>
+    requestJson<HeadlessDesSubmitResponse>(`${HEADLESS_BASE}/des/from-no`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  /** 无状态沙盘 AOP 缺口评估（方案 = 已解 NO job，可选附带 DES job）。 */
+  headlessEvaluateGapFromJobs: (payload: Record<string, unknown>) =>
+    requestJson<GapReportResponse>(`${HEADLESS_BASE}/assumptions/evaluate-gap-from-jobs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  /** 有状态正式 AOP 缺口评估（强制假设集确认门禁）。 */
+  headlessEvaluateGapFromJobsStateful: (
+    assumptionSetId: string,
+    payload: Record<string, unknown>,
+  ) =>
+    requestJson<GapReportResponse>(
+      `${HEADLESS_BASE}/assumptions/${encodeURIComponent(assumptionSetId)}/evaluate-gap-from-jobs`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  /** 无状态沙盘分权式 AI 质询（强制草稿态）。 */
+  headlessExecutiveReview: (payload: Record<string, unknown>) =>
+    requestJson<ExecutiveReviewResponse>(`${HEADLESS_BASE}/governance/executive-review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  /** 有状态正式分权式 AI 质询（过假设集确认门禁 + job 闭环证据）。 */
+  headlessExecutiveReviewStateful: (assumptionSetId: string, payload: Record<string, unknown>) =>
+    requestJson<ExecutiveReviewResponse>(
+      `${HEADLESS_BASE}/assumptions/${encodeURIComponent(assumptionSetId)}/executive-review`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  /** 无状态沙盘高管决策简报（fmt=json|html|xlsx，强制草稿态）。 */
+  headlessExecutiveBrief: (payload: Record<string, unknown>) =>
+    requestJson<ExecutiveBriefResponse>(`${HEADLESS_BASE}/briefs/executive`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  /** 有状态正式高管决策简报（过假设集确认门禁 + job 闭环）。 */
+  headlessExecutiveBriefStateful: (assumptionSetId: string, payload: Record<string, unknown>) =>
+    requestJson<ExecutiveBriefResponse>(
+      `${HEADLESS_BASE}/assumptions/${encodeURIComponent(assumptionSetId)}/briefs/executive`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  /** 已导出简报文件下载（4.4 新增只读下载端点；只允许 exports/briefs 下的简报文件名白名单）。 */
+  headlessBriefDownloadUrl: (fileName: string) =>
+    `${HEADLESS_BASE}/briefs/download?file=${encodeURIComponent(fileName)}`,
 }

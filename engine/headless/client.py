@@ -300,8 +300,13 @@ class AnyloHeadlessClient:
         webhook_url: str | None = None,
         case_id: str | None = None,
         no_tables: Mapping[str, Any] | None = None,
+        assumption_ledger: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """单次 NO 求解（默认 ``sync=True`` 阻塞等待并返回完整结果）。"""
+        """单次 NO 求解（默认 ``sync=True`` 阻塞等待并返回完整结果）。
+
+        4.2-3：``assumption_ledger`` 为可选内联假设台账（无状态沙盘，不要求入库确认；
+        结果显式标注 ``assumption_set_confirmed = false``）。
+        """
         body, content = _split_case_input(tables=tables, case_path=case_path)
         scalars: dict[str, Any] = {
             "level": level,
@@ -310,6 +315,8 @@ class AnyloHeadlessClient:
         }
         if config is not None:
             scalars["config"] = dict(config)
+        if assumption_ledger is not None:
+            scalars["assumption_ledger"] = dict(assumption_ledger)
         if timeout_seconds is not None:
             scalars["timeout_seconds"] = timeout_seconds
         if max_threads is not None:
@@ -407,14 +414,20 @@ class AnyloHeadlessClient:
         max_threads: int | None = None,
         idempotency_key: str | None = None,
         webhook_url: str | None = None,
+        assumption_set_id: str | None = None,
     ) -> dict[str, Any]:
-        """提交情景参数矩阵批跑（前置运行硬门禁，零绕过）。"""
+        """提交情景参数矩阵批跑（前置运行硬门禁，零绕过）。
+
+        给出 ``assumption_set_id`` 时额外强制 4.1-2 假设集门禁（版本哈希 + 确认状态）。
+        """
         body: dict[str, Any] = {
             "project_id": project_id,
             "scenario_id": scenario_id,
             "level": level,
             "include_paths": include_paths,
         }
+        if assumption_set_id is not None:
+            body["assumption_set_id"] = assumption_set_id
         if config is not None:
             body["config"] = dict(config)
         if variants:
@@ -449,6 +462,248 @@ class AnyloHeadlessClient:
                 return detail
             time.sleep(interval)
         raise AnyloError(f"批次未在 {timeout}s 内全部终态：{detail.get('progress')}")
+
+    # ------------------------------------------------------------------ 4.1-2 假设台账
+
+    def validate_assumption_set(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """无状态沙盘校验假设集载荷（统一 registry 校验 + 版本哈希；不写库、不要求确认）。"""
+        return self._json(
+            self._request("POST", "/assumptions/validate", json_body=dict(payload))
+        )
+
+    def compile_assumption_set(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """4.2-3 无状态台账编译预览（内联台账 → overlay / config + 逐条留痕；零 DB、零求解）。"""
+        return self._json(
+            self._request("POST", "/assumptions/compile", json_body=dict(payload))
+        )
+
+    def get_tradeoff_presets(
+        self, params: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """4.2-3 三向经营权衡预设；给出 ``params`` 时物化数值槽位（缺参 ``422``）。"""
+        return self._json(
+            self._request(
+                "POST",
+                "/assumptions/tradeoff-presets",
+                json_body={} if params is None else {"params": dict(params)},
+            )
+        )
+
+    def put_assumption_set(
+        self,
+        assumption_set_id: str,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str,
+        scenario_id: str,
+    ) -> dict[str, Any]:
+        """整集覆盖写入假设集（只写 4.1-2 新增的独立表）。"""
+        body = {**dict(payload), "project_id": project_id, "scenario_id": scenario_id}
+        return self._json(
+            self._request("PUT", f"/assumptions/{assumption_set_id}", json_body=body)
+        )
+
+    def get_assumption_set(
+        self, assumption_set_id: str, *, project_id: str, scenario_id: str
+    ) -> dict[str, Any]:
+        """读取假设集三张表 + 版本哈希 + 门禁判定。"""
+        return self._json(
+            self._request(
+                "GET",
+                f"/assumptions/{assumption_set_id}",
+                params={"project_id": project_id, "scenario_id": scenario_id},
+            )
+        )
+
+    def confirm_assumption_set(
+        self, assumption_set_id: str, *, project_id: str, scenario_id: str
+    ) -> dict[str, Any]:
+        """确认假设集当前版本（存在 ``ERROR`` 时抛 :class:`AnyloGateBlockedError`）。"""
+        return self._json(
+            self._request(
+                "POST",
+                f"/assumptions/{assumption_set_id}/confirm",
+                json_body={"project_id": project_id, "scenario_id": scenario_id},
+            )
+        )
+
+    def evaluate_financial_gap(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        """AOP 缺口评估。
+
+        * 给出 ``assumption_set_id`` → 有状态正式评估（强制版本哈希 + 确认状态，
+          未确认 / 确认后被改抛 :class:`AnyloGateBlockedError`，``reason_code`` 为
+          ``NOT_CONFIRMED`` / ``DATA_CHANGED``）；
+        * 缺省 → 无状态沙盘评估（载荷自带 AOP 目标，输出 ``assumption_set_confirmed = false``）。
+        """
+        body = dict(payload)
+        if assumption_set_id:
+            body["project_id"] = project_id
+            body["scenario_id"] = scenario_id
+            return self._json(
+                self._request(
+                    "POST", f"/assumptions/{assumption_set_id}/evaluate-gap", json_body=body
+                )
+            )
+        return self._json(self._request("POST", "/assumptions/evaluate-gap", json_body=body))
+
+    # ------------------------------------------------------------------ 4.2-1 GFA 一键入口
+
+    def apply_gfa(
+        self,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        project_id: str,
+        scenario_id: str,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """GFA 候选点一键写入候选站点与 ``site_facility_options``（不写车道）。
+
+        返回体含 ``plan``（新增行 / 跳过行 / timezone 来源）、``lane_gap``（待补车道显式报错
+        与清单）、``writes``（落库结果）与 ``requires_reconfirm``（落库后需重新确认输入版本）。
+        ``dry_run=True`` 只输出计划与规范校验结果，不写库。
+        """
+        body = {**dict(payload or {}), "project_id": project_id, "scenario_id": scenario_id}
+        body["dry_run"] = bool(dry_run)
+        return self._json(self._request("POST", "/gfa/apply", json_body=body))
+
+    # ------------------------------------------------------------------ 4.2-2 NO → DES 桥接
+
+    def stress_test_des_from_no(
+        self,
+        no_job_id: str,
+        *,
+        iteration: int | None = None,
+        replications: int | None = None,
+        seed: int | None = None,
+        des_config: Mapping[str, Any] | None = None,
+        dry_run: bool = False,
+        sync: bool = True,
+        timeout_seconds: float | None = None,
+        max_threads: int | None = None,
+        idempotency_key: str | None = None,
+        webhook_url: str | None = None,
+    ) -> dict[str, Any]:
+        """对已解 NO 方案一键发起 DES 压测（NO 开闭决策 → 显式 overlay → 过滤站点后编译）。
+
+        ``dry_run=True`` 只返回 overlay / 过滤留痕 / 网络校验结果；``sync=True`` 阻塞等待终态结果
+        （OTIF P10/P50/P90 + TTR）；桥接口径缺口（车道缺失 / 需求不可达 / 网络不连通）抛
+        :class:`AnyloGateBlockedError`（``422``）。
+        """
+        body: dict[str, Any] = {
+            "no_job_id": no_job_id,
+            "dry_run": bool(dry_run),
+            "sync": sync,
+        }
+        if iteration is not None:
+            body["iteration"] = int(iteration)
+        if replications is not None:
+            body["replications"] = int(replications)
+        if seed is not None:
+            body["seed"] = int(seed)
+        if des_config is not None:
+            body["des_config"] = dict(des_config)
+        if timeout_seconds is not None:
+            body["timeout_seconds"] = timeout_seconds
+        if max_threads is not None:
+            body["max_threads"] = max_threads
+        if webhook_url is not None:
+            body["webhook_url"] = webhook_url
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._json(
+            self._request("POST", "/des/from-no", json_body=body, headers=headers)
+        )
+
+    def evaluate_financial_gap_from_jobs(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        """AOP 缺口评估（方案由已解 NO job / 附带 DES job 提供）。
+
+        * 给出 ``assumption_set_id`` → 有状态正式评估（强制版本哈希 + 确认状态，未确认 /
+          确认后被改抛 :class:`AnyloGateBlockedError`）；
+        * 缺省 → 无状态沙盘评估（载荷自带 AOP 目标，输出 ``assumption_set_confirmed = false``）。
+        """
+        body = dict(payload)
+        if assumption_set_id:
+            body["project_id"] = project_id
+            body["scenario_id"] = scenario_id
+            return self._json(
+                self._request(
+                    "POST",
+                    f"/assumptions/{assumption_set_id}/evaluate-gap-from-jobs",
+                    json_body=body,
+                )
+            )
+        return self._json(
+            self._request("POST", "/assumptions/evaluate-gap-from-jobs", json_body=body)
+        )
+
+    # ------------------------------------------------------------------ 4.3 分权质询与高管简报
+
+    def executive_governance_review(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        """4.3 分权式 AI 质询（只读计算型：仅强制质询、无商业决策硬否决权、不改输入与求解数值）。
+
+        * 给出 ``assumption_set_id`` → 有状态正式质询（job 闭环；未确认 / 确认后被改抛
+          :class:`AnyloGateBlockedError`）；
+        * 缺省 → 无状态沙盘质询（需显式 ``gap_report``；输出 ``draft=true`` 且
+          ``assumption_set_confirmed=false``）。
+        """
+        body = dict(payload)
+        if assumption_set_id:
+            body["project_id"] = project_id
+            body["scenario_id"] = scenario_id
+            return self._json(
+                self._request(
+                    "POST",
+                    f"/assumptions/{assumption_set_id}/executive-review",
+                    json_body=body,
+                )
+            )
+        return self._json(self._request("POST", "/governance/executive-review", json_body=body))
+
+    def export_executive_brief(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        project_id: str | None = None,
+        scenario_id: str | None = None,
+        assumption_set_id: str | None = None,
+    ) -> dict[str, Any]:
+        """4.3 高管决策简报（``payload["fmt"]`` 取 ``json`` / ``html`` / ``xlsx``）。
+
+        HTML / Excel 产物落服务端 ``exports/briefs/`` 并在 ``artifacts`` 中回传路径；
+        有状态入口沿用假设集确认门禁，无状态入口强制草稿态。
+        """
+        body = dict(payload)
+        if assumption_set_id:
+            body["project_id"] = project_id
+            body["scenario_id"] = scenario_id
+            return self._json(
+                self._request(
+                    "POST",
+                    f"/assumptions/{assumption_set_id}/briefs/executive",
+                    json_body=body,
+                )
+            )
+        return self._json(self._request("POST", "/briefs/executive", json_body=body))
 
     # ------------------------------------------------------------------ 任务生命周期
 

@@ -1,0 +1,75 @@
+............F..............                                              [100%]
+================================== FAILURES ===================================
+______________ test_webhook_success_retry_and_unreachable_target ______________
+
+api = _Api(client=<starlette.testclient.TestClient object at 0x00000166A667FBC0>, app=<fastapi.applications.FastAPI object a...dinator object at 0x00000166A667E630>, notifier=<engine.headless.webhook.WebhookNotifier object at 0x00000166A660CBF0>)
+json_tables = {'bom': [{'bom_id': 'BOM_FG_A', 'component_qty': 1.0, 'component_sku_id': 'RM_01', 'finished_sku_id': 'FG_A'}], 'chang... ...}, {'dest_site_id': 'CUST_01', 'edge_id': 'DE_2', 'lane_id': 'LANE_DC_CUST', 'origin_site_id': 'DC_01', ...}], ...}
+
+    def test_webhook_success_retry_and_unreachable_target(
+        api: _Api, json_tables: dict[str, list[dict[str, Any]]]
+    ) -> None:
+        """终态回调：重试后成功投递；目标不可达不影响任务 ``SUCCEEDED``。"""
+        receiver = _WebhookReceiver(fail_first=2)
+        try:
+            payload = _solve_payload(
+                json_tables,
+                sync=False,
+                include_paths=False,
+                webhook_url=receiver.url,
+            )
+            response = api.client.post(f"{HEADLESS_PREFIX}/no/solve", json=payload)
+            assert response.status_code == 202, response.text
+            job_id = response.json()["job_id"]
+    
+            final = _wait_job_terminal(api.client, job_id)
+            assert final["status"] == "SUCCEEDED"
+            api.notifier.wait_idle(60.0)
+    
+            deliveries = api.notifier.deliveries(job_id)
+            assert deliveries, "终态回调必须有投递留痕"
+            assert deliveries[-1]["delivered"] is True
+            assert len(deliveries[-1]["attempts"]) == 3
+            assert len(receiver.requests) >= 3
+            assert receiver.requests[-1]["event"] == "job.terminal"
+            assert receiver.requests[-1]["job_id"] == job_id
+            assert receiver.requests[-1]["status"] == "SUCCEEDED"
+        finally:
+            receiver.close()
+    
+        # 目标不可达：任务仍 SUCCEEDED，投递失败独立留痕
+        unreachable = _solve_payload(
+            json_tables,
+            sync=False,
+            include_paths=False,
+            webhook_url="http://127.0.0.1:9/hook",
+        )
+        second = api.client.post(f"{HEADLESS_PREFIX}/no/solve", json=unreachable)
+        assert second.status_code == 202, second.text
+        second_id = second.json()["job_id"]
+        final_second = _wait_job_terminal(api.client, second_id)
+        assert final_second["status"] == "SUCCEEDED"
+        api.notifier.wait_idle(60.0)
+    
+        failed_deliveries = api.notifier.deliveries(second_id)
+>       assert failed_deliveries, "目标不可达也必须留痕"
+E       AssertionError: 目标不可达也必须留痕
+E       assert []
+
+tests\test_headless_api.py:784: AssertionError
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_headless_api.py::test_webhook_success_retry_and_unreachable_target
+1 failed, 26 passed, 6 warnings in 170.64s (0:02:50)

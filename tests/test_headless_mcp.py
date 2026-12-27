@@ -3,7 +3,8 @@
 每个用例都通过**真实子进程**（``python -m engine.headless.mcp_server``）的
 **stdin / stdout JSON-RPC 2.0 管道**交互，覆盖：
 
-1. ``initialize`` → ``notifications/initialized`` → ``tools/list``：严格只有 4 个只读 / 计算型工具，
+1. ``initialize`` → ``notifications/initialized`` → ``tools/list``：严格只有 6 个只读 / 计算型工具
+   （3.3 的 4 个 + 4.1-2 的 ``validate_assumption_set`` / ``evaluate_financial_gap``），
    且**无任何写库越权工具**；
 2. ``validate_network``：合法输入通过、含 ``ERROR`` 输入被零 ERROR 硬门禁阻断（带单元格级报告）；
 3. ``run_no_scenario``：目标分解 + 全路径 4 视图摘要 + ``kpi_publishable`` + ``run_manifest``；
@@ -49,6 +50,9 @@ EXPECTED_TOOLS = {
     "run_no_scenario",
     "diagnose_infeasibility",
     "stress_test_des",
+    # 4.1-2 新增：假设集校验与 AOP 缺口评估（均为只读 / 计算型，不暴露任何写库工具）
+    "validate_assumption_set",
+    "evaluate_financial_gap",
 }
 
 
@@ -155,7 +159,7 @@ def mcp(tmp_path_factory: pytest.TempPathFactory) -> Any:
 
 
 def test_mcp_initialize_ping_and_read_only_tool_list(mcp: _McpClient) -> None:
-    """``tools/list`` 严格只有 4 个只读 / 计算型工具，且自检无写库越权工具。"""
+    """``tools/list`` 严格只有 6 个只读 / 计算型工具，且自检无写库越权工具。"""
     assert mcp.request("ping")["result"] == {}
 
     tools = mcp.request("tools/list")["result"]["tools"]
@@ -167,9 +171,14 @@ def test_mcp_initialize_ping_and_read_only_tool_list(mcp: _McpClient) -> None:
         assert tool["description"].strip()
         schema = tool["inputSchema"]
         assert schema["type"] == "object"
-        assert schema["required"] == ["case_path"]
         assert schema["additionalProperties"] is False
-        assert "case_path" in schema["properties"]
+        if tool["name"] in {"validate_assumption_set", "evaluate_financial_gap"}:
+            # 4.1-2 新工具的必填入参是 payload（假设集 / 缺口评估载荷），不是 case_path
+            assert schema["required"] == ["payload"]
+            assert "payload" in schema["properties"]
+        else:
+            assert schema["required"] == ["case_path"]
+            assert "case_path" in schema["properties"]
 
     # 显式越权自检：工具名不得命中任何写操作关键字
     assert_read_only_tools(tools)
@@ -316,3 +325,128 @@ def test_mcp_stress_test_des(mcp: _McpClient, case_dir: Path) -> None:
     )
     assert payload["n_replications"] == 2
     assert payload["run_manifest"]["job_type"] == "DES_STRESS"
+
+
+# ---------------------------------------------------------------- 6 4.1-2 假设集与缺口评估
+
+ASSUMPTION_PAYLOAD: dict[str, Any] = {
+    "assumption_set": {
+        "project_id": "P-MCP",
+        "scenario_id": "BASE",
+        "assumption_set_id": "AS-MCP",
+        "name": "MCP 沙盘假设集",
+    },
+    "assumptions": [
+        {
+            "assumption_set_id": "AS-MCP",
+            "assumption_type": "RAW_MATERIAL_PRICE",
+            "scope": "GLOBAL",
+            "target_id": "*",
+            "multiplier": 1.15,
+        }
+    ],
+    "aop_targets": [
+        {"assumption_set_id": "AS-MCP", "metric": "revenue_cny", "target_value": 1000.0},
+        {"assumption_set_id": "AS-MCP", "metric": "gross_profit_cny", "target_value": 200.0},
+        {"assumption_set_id": "AS-MCP", "metric": "otif_ratio", "target_value": 0.9},
+    ],
+}
+
+GAP_PLANS: list[dict[str, Any]] = [
+    {
+        "plan_id": "P1",
+        "label": "基准方案",
+        "revenue_cny": 1000.0,
+        "gross_profit_cny": 180.0,
+        "working_capital_cny": 300.0,
+        "working_capital_cost_cny": 12.0,
+        "otif_p10": 0.82,
+        "otif_p50": 0.9,
+        "otif_p90": 0.95,
+        "kpi_publishable": True,
+    },
+    {
+        "plan_id": "P2",
+        "label": "方案二",
+        "revenue_cny": 1000.0,
+        "gross_profit_cny": 150.0,
+        "working_capital_cny": 240.0,
+        "otif_p10": 0.88,
+        "kpi_publishable": True,
+    },
+]
+
+
+def test_mcp_validate_assumption_set(mcp: _McpClient) -> None:
+    """``validate_assumption_set``：无状态沙盘校验 + 版本哈希，输出 ``assumption_set_confirmed=false``。"""
+    ok = mcp.call_tool("validate_assumption_set", {"payload": ASSUMPTION_PAYLOAD})
+    assert ok["isError"] is False
+    payload = ok["structuredContent"]
+    assert payload["counts"]["ERROR"] == 0
+    assert payload["blocking"] is False
+    assert payload["assumption_set_confirmed"] is False
+    assert payload["version_hash"]
+
+    blocked = mcp.call_tool(
+        "validate_assumption_set",
+        {
+            "payload": {
+                **ASSUMPTION_PAYLOAD,
+                "aop_targets": [
+                    {"assumption_set_id": "AS-MCP", "metric": "otif_ratio", "target_value": 1.5}
+                ],
+            }
+        },
+    )
+    assert blocked["isError"] is True
+    issues = blocked["structuredContent"]["report"]["issues"]
+    assert any(issue["code"] == "E_CONDITIONAL" for issue in issues)
+
+    unknown_argument = mcp.request(
+        "tools/call",
+        {"name": "validate_assumption_set", "arguments": {"payload": ASSUMPTION_PAYLOAD, "force": True}},
+    )
+    assert unknown_argument["error"]["code"] == -32602
+
+
+def test_mcp_evaluate_financial_gap_stateless(mcp: _McpClient) -> None:
+    """``evaluate_financial_gap``（无状态）：缺口瀑布 + 权衡卡，经营缺口不改写 ``kpi_publishable``。"""
+    result = mcp.call_tool(
+        "evaluate_financial_gap",
+        {"payload": {**ASSUMPTION_PAYLOAD, "plans": GAP_PLANS, "baseline_plan_id": "P1"}},
+    )
+    assert result["isError"] is False
+    body = result["structuredContent"]
+    assert body["assumption_set_confirmed"] is False
+    assert body["baseline_plan_id"] == "P1"
+    cards = {card["plan_id"]: card for card in body["cards"]}
+    assert set(cards) == {"P1", "P2"}
+    assert cards["P1"]["business_status"] in {"ON_TRACK", "AT_RISK", "GAP_EXCEEDED"}
+    assert cards["P1"]["gap_publishable"] is True
+    # 经营缺口不得改写既有 kpi_publishable
+    assert cards["P1"]["kpi_publishable"] is True
+    assert cards["P2"]["kpi_publishable"] is True
+    # 毛利未达 AOP 目标 → 缺口为正；方案二相对基准利润更差
+    assert cards["P1"]["gross_profit_shortfall_cny"] == 20.0
+    assert cards["P2"]["profit_delta_vs_baseline_cny"] == -30.0
+
+    caliber = mcp.call_tool(
+        "evaluate_financial_gap",
+        {
+            "payload": {
+                **ASSUMPTION_PAYLOAD,
+                "plans": [
+                    {
+                        **GAP_PLANS[0],
+                        "revenue_cny": 0.0,
+                        "caliber_gaps": {"revenue_cny": "产品未配售价，收入归零"},
+                    }
+                ],
+            }
+        },
+    )
+    assert caliber["isError"] is False
+    card = caliber["structuredContent"]["cards"][0]
+    assert card["gap_publishable"] is False
+    assert "收入" in card["gap_gate_reason"]
+    assert card["kpi_publishable"] is True

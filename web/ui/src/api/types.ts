@@ -5,8 +5,8 @@ export type CurrencyUnit = 'USD' | 'CNY'
 /** 一级导航（Phase 1 收口为 6 页）：决策总览 / 数据工坊 / 路网与 GFA / NO / DES / 治理。 */
 export type NavSection = 'overview' | 'studio' | 'network' | 'sop' | 'des' | 'governance'
 
-/** 决策总览内部子页签：原「财务 P&L 与对账」「库存、运输与碳排」两个一级页面并入此处。 */
-export type OverviewTab = 'summary' | 'financials' | 'operations'
+/** 决策总览内部子页签：原「财务 P&L 与对账」「库存、运输与碳排」两个一级页面并入此处；4.4 增加「高管决策闭环」。 */
+export type OverviewTab = 'summary' | 'financials' | 'operations' | 'executive'
 
 /** AI 治理前提质询给出的验证入口；后端仍可能返回已下线的 shopfloor，前端需做映射。 */
 export type SuggestedNavTarget = 'des' | 'sop' | 'network' | 'studio' | 'shopfloor'
@@ -1800,4 +1800,366 @@ export interface GovernanceReviewSummaryItem {
   anomaly_count: number
   signoffs_count: number
   created_at: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Phase 4 / 4.4：高管决策闭环（严格复用 /api/v1/headless/*；前端只呈现，不重算任何口径）
+// ---------------------------------------------------------------------------
+
+export type AssumptionType = 'RAW_MATERIAL_PRICE' | 'DEMAND_CHANGE' | 'TARIFF_RATE'
+export type AssumptionScope = 'GLOBAL' | 'BY_RAW_SKU' | 'BY_PERIOD'
+export type SiteInclusionType = 'INCLUDE' | 'CONSIDER' | 'EXCLUDE'
+export type ObjectiveMode = 'MIN_COST' | 'MAX_PROFIT'
+export type AopMetric = 'revenue_cny' | 'gross_profit_cny' | 'working_capital_cny' | 'otif_ratio'
+export type AssumptionSetStatus = 'DRAFT' | 'ACTIVE' | 'ARCHIVED'
+
+export interface AssumptionSetHeaderRow {
+  project_id: string
+  scenario_id: string
+  assumption_set_id: string
+  name: string
+  description?: string | null
+  version?: number | null
+  status?: AssumptionSetStatus | null
+}
+
+export interface AssumptionRow {
+  assumption_set_id: string
+  assumption_type: AssumptionType
+  scope: AssumptionScope
+  target_id: string
+  multiplier: number
+  note?: string | null
+  source?: string | null
+}
+
+export interface AssumptionSiteStateRow {
+  assumption_set_id: string
+  site_id: string
+  inclusion_type: SiteInclusionType
+  initially_open?: boolean | null
+  note?: string | null
+  source?: string | null
+}
+
+export interface AssumptionRunParamRow {
+  assumption_set_id: string
+  wacc_annual_rate?: number | null
+  objective_mode?: ObjectiveMode | null
+  note?: string | null
+  source?: string | null
+}
+
+export interface AopTargetRow {
+  assumption_set_id: string
+  metric: AopMetric
+  target_value: number
+  period?: string | null
+  note?: string | null
+}
+
+/** 台账五表（头 / 明细 / AOP 目标 / 站点取舍 / 运行口径参数），与后端 registry 一一对应。 */
+export interface AssumptionFrames {
+  assumption_set: AssumptionSetHeaderRow[]
+  assumptions: AssumptionRow[]
+  aop_targets: AopTargetRow[]
+  site_states: AssumptionSiteStateRow[]
+  run_params: AssumptionRunParamRow[]
+}
+
+export interface HeadlessValidationIssue {
+  table: string
+  row_id: string | null
+  field: string | null
+  severity: string
+  code: string
+  message: string
+  hint: string
+  row_index: number | null
+}
+
+export interface HeadlessValidationReport {
+  issues: HeadlessValidationIssue[]
+  counts: Record<string, number>
+  blocking: boolean
+  error_messages?: string[]
+  warning_messages?: string[]
+}
+
+/** 假设集确认门禁判定（判定全部来自后端，前端只做呈现）。 */
+export interface AssumptionGateDecision {
+  project_id: string
+  scenario_id: string
+  assumption_set_id: string
+  passed: boolean
+  reason_code: string
+  status_code: number
+  message: string
+  version_hash: string
+  confirmed_version_hash: string | null
+  confirmed_at: string | null
+  error_count: number
+  warning_count: number
+  assumption_set_confirmed: boolean
+  report: HeadlessValidationReport
+}
+
+export interface AssumptionValidateResponse {
+  ok: boolean
+  report: HeadlessValidationReport
+  version_hash: string
+  frames: AssumptionFrames
+  assumption_set_confirmed: boolean
+  note: string
+}
+
+export interface AssumptionSaveResponse {
+  ok: boolean
+  saved: Record<string, number>
+  report: HeadlessValidationReport
+  gate: AssumptionGateDecision
+}
+
+export interface AssumptionLoadResponse {
+  frames: AssumptionFrames
+  version_hash: string
+  gate: AssumptionGateDecision
+}
+
+export interface AssumptionConfirmResponse {
+  ok: boolean
+  gate: AssumptionGateDecision
+}
+
+export interface TradeoffPreset {
+  preset_id: string
+  label: string
+  intent: string
+  config: Record<string, unknown>
+  required_params: string[]
+  pending_params: string[]
+  materialized: boolean
+}
+
+export interface TradeoffVariant {
+  variant_id: string
+  label: string
+  config: Record<string, unknown>
+}
+
+export interface TradeoffPresetsResponse {
+  presets: TradeoffPreset[]
+  variants: TradeoffVariant[]
+}
+
+export interface HeadlessJobItem {
+  job_id: string
+  job_type: string
+  status: string
+  batch_id?: string | null
+  error_code?: string | null
+  error_message?: string | null
+  created_at?: string | null
+  started_at?: string | null
+  finished_at?: string | null
+  artifact_dir?: string | null
+}
+
+export interface HeadlessJobListResponse {
+  jobs: HeadlessJobItem[]
+  count: number
+}
+
+export interface HeadlessJobDetailResponse {
+  job: HeadlessJobItem
+  links: Record<string, string>
+}
+
+export interface HeadlessJobResultResponse {
+  job: HeadlessJobItem
+  result: Record<string, unknown>
+  manifest_summary: Record<string, unknown>
+}
+
+export interface HeadlessBatchSubmitResponse {
+  batch_id: string
+  status: string
+  created?: boolean
+  jobs: string[]
+}
+
+export interface HeadlessBatchItem {
+  job_id: string
+  sequence: number | null
+  status: string
+  error_code: string | null
+  error_message: string | null
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface HeadlessBatchComparisonRow {
+  job_id: string
+  variant: Record<string, unknown> | null
+  solve_status: string | null
+  objective_total: number | null
+  cost_breakdown: Record<string, number>
+  service_level: number | null
+  unmet_qty: number | null
+  kpi_publishable: boolean | null
+  kpi_gate_reason: string | null
+  pareto_front: boolean
+  recommended: boolean
+}
+
+export interface HeadlessBatchDetailResponse {
+  batch: Record<string, unknown>
+  items: HeadlessBatchItem[]
+  progress: { total: number; by_status: Record<string, number>; succeeded: number }
+  comparison: HeadlessBatchComparisonRow[]
+  pareto: {
+    axes: { minimize: string[]; maximize: string[] }
+    front: string[]
+    recommended_job_id: string | null
+  }
+}
+
+export interface HeadlessDesSubmitResponse {
+  job_id: string
+  status: string
+  created?: boolean
+  links?: Record<string, string>
+}
+
+/** 方案规格（job 闭环）：NO 任务 + 可选 DES 压测任务。 */
+export interface GapPlanSpec {
+  no_job_id: string
+  des_job_id?: string | null
+  iteration?: number | null
+  plan_id?: string | null
+  label?: string | null
+}
+
+export interface GapMetricItem {
+  metric: string
+  label: string
+  direction: string
+  target: number | null
+  actual: number | null
+  shortfall: number | null
+  shortfall_ratio: number | null
+  status: string
+  note: string
+}
+
+export interface GapWaterfallSegment {
+  key: string
+  label: string
+  unit: string
+  amount: number
+  additive: boolean
+  basis: string
+  note: string
+}
+
+export interface GapTradeoffCard {
+  plan_id: string
+  label: string
+  business_status: string
+  metrics: GapMetricItem[]
+  waterfall: GapWaterfallSegment[]
+  waterfall_total_cny: number
+  gross_profit_shortfall_cny: number | null
+  working_capital_shortfall_cny: number | null
+  otif_shortfall: number | null
+  profit_delta_vs_baseline_cny: number | null
+  working_capital_delta_vs_baseline_cny: number | null
+  otif_p10_delta_vs_baseline: number | null
+  otif_p10: number | null
+  working_capital_cny: number | null
+  working_capital_cost_cny: number | null
+  cost_structure: Record<string, number>
+  actions: string[]
+  gap_publishable: boolean
+  gap_gate_reason: string
+  kpi_publishable: boolean | null
+  kpi_gate_reason: string
+  notes: string[]
+}
+
+export interface GapReportResponse {
+  target: Record<string, number | null>
+  baseline_plan_id: string | null
+  assumption_set_confirmed: boolean
+  on_track_tolerance: number
+  at_risk_tolerance: number
+  cards: GapTradeoffCard[]
+  notes: string[]
+  plans?: Array<Record<string, unknown>>
+  plan_sources?: Array<Record<string, unknown>>
+  warnings?: string[]
+  version_hash?: string
+  gate?: AssumptionGateDecision
+}
+
+/** 4.3 分权式 AI 质询报告包（四角色隔离；仅强制质询、无商业否决权、不改写求解数值）。 */
+export interface ExecutiveReviewResponse {
+  review_id: string
+  created_at: string
+  governance_engine_version: string
+  explanation_mode: string
+  draft: boolean
+  assumption_set_confirmed: boolean
+  thresholds: {
+    min_otif_p10: number
+    max_ttr_p90_days: number
+    max_excluded_site_ratio: number
+    extreme_multiplier_deviation: number
+    max_merge_conflicts: number
+  }
+  evidence_sha256: string
+  gate_summary: {
+    gate_status: string
+    gate_label: string
+    mandatory_count: number
+    warn_count: number
+    anomaly_count: number
+    blocking_reason: string
+    non_veto_statement: string
+    released_by?: string | null
+    released_at?: string | null
+  }
+  isolation_audits: GovernanceRoleIsolationAudit[]
+  anomalies: GovernanceAnomalyFinding[]
+  compliance_checks: GovernanceComplianceCheckItem[]
+  premise_challenges: GovernancePremiseChallenge[]
+  knowledge_insights: GovernanceKnowledgeInsight[]
+  mandatory_challenges: GovernanceMandatoryChallengeItem[]
+  non_veto_statement: string
+  no_mutation_statement: string
+  notes: string[]
+  /** 有状态入口附加：假设集编码 / 版本哈希 / 门禁判定；无状态入口附加来源确认态。 */
+  assumption_set_id?: string
+  version_hash?: string
+  gate?: AssumptionGateDecision
+  source_assumption_confirmed?: boolean
+}
+
+export interface ExecutiveBriefArtifact {
+  format: string
+  path: string
+  bytes: number
+}
+
+export interface ExecutiveBriefResponse {
+  brief: Record<string, unknown>
+  draft: boolean
+  assumption_set_confirmed: boolean
+  fmt: 'json' | 'html' | 'xlsx'
+  artifacts: ExecutiveBriefArtifact[]
+  html?: string
+  governance_review_id?: string
+  assumption_set_id?: string
+  version_hash?: string
+  gate?: AssumptionGateDecision
 }

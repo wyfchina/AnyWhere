@@ -6,6 +6,7 @@ import json
 import math
 import os
 import uuid
+from collections.abc import Mapping
 from dataclasses import replace as dc_replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,10 +29,16 @@ from engine.scenario_loader import (
     load_case_scenario,
 )
 from engine.storage.models import (
+    AopTargetRow,
     AssetsConstraintRow,
+    AssumptionSetConfirmationRow,
     AsyncJobRow,
     Base,
     BomRow,
+    BusinessAssumptionRow,
+    BusinessAssumptionRunParamRow,
+    BusinessAssumptionSetRow,
+    BusinessAssumptionSiteStateRow,
     ChangeoverRow,
     DemandOrderRow,
     DistributionEdgeRow,
@@ -3364,5 +3371,437 @@ def list_headless_batch_items(db_url_or_path: str | Path, batch_id: str) -> list
                 .order_by(HeadlessBatchItemRow.sequence, HeadlessBatchItemRow.id)
             ).all()
             return [_headless_row_dict(row) for row in rows]
+    finally:
+        engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 / 4.1-2：商业假设台账与 AOP 目标（Q8-A 新增独立表；不改任何既有表列）
+# 字段规则唯一来源为 engine/schema_registry.py；本节只做持久化映射。
+# ---------------------------------------------------------------------------
+
+#: 假设集规范表名（与 registry.BUSINESS_ASSUMPTION_TABLE_NAMES 一致；4.2-3 扩到五张）
+ASSUMPTION_SET_TABLE = "business_assumption_sets"
+ASSUMPTION_DETAIL_TABLE = "business_assumptions"
+AOP_TARGET_TABLE = "aop_targets"
+ASSUMPTION_SITE_STATE_TABLE = "business_assumption_site_states"
+ASSUMPTION_RUN_PARAM_TABLE = "business_assumption_run_params"
+
+_ASSUMPTION_SET_COLUMNS: tuple[str, ...] = (
+    "project_id",
+    "scenario_id",
+    "assumption_set_id",
+    "name",
+    "description",
+    "version",
+    "status",
+)
+_ASSUMPTION_DETAIL_COLUMNS: tuple[str, ...] = (
+    "assumption_set_id",
+    "assumption_type",
+    "scope",
+    "target_id",
+    "multiplier",
+    "note",
+    "source",
+)
+_AOP_TARGET_COLUMNS: tuple[str, ...] = (
+    "assumption_set_id",
+    "metric",
+    "target_value",
+    "period",
+    "note",
+)
+_ASSUMPTION_SITE_STATE_COLUMNS: tuple[str, ...] = (
+    "assumption_set_id",
+    "site_id",
+    "inclusion_type",
+    "initially_open",
+    "note",
+    "source",
+)
+_ASSUMPTION_RUN_PARAM_COLUMNS: tuple[str, ...] = (
+    "assumption_set_id",
+    "wacc_annual_rate",
+    "objective_mode",
+    "note",
+    "source",
+)
+
+
+def _assumption_set_row_dict(row: BusinessAssumptionSetRow) -> dict[str, Any]:
+    return {
+        "project_id": row.project_id,
+        "scenario_id": row.scenario_id,
+        "assumption_set_id": row.assumption_set_id,
+        "name": row.name,
+        "description": row.description,
+        "version": int(row.version),
+        "status": row.status,
+    }
+
+
+def _assumption_detail_row_dict(row: BusinessAssumptionRow) -> dict[str, Any]:
+    return {
+        "assumption_set_id": row.assumption_set_id,
+        "assumption_type": row.assumption_type,
+        "scope": row.scope,
+        "target_id": row.target_id,
+        "multiplier": float(row.multiplier),
+        "note": row.note,
+        "source": row.source,
+    }
+
+
+def _aop_target_row_dict(row: AopTargetRow) -> dict[str, Any]:
+    return {
+        "assumption_set_id": row.assumption_set_id,
+        "metric": row.metric,
+        "target_value": float(row.target_value),
+        "period": row.period,
+        "note": row.note,
+    }
+
+
+def _assumption_site_state_row_dict(row: BusinessAssumptionSiteStateRow) -> dict[str, Any]:
+    return {
+        "assumption_set_id": row.assumption_set_id,
+        "site_id": row.site_id,
+        "inclusion_type": row.inclusion_type,
+        "initially_open": None if row.initially_open is None else bool(row.initially_open),
+        "note": row.note,
+        "source": row.source,
+    }
+
+
+def _assumption_run_param_row_dict(row: BusinessAssumptionRunParamRow) -> dict[str, Any]:
+    return {
+        "assumption_set_id": row.assumption_set_id,
+        "wacc_annual_rate": None if row.wacc_annual_rate is None else float(row.wacc_annual_rate),
+        "objective_mode": row.objective_mode,
+        "note": row.note,
+        "source": row.source,
+    }
+
+
+def load_business_assumption_set(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    assumption_set_id: str,
+) -> dict[str, pd.DataFrame] | None:
+    """读取假设集五张表（头 / 明细 / AOP 目标 / 站点取舍 / 运行口径参数）；不存在返回 ``None``。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            headers = session.scalars(
+                select(BusinessAssumptionSetRow).where(
+                    BusinessAssumptionSetRow.project_id == project_id,
+                    BusinessAssumptionSetRow.scenario_id == scenario_id,
+                    BusinessAssumptionSetRow.assumption_set_id == assumption_set_id,
+                )
+            ).all()
+            if not headers:
+                return None
+            details = session.scalars(
+                select(BusinessAssumptionRow)
+                .where(
+                    BusinessAssumptionRow.project_id == project_id,
+                    BusinessAssumptionRow.scenario_id == scenario_id,
+                    BusinessAssumptionRow.assumption_set_id == assumption_set_id,
+                )
+                .order_by(BusinessAssumptionRow.id)
+            ).all()
+            targets = session.scalars(
+                select(AopTargetRow)
+                .where(
+                    AopTargetRow.project_id == project_id,
+                    AopTargetRow.scenario_id == scenario_id,
+                    AopTargetRow.assumption_set_id == assumption_set_id,
+                )
+                .order_by(AopTargetRow.id)
+            ).all()
+            site_states = session.scalars(
+                select(BusinessAssumptionSiteStateRow)
+                .where(
+                    BusinessAssumptionSiteStateRow.project_id == project_id,
+                    BusinessAssumptionSiteStateRow.scenario_id == scenario_id,
+                    BusinessAssumptionSiteStateRow.assumption_set_id == assumption_set_id,
+                )
+                .order_by(BusinessAssumptionSiteStateRow.id)
+            ).all()
+            run_params = session.scalars(
+                select(BusinessAssumptionRunParamRow)
+                .where(
+                    BusinessAssumptionRunParamRow.project_id == project_id,
+                    BusinessAssumptionRunParamRow.scenario_id == scenario_id,
+                    BusinessAssumptionRunParamRow.assumption_set_id == assumption_set_id,
+                )
+                .order_by(BusinessAssumptionRunParamRow.id)
+            ).all()
+            return {
+                ASSUMPTION_SET_TABLE: pd.DataFrame(
+                    [_assumption_set_row_dict(row) for row in headers],
+                    columns=list(_ASSUMPTION_SET_COLUMNS),
+                ),
+                ASSUMPTION_DETAIL_TABLE: pd.DataFrame(
+                    [_assumption_detail_row_dict(row) for row in details],
+                    columns=list(_ASSUMPTION_DETAIL_COLUMNS),
+                ),
+                AOP_TARGET_TABLE: pd.DataFrame(
+                    [_aop_target_row_dict(row) for row in targets],
+                    columns=list(_AOP_TARGET_COLUMNS),
+                ),
+                ASSUMPTION_SITE_STATE_TABLE: pd.DataFrame(
+                    [_assumption_site_state_row_dict(row) for row in site_states],
+                    columns=list(_ASSUMPTION_SITE_STATE_COLUMNS),
+                ),
+                ASSUMPTION_RUN_PARAM_TABLE: pd.DataFrame(
+                    [_assumption_run_param_row_dict(row) for row in run_params],
+                    columns=list(_ASSUMPTION_RUN_PARAM_COLUMNS),
+                ),
+            }
+    finally:
+        engine.dispose()
+
+
+def save_business_assumption_set(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    assumption_set_id: str,
+    *,
+    frames: Mapping[str, pd.DataFrame],
+) -> dict[str, Any]:
+    """整集覆盖写入假设集（头一行 + 明细 + AOP 目标 + 站点取舍 + 运行口径参数）。
+
+    只写本切片新增的独立表；作用域字段与请求不一致时 **fail-closed**（抛 ``ValueError``），
+    不做静默改写。
+    """
+    header_df = frames.get(ASSUMPTION_SET_TABLE)
+    if header_df is None or len(header_df) != 1:
+        raise ValueError("假设集头必须恰好一行")
+    header = header_df.iloc[0].to_dict()
+    for field, expected in (
+        ("project_id", project_id),
+        ("scenario_id", scenario_id),
+        ("assumption_set_id", assumption_set_id),
+    ):
+        actual = str(header.get(field) or "").strip()
+        if actual and actual != expected:
+            raise ValueError(f"假设集头 {field}={actual!r} 与请求作用域 {expected!r} 不一致")
+
+    detail_df = frames.get(ASSUMPTION_DETAIL_TABLE)
+    target_df = frames.get(AOP_TARGET_TABLE)
+    site_state_df = frames.get(ASSUMPTION_SITE_STATE_TABLE)
+    run_param_df = frames.get(ASSUMPTION_RUN_PARAM_TABLE)
+    for name, frame in (
+        (ASSUMPTION_DETAIL_TABLE, detail_df),
+        (AOP_TARGET_TABLE, target_df),
+        (ASSUMPTION_SITE_STATE_TABLE, site_state_df),
+        (ASSUMPTION_RUN_PARAM_TABLE, run_param_df),
+    ):
+        if frame is None or frame.empty or "assumption_set_id" not in frame.columns:
+            continue
+        mismatched = {str(value) for value in frame["assumption_set_id"].tolist()} - {
+            assumption_set_id
+        }
+        if mismatched:
+            raise ValueError(f"{name} 含不属于本假设集的 assumption_set_id：{sorted(mismatched)}")
+
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            scope = (
+                BusinessAssumptionRow.project_id == project_id,
+                BusinessAssumptionRow.scenario_id == scenario_id,
+                BusinessAssumptionRow.assumption_set_id == assumption_set_id,
+            )
+            session.execute(delete(BusinessAssumptionRow).where(*scope))
+            session.execute(
+                delete(AopTargetRow).where(
+                    AopTargetRow.project_id == project_id,
+                    AopTargetRow.scenario_id == scenario_id,
+                    AopTargetRow.assumption_set_id == assumption_set_id,
+                )
+            )
+            session.execute(
+                delete(BusinessAssumptionSiteStateRow).where(
+                    BusinessAssumptionSiteStateRow.project_id == project_id,
+                    BusinessAssumptionSiteStateRow.scenario_id == scenario_id,
+                    BusinessAssumptionSiteStateRow.assumption_set_id == assumption_set_id,
+                )
+            )
+            session.execute(
+                delete(BusinessAssumptionRunParamRow).where(
+                    BusinessAssumptionRunParamRow.project_id == project_id,
+                    BusinessAssumptionRunParamRow.scenario_id == scenario_id,
+                    BusinessAssumptionRunParamRow.assumption_set_id == assumption_set_id,
+                )
+            )
+            session.execute(
+                delete(BusinessAssumptionSetRow).where(
+                    BusinessAssumptionSetRow.project_id == project_id,
+                    BusinessAssumptionSetRow.scenario_id == scenario_id,
+                    BusinessAssumptionSetRow.assumption_set_id == assumption_set_id,
+                )
+            )
+            session.add(
+                BusinessAssumptionSetRow(
+                    project_id=project_id,
+                    scenario_id=scenario_id,
+                    assumption_set_id=assumption_set_id,
+                    name=str(header.get("name")),
+                    description=_sanitize_scalar(header.get("description")),
+                    version=int(header.get("version") or 1),
+                    status=str(header.get("status") or "DRAFT"),
+                )
+            )
+            detail_count = 0
+            if detail_df is not None and not detail_df.empty:
+                for record in detail_df.to_dict("records"):
+                    session.add(
+                        BusinessAssumptionRow(
+                            project_id=project_id,
+                            scenario_id=scenario_id,
+                            **{
+                                column: _sanitize_scalar(record.get(column))
+                                for column in _ASSUMPTION_DETAIL_COLUMNS
+                            },
+                        )
+                    )
+                    detail_count += 1
+            target_count = 0
+            if target_df is not None and not target_df.empty:
+                for record in target_df.to_dict("records"):
+                    session.add(
+                        AopTargetRow(
+                            project_id=project_id,
+                            scenario_id=scenario_id,
+                            **{
+                                column: _sanitize_scalar(record.get(column))
+                                for column in _AOP_TARGET_COLUMNS
+                            },
+                        )
+                    )
+                    target_count += 1
+            site_state_count = 0
+            if site_state_df is not None and not site_state_df.empty:
+                for record in site_state_df.to_dict("records"):
+                    session.add(
+                        BusinessAssumptionSiteStateRow(
+                            project_id=project_id,
+                            scenario_id=scenario_id,
+                            **{
+                                column: _sanitize_scalar(record.get(column))
+                                for column in _ASSUMPTION_SITE_STATE_COLUMNS
+                            },
+                        )
+                    )
+                    site_state_count += 1
+            run_param_count = 0
+            if run_param_df is not None and not run_param_df.empty:
+                for record in run_param_df.to_dict("records"):
+                    session.add(
+                        BusinessAssumptionRunParamRow(
+                            project_id=project_id,
+                            scenario_id=scenario_id,
+                            **{
+                                column: _sanitize_scalar(record.get(column))
+                                for column in _ASSUMPTION_RUN_PARAM_COLUMNS
+                            },
+                        )
+                    )
+                    run_param_count += 1
+            session.commit()
+            return {
+                "project_id": project_id,
+                "scenario_id": scenario_id,
+                "assumption_set_id": assumption_set_id,
+                "assumptions": detail_count,
+                "aop_targets": target_count,
+                "site_states": site_state_count,
+                "run_params": run_param_count,
+            }
+    finally:
+        engine.dispose()
+
+
+def get_assumption_set_confirmation(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    assumption_set_id: str,
+) -> dict[str, Any] | None:
+    """读取假设集版本确认记录；未确认返回 ``None``。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.scalar(
+                select(AssumptionSetConfirmationRow).where(
+                    AssumptionSetConfirmationRow.project_id == project_id,
+                    AssumptionSetConfirmationRow.scenario_id == scenario_id,
+                    AssumptionSetConfirmationRow.assumption_set_id == assumption_set_id,
+                )
+            )
+            if row is None:
+                return None
+            return {
+                "project_id": row.project_id,
+                "scenario_id": row.scenario_id,
+                "assumption_set_id": row.assumption_set_id,
+                "version_hash": row.version_hash,
+                "validation_summary": json.loads(row.validation_summary_json or "{}"),
+                "confirmed_at": row.confirmed_at.isoformat() if row.confirmed_at else None,
+            }
+    finally:
+        engine.dispose()
+
+
+def save_assumption_set_confirmation(
+    db_url_or_path: str | Path,
+    project_id: str,
+    scenario_id: str,
+    assumption_set_id: str,
+    *,
+    version_hash: str,
+    validation_summary: dict[str, Any],
+) -> dict[str, Any]:
+    """写入或覆盖假设集版本确认记录（每个假设集至多一行；只写本表）。"""
+    engine = init_project_db(db_url_or_path)
+    try:
+        with Session(engine) as session:
+            row = session.scalar(
+                select(AssumptionSetConfirmationRow).where(
+                    AssumptionSetConfirmationRow.project_id == project_id,
+                    AssumptionSetConfirmationRow.scenario_id == scenario_id,
+                    AssumptionSetConfirmationRow.assumption_set_id == assumption_set_id,
+                )
+            )
+            now = datetime.now()
+            payload = json.dumps(validation_summary or {}, ensure_ascii=False, default=str)
+            if row is None:
+                row = AssumptionSetConfirmationRow(
+                    project_id=project_id,
+                    scenario_id=scenario_id,
+                    assumption_set_id=assumption_set_id,
+                    version_hash=version_hash,
+                    validation_summary_json=payload,
+                    confirmed_at=now,
+                )
+                session.add(row)
+            else:
+                row.version_hash = version_hash
+                row.validation_summary_json = payload
+                row.confirmed_at = now
+            session.commit()
+            return {
+                "project_id": row.project_id,
+                "scenario_id": row.scenario_id,
+                "assumption_set_id": row.assumption_set_id,
+                "version_hash": row.version_hash,
+                "validation_summary": json.loads(row.validation_summary_json or "{}"),
+                "confirmed_at": row.confirmed_at.isoformat() if row.confirmed_at else None,
+            }
     finally:
         engine.dispose()

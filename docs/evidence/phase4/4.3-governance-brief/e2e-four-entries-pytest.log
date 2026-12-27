@@ -1,0 +1,92 @@
+........F.................................................               [100%]
+================================== FAILURES ===================================
+____________ test_batch_matrix_runs_concurrently_with_pareto_table ____________
+
+api = _Api(client=<starlette.testclient.TestClient object at 0x0000025C0673DD90>, app=<fastapi.applications.FastAPI object a...dinator object at 0x0000025C05B9E9C0>, notifier=<engine.headless.webhook.WebhookNotifier object at 0x0000025C06488EC0>)
+
+    def test_batch_matrix_runs_concurrently_with_pareto_table(api: _Api) -> None:
+        """8 组情景矩阵并发跑通，返回子项进度、横向对比汇总表与帕累托非支配推荐标记。"""
+        body = {
+            "project_id": api.project_id,
+            "scenario_id": api.scenario_id,
+            "level": "L0",
+            "config": {"period_days": 30, "num_periods": 6, "time_limit_seconds": 60.0},
+            "matrix": {"demand_multiplier": [0.7, 0.85, 1.0, 1.15]},
+            "variants": [
+                {
+                    "variant_id": "v5_no_unmet",
+                    "label": "不允许缺货",
+                    "demand_multiplier": 1.0,
+                    "config": {"allow_unmet_demand": False},
+                },
+                {
+                    "variant_id": "v6_dc_consider",
+                    "label": "DC 列为候选",
+                    "candidate_site_states": {"DC_01": "CONSIDER"},
+                },
+                {
+                    "variant_id": "v7_first_period_up",
+                    "label": "首期需求 +20%",
+                    "period_demand_multipliers": {"0": 1.2},
+                },
+                {
+                    "variant_id": "v8_dc_exclude",
+                    "label": "DC 排除",
+                    "candidate_site_states": {"DC_01": "EXCLUDE"},
+                },
+            ],
+        }
+        created = api.client.post(f"{HEADLESS_PREFIX}/batches", json=body)
+        assert created.status_code == 202, created.text
+        payload = created.json()
+        batch_id = payload["batch_id"]
+        assert payload["total_items"] == 8
+        assert len(payload["jobs"]) == 8
+    
+        deadline = time.monotonic() + 900.0
+        detail: dict[str, Any] = {}
+        while time.monotonic() < deadline:
+            response = api.client.get(f"{HEADLESS_PREFIX}/batches/{batch_id}")
+            assert response.status_code == 200, response.text
+            detail = response.json()
+            by_status = detail["progress"]["by_status"]
+            if not (set(by_status) - TERMINAL_STATUSES):
+                break
+            time.sleep(1.0)
+        else:  # pragma: no cover - 超时即失败
+            raise AssertionError(f"批跑未在 900s 内全部终态：{detail.get('progress')}")
+    
+        assert detail["progress"]["total"] == 8
+        assert detail["progress"]["succeeded"] == 8, detail["items"]
+>       assert detail["batch"]["status"] == "SUCCEEDED"
+E       AssertionError: assert 'RUNNING' == 'SUCCEEDED'
+E         
+E         - SUCCEEDED
+E         + RUNNING
+
+tests\test_headless_api.py:600: AssertionError
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+tests/test_headless_sdk.py::test_sdk_validate_ok_and_gate_blocked
+  C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\websockets\legacy\__init__.py:6: DeprecationWarning: websockets.legacy is deprecated; see https://websockets.readthedocs.io/en/stable/howto/upgrade.html for upgrade instructions
+    warnings.warn(  # deprecated in 14.0 - 2024-11-09
+
+tests/test_headless_sdk.py::test_sdk_validate_ok_and_gate_blocked
+  C:\Users\吴一帆\AppData\Local\Programs\Python\Python312\Lib\site-packages\uvicorn\protocols\websockets\websockets_impl.py:17: DeprecationWarning: websockets.server.WebSocketServerProtocol is deprecated
+    from websockets.server import WebSocketServerProtocol
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_headless_api.py::test_batch_matrix_runs_concurrently_with_pareto_table
+1 failed, 57 passed, 8 warnings in 629.43s (0:10:29)

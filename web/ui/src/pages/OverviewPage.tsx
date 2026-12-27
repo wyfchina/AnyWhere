@@ -21,6 +21,7 @@ import type {
   ScenarioNode,
 } from '../api/types'
 import { EChartBox } from '../components/EChartBox'
+import { ExecutiveWorkspace } from '../components/executive/ExecutiveWorkspace'
 import { KpiCard, formatMetricValue } from '../components/KpiCard'
 import { useWorkspaceStore } from '../store/workspaceStore'
 import { FinancialsPage } from './FinancialsPage'
@@ -54,6 +55,7 @@ const OVERVIEW_TABS: Array<{ id: OverviewTab; label: string }> = [
   { id: 'summary', label: '总览与方案对比' },
   { id: 'financials', label: '财务 P&L 与对账' },
   { id: 'operations', label: '库存、运输与碳排' },
+  { id: 'executive', label: '高管决策闭环' },
 ]
 
 export function OverviewPage({
@@ -461,6 +463,20 @@ export function OverviewPage({
       <div className="space-y-5">
         {tabBar}
         <OperationsCarbonPage comparison={comparison} />
+      </div>
+    )
+  }
+
+  if (overviewTab === 'executive') {
+    return (
+      <div className="space-y-5">
+        {tabBar}
+        <ExecutiveWorkspace
+          projectId={project?.project_id}
+          scenarios={scenarios}
+          horizonStart={project?.horizon_start}
+          horizonWeeks={project?.horizon_weeks}
+        />
       </div>
     )
   }

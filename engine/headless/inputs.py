@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import shutil
 import zipfile
 from collections.abc import Mapping, Sequence
@@ -56,7 +57,15 @@ VARIANT_FIELDS: tuple[str, ...] = (
     "tariff_multiplier",
     "candidate_site_states",
     "initially_open",
+    "raw_material_price_multiplier",
+    "raw_material_price_multipliers",
 )
+
+#: 原料价格乘子作用的两张采购底表（表名 → 必需列）
+RAW_PRICE_TABLES: dict[str, tuple[str, ...]] = {
+    "supply_edges": ("raw_sku_id", "unit_cost_cny"),
+    "supplier_catalog": ("raw_sku_id", "unit_cost_cny"),
+}
 
 
 class InputMaterializeError(ValueError):
@@ -345,6 +354,81 @@ def _upsert_facility_states(
     return df
 
 
+def _price_multiplier(value: Any, label: str) -> float:
+    """把乘子规范化为「有限正数」，否则 fail-closed。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise InputMaterializeError(f"{label} 必须是有限正数：{value!r}")
+    try:
+        factor = float(value)
+    except (TypeError, ValueError) as exc:
+        raise InputMaterializeError(f"{label} 必须是有限正数：{value!r}") from exc
+    if not math.isfinite(factor) or factor <= 0:
+        raise InputMaterializeError(f"{label} 必须是有限正数：{value!r}")
+    return factor
+
+
+def _apply_raw_price_multipliers(
+    resolved: dict[str, Any],
+    bundle: Any,
+    global_factor: float | None,
+    by_sku: Mapping[str, float],
+) -> dict[str, Any]:
+    """缩放采购底表单价，返回已生效摘要；零变更时 **不写任何覆盖帧**。
+
+    * 未传或全部乘子为 1.0 → 直接返回空摘要：不校验底表、不复制帧，基线输入逐字节不变；
+    * 两张采购底表（``supply_edges`` / ``supplier_catalog``）**至少其一非空**即可生效
+      （纯分销只有 ``supplier_catalog``、精简制造输入只有 ``supply_edges``）；
+      非空表缺必需列 / 指向未登记物料 / 两表皆缺失或为空 → fail-closed。
+    """
+    identity = (global_factor is None or global_factor == 1.0) and all(
+        factor == 1.0 for factor in by_sku.values()
+    )
+    if identity:
+        return {}
+
+    frames: dict[str, pd.DataFrame] = {}
+    known: set[str] = set()
+    for table, required in RAW_PRICE_TABLES.items():
+        frame = resolved.get(table)
+        if frame is None:
+            frame = getattr(bundle, table, None)
+        if not isinstance(frame, pd.DataFrame) or frame.empty:
+            continue
+        missing = [column for column in required if column not in frame.columns]
+        if missing:
+            raise InputMaterializeError(f"{table} 缺少列 {missing}，无法应用原料价格乘子")
+        frames[table] = frame.copy()
+        known |= {str(value) for value in frame["raw_sku_id"].tolist()}
+
+    if not frames:
+        raise InputMaterializeError(
+            "原料价格乘子变体要求输入至少包含非空的 supply_edges 或 supplier_catalog"
+        )
+
+    unknown = sorted(set(by_sku) - known)
+    if unknown:
+        raise InputMaterializeError(f"raw_material_price_multipliers 指向未登记的物料：{unknown}")
+
+    for table, frame in frames.items():
+        factors = pd.Series(1.0, index=frame.index)
+        if by_sku:
+            factors = frame["raw_sku_id"].astype(str).map(by_sku).astype(float).fillna(1.0)
+        if global_factor is not None:
+            factors = factors * global_factor
+        frame["unit_cost_cny"] = (
+            pd.to_numeric(frame["unit_cost_cny"], errors="raise").astype(float) * factors
+        )
+        resolved[table] = frame
+
+    applied: dict[str, Any] = {}
+    if global_factor is not None and global_factor != 1.0:
+        applied["raw_material_price_multiplier"] = global_factor
+    changed = {sku: factor for sku, factor in by_sku.items() if factor != 1.0}
+    if changed:
+        applied["raw_material_price_multipliers"] = changed
+    return applied
+
+
 def apply_variant_overlay(
     bundle: Any,
     extra: Mapping[str, Any] | None,
@@ -360,9 +444,14 @@ def apply_variant_overlay(
       ``demand_orders.order_qty``——NO L0 唯一需求口径；期序与编译器一致；
     * ``tariff_multiplier`` 同时乘 ``no_tariffs.ad_valorem`` 与 ``fixed_per_unit``；
     * ``candidate_site_states`` upsert 到 ``site_facility_options.inclusion_type``
-      （其余列取规范字段模型默认值）。
+      （其余列取规范字段模型默认值）；
+    * ``raw_material_price_multiplier``（全局）与 ``raw_material_price_multipliers``
+      （按 ``raw_sku_id``）缩放 ``supply_edges.unit_cost_cny`` 与
+      ``supplier_catalog.unit_cost_cny``；未传或全部为 1.0 时零变更；两张采购底表
+      **至少其一非空**即可生效（纯分销 / 精简制造输入）。
 
-    底表缺失（无需求行 / 无关税行）时 **fail-closed** 抛错，不静默空转。
+    底表缺失（无需求行 / 无关税行 / 两张采购底表皆缺失或为空）时 **fail-closed** 抛错，
+    不静默空转。
     """
     resolved = dict(extra or {})
     applied: dict[str, Any] = {}
@@ -422,6 +511,22 @@ def apply_variant_overlay(
                 df[column] = pd.to_numeric(df[column], errors="coerce").fillna(0.0) * factor
         resolved["no_tariffs"] = df
         applied["tariff_multiplier"] = factor
+
+    raw_global = variant.get("raw_material_price_multiplier")
+    raw_by_sku = variant.get("raw_material_price_multipliers") or {}
+    if raw_global is not None or raw_by_sku:
+        global_factor = (
+            _price_multiplier(raw_global, "raw_material_price_multiplier")
+            if raw_global is not None
+            else None
+        )
+        if not isinstance(raw_by_sku, Mapping):
+            raise InputMaterializeError("raw_material_price_multipliers 必须是 {物料: 乘子} 对象")
+        by_sku = {
+            str(sku): _price_multiplier(factor, f"raw_material_price_multipliers[{sku}]")
+            for sku, factor in raw_by_sku.items()
+        }
+        applied.update(_apply_raw_price_multipliers(resolved, bundle, global_factor, by_sku))
 
     states = variant.get("candidate_site_states") or {}
     initially_open = variant.get("initially_open") or {}

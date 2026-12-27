@@ -53,3 +53,4 @@ Thumbs.db
 node_modules/
 web/ui/node_modules/
 web/ui/dist/
+*.tsbuildinfo

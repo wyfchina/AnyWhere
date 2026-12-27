@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import httpx
 
@@ -16,6 +17,21 @@ from engine.etl.clustering import haversine_km
 
 RoutingProfile = Literal["truck", "car", "van"]
 RoutingBackendName = Literal["auto", "graphhopper", "osrm", "haversine"]
+
+
+class RoutingProviderUnavailableError(RuntimeError):
+    """调用方**显式指定**真实路网后端但服务不可达（fail-closed，绝不静默降级到球面近似）。"""
+
+    def __init__(self, provider: str, reason: str) -> None:
+        self.provider = provider
+        self.reason = reason
+        super().__init__(f"指定的真实路网后端 {provider} 不可达：{reason}")
+
+
+def _is_loopback(base_url: str) -> bool:
+    """判断目标地址是否为本机回环（``127.0.0.0/8`` / ``localhost`` / ``::1``）。"""
+    host = (urlparse(base_url).hostname or "").strip().lower()
+    return host in {"localhost", "::1"} or host.startswith("127.")
 
 
 @dataclass
@@ -29,6 +45,8 @@ class RouteResult:
     geometry: list[tuple[float, float]] | None = None
     from_cache: bool = False
     actual_profile: str | None = None
+    #: auto 模式下允许回退时显式附带的降级告警（显式指定后端时不会降级，而是抛异常）
+    degradation_warning: str | None = None
 
 
 @dataclass
@@ -45,6 +63,8 @@ class MatrixResult:
     matrix_fallback: str | None = None
     matrix_fallback_reason: str | None = None
     route_requests: int = 0
+    #: auto 模式下允许回退时显式附带的降级告警（显式指定后端时不会降级，而是抛异常）
+    degradation_warning: str | None = None
 
 
 @dataclass
@@ -177,6 +197,9 @@ class GraphHopperProvider:
         kwargs: dict[str, Any] = {"base_url": self.base_url, "timeout": timeout_s}
         if self.transport is not None:
             kwargs["transport"] = self.transport
+        if _is_loopback(self.base_url):
+            # 本机回环不走系统环境变量代理，避免本机开代理软件时健康检查被代理拦截（502）
+            kwargs["trust_env"] = False
         return httpx.Client(**kwargs)
 
     def _map_profile(self, profile: RoutingProfile) -> str:
@@ -392,6 +415,9 @@ class OsrmProvider:
         kwargs: dict[str, Any] = {"base_url": self.base_url, "timeout": timeout_s}
         if self.transport is not None:
             kwargs["transport"] = self.transport
+        if _is_loopback(self.base_url):
+            # 本机回环不走系统环境变量代理，避免本机开代理软件时健康检查被代理拦截（502）
+            kwargs["trust_env"] = False
         return httpx.Client(**kwargs)
 
     def _duration_scale(self, profile: RoutingProfile) -> float:
@@ -708,14 +734,17 @@ class CachedRoutingService:
         if mode == "haversine":
             return self.fallback
         if mode == "graphhopper":
-            if self.graphhopper.health_check().available:
+            status = self.graphhopper.health_check()
+            if status.available:
                 return self.graphhopper
-            return self.fallback
+            # 调用方显式指定真实路网：fail-closed，绝不静默降级到球面近似
+            raise RoutingProviderUnavailableError("graphhopper", status.reason or "健康检查未通过")
         if mode == "osrm":
-            if self.osrm.health_check().available:
+            status = self.osrm.health_check()
+            if status.available:
                 return self.osrm
-            return self.fallback
-        # Strict production routing is pinned to GraphHopper's configured profiles.
+            raise RoutingProviderUnavailableError("osrm", status.reason or "健康检查未通过")
+        # auto：允许回退到球面近似，但结果中必须显式附降级告警（见 get_route / get_matrix）
         if self.graphhopper.health_check().available:
             return self.graphhopper
         if self.osrm.health_check().available:
@@ -756,10 +785,24 @@ class CachedRoutingService:
                 self._cache_misses += 1
         try:
             res = provider.route(origin, dest, profile=profile, include_geometry=include_geometry)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             if provider.name == "haversine" or self.require_real_road:
                 raise
+            if mode != "auto":
+                # 调用方显式指定真实路网：fail-closed，绝不静默降级到球面近似
+                raise RoutingProviderUnavailableError(
+                    provider.name, f"{type(exc).__name__}: {exc}"
+                ) from exc
             res = self.fallback.route(origin, dest, profile=profile, include_geometry=include_geometry)
+            res.degradation_warning = (
+                f"真实路网后端 {provider.name} 请求失败，已降级为球面近似（Haversine）："
+                f"{type(exc).__name__}: {exc}"
+            )
+        if res.provider == "haversine" and mode == "auto" and not self.require_real_road:
+            res.degradation_warning = (
+                res.degradation_warning
+                or "未探测到可用的真实路网后端（GraphHopper / OSRM 均不可达），已降级为球面近似（Haversine）"
+            )
         if res.provider != "haversine":
             self._save_cache_rows(
                 self._cache_provider_key(res.provider),
@@ -784,7 +827,12 @@ class CachedRoutingService:
 
         provider = self.resolve_provider(mode)
         if provider.name == "haversine":
-            return self.fallback.matrix(origins, dests, profile=profile)
+            result = self.fallback.matrix(origins, dests, profile=profile)
+            if mode == "auto" and not self.require_real_road:
+                result.degradation_warning = (
+                    "未探测到可用的真实路网后端（GraphHopper / OSRM 均不可达），已降级为球面近似（Haversine）"
+                )
+            return result
 
         dists = [[0.0] * n_d for _ in range(n_o)]
         durs = [[0.0] * n_d for _ in range(n_o)]
@@ -825,6 +873,7 @@ class CachedRoutingService:
         sub_o = [origins[i] for i in miss_o_idx]
         sub_d = [dests[j] for j in miss_d_idx]
 
+        degradation_warning: str | None = None
         try:
             sub_mat = provider.matrix(sub_o, sub_d, profile=profile)
             used_provider = sub_mat.provider
@@ -832,11 +881,20 @@ class CachedRoutingService:
                 self._matrix_fallback_count += 1
                 self._matrix_fallback_route_requests += sub_mat.route_requests
                 self._last_matrix_fallback_reason = sub_mat.matrix_fallback_reason
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             if self.require_real_road:
                 raise
+            if mode != "auto":
+                # 调用方显式指定真实路网：fail-closed，绝不静默降级到球面近似
+                raise RoutingProviderUnavailableError(
+                    provider.name, f"{type(exc).__name__}: {exc}"
+                ) from exc
             sub_mat = self.fallback.matrix(sub_o, sub_d, profile=profile)
             used_provider = sub_mat.provider
+            degradation_warning = (
+                f"真实路网后端 {provider.name} 请求失败，已降级为球面近似（Haversine）："
+                f"{type(exc).__name__}: {exc}"
+            )
 
         o_pos = {orig_i: sub_i for sub_i, orig_i in enumerate(miss_o_idx)}
         d_pos = {dst_j: sub_j for sub_j, dst_j in enumerate(miss_d_idx)}
@@ -863,6 +921,7 @@ class CachedRoutingService:
             matrix_fallback=sub_mat.matrix_fallback,
             matrix_fallback_reason=sub_mat.matrix_fallback_reason,
             route_requests=sub_mat.route_requests,
+            degradation_warning=degradation_warning,
         )
 
     def nearest_road(

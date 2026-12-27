@@ -22,6 +22,7 @@ from engine.routing.providers import (
     RouteResult,
     RoutingBackendName,
     RoutingProfile,
+    RoutingProviderUnavailableError,
 )
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "RouteResult",
     "RoutingBackendName",
     "RoutingProfile",
+    "RoutingProviderUnavailableError",
     "find_nearest_hub_city",
     "run_gfa_k_sweep",
     "run_greenfield_analysis",

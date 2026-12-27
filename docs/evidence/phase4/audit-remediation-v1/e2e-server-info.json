@@ -1,0 +1,11 @@
+{
+  "base_url": "http://127.0.0.1:8137",
+  "project_id": "bm_t1_single_chain",
+  "scenario_id": "BM_T1_Baseline",
+  "project_db": "C:\\Temp\\anylo_audit_v1\\project.sqlite",
+  "cases_dir": "C:\\Temp\\anylo_audit_v1\\cases",
+  "runs_dir": "C:\\Temp\\anylo_audit_v1\\runs",
+  "exports_dir": "C:\\Temp\\anylo_audit_v1\\exports",
+  "ui_dist_dir": "C:\\AI\\Anylo\\web\\ui\\dist",
+  "headless_state_db": "C:\\Temp\\anylo_audit_v1\\headless_state.sqlite"
+}

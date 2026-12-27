@@ -4,7 +4,7 @@ import type {
   HeadlessJobItem,
   TradeoffPreset,
 } from '../../api/types'
-import { JOB_STATUS_TEXT, formatDays, formatMoney, formatRatio } from './executiveLabels'
+import { JOB_STATUS_TEXT, formatDays, formatMoney, formatRatio, friendlyErrorText } from './executiveLabels'
 import type { ExecutiveMode, PlanDraft } from './executiveState'
 import { TechDetails } from './TechDetails'
 
@@ -12,6 +12,18 @@ import { TechDetails } from './TechDetails'
 const PRESET_PARAM_LABEL: Record<string, string> = {
   wacc_annual_rate: '库存资金成本年化率（须大于 0）',
   min_service_level: '服务水平下限（0–1 之间）',
+}
+
+/**
+ * 任务编号 → 前台中文短标签（只做呈现映射）。
+ *
+ * 后端任务编号形如 `JOB_fde2…`；前台只显示「任务 fde2…」，完整编号进
+ * 「查看技术细节」与按钮 title，便于现场定位但不裸露技术前缀。
+ */
+function jobLabel(jobId: string): string {
+  const text = String(jobId ?? '')
+  const matched = text.match(/^JOB_(.+)$/i)
+  return matched ? `任务 ${matched[1].slice(0, 8)}` : `任务 ${text.slice(0, 8)}`
 }
 
 export interface PlanRunPanelProps {
@@ -190,7 +202,7 @@ export function PlanRunPanel({
             {batch.items.map((item) => (
               <li key={item.job_id}>
                 方案 {item.sequence ?? '—'}：{JOB_STATUS_TEXT[item.status] ?? item.status}
-                {item.error_message ? `（${item.error_message}）` : ''}
+                {item.error_message ? `（${friendlyErrorText(item.error_message)}）` : ''}
               </li>
             ))}
           </ul>
@@ -202,6 +214,13 @@ export function PlanRunPanel({
           <TechDetails>
             <div>批处理编号：{String(batch.batch.batch_id ?? '')}</div>
             <div>各状态计数：{JSON.stringify(batch.progress.by_status)}</div>
+            {batch.items
+              .filter((item) => Boolean(item.error_message))
+              .map((item) => (
+                <div key={`${item.job_id}-raw`} className="whitespace-pre-wrap break-words">
+                  方案 {item.sequence ?? '—'} 原始报错：{item.error_message}
+                </div>
+              ))}
           </TechDetails>
         </div>
       ) : null}
@@ -233,9 +252,10 @@ export function PlanRunPanel({
                 key={job.job_id}
                 type="button"
                 onClick={() => onAddExistingJob(job.job_id)}
+                title={String(job.job_id)}
                 className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
               >
-                加入对比（{job.job_id.slice(0, 8)}）
+                加入对比（{jobLabel(job.job_id)}）
               </button>
             ))}
           </div>
@@ -298,7 +318,16 @@ export function PlanRunPanel({
                     <td className="py-1 pr-2">
                       {JOB_STATUS_TEXT[plan.noStatus] ?? plan.noStatus}
                       {plan.errorText ? (
-                        <div className="text-[11px] text-[var(--danger)]">{plan.errorText}</div>
+                        <div className="text-[11px] text-[var(--danger)]">
+                          {friendlyErrorText(plan.errorText)}
+                        </div>
+                      ) : null}
+                      {plan.errorText ? (
+                        <div className="mt-0.5">
+                          <TechDetails>
+                            <div className="whitespace-pre-wrap break-words">{plan.errorText}</div>
+                          </TechDetails>
+                        </div>
                       ) : null}
                     </td>
                     <td className="py-1 pr-2">

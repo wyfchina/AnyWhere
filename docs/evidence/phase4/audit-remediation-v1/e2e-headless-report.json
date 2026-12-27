@@ -1,0 +1,238 @@
+{
+  "base": "http://127.0.0.1:8137",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "steps": [
+    {
+      "action": "screenshot",
+      "file": "shots/01-landing.png"
+    },
+    {
+      "action": "click",
+      "needle": "高管决策闭环",
+      "result": "CLICKED:高管决策闭环"
+    },
+    {
+      "action": "click",
+      "needle": "读取已保存版本",
+      "result": "CLICKED:读取已保存版本"
+    },
+    {
+      "action": "click",
+      "needle": "刷新任务列表",
+      "result": "CLICKED:刷新任务列表"
+    },
+    {
+      "action": "screenshot",
+      "file": "shots/02-jobs-listed.png"
+    },
+    {
+      "action": "click",
+      "needle": "加入对比（",
+      "result": "CLICKED:加入对比（任务 fde2ed37）"
+    },
+    {
+      "action": "click",
+      "needle": "一键压测",
+      "result": "CLICKED:一键压测"
+    },
+    {
+      "action": "assert",
+      "name": "stress_completed",
+      "ok": true,
+      "detail": "准时交付率 P10/P50/P90 回填"
+    },
+    {
+      "action": "screenshot",
+      "file": "shots/03-stress-done.png"
+    },
+    {
+      "action": "click",
+      "needle": "对比 AOP 缺口",
+      "result": "CLICKED:对比 AOP 缺口"
+    },
+    {
+      "action": "assert",
+      "name": "p0_2_no_yen_zero",
+      "ok": true,
+      "detail": "可加项合计显示中文缺失提示"
+    },
+    {
+      "action": "assert",
+      "name": "p0_2_no_yen_zero_literal",
+      "ok": true,
+      "detail": "不出现 ¥0 合计"
+    },
+    {
+      "action": "assert",
+      "name": "p1_1_incomplete_status",
+      "ok": true,
+      "detail": "经营状态为口径不全"
+    },
+    {
+      "action": "assert",
+      "name": "p1_1_progress",
+      "ok": true,
+      "detail": "判定进度计数"
+    },
+    {
+      "action": "assert",
+      "name": "p1_1_no_maintain_plan",
+      "ok": true,
+      "detail": "不出现达标/维持方案话术"
+    },
+    {
+      "action": "assert",
+      "name": "p1_1_action_first",
+      "ok": true,
+      "detail": "行动建议首条为待补齐口径"
+    },
+    {
+      "action": "screenshot",
+      "file": "shots/04-gap-card.png"
+    },
+    {
+      "action": "screenshot",
+      "file": "shots/05-gap-actions.png"
+    },
+    {
+      "action": "assert",
+      "name": "p2_1_clean_no_tech_terms",
+      "ok": true,
+      "detail": "{}"
+    },
+    {
+      "action": "assert",
+      "name": "clean_console_errors_zero",
+      "ok": true,
+      "detail": "干净会话 consoleErrors=0"
+    },
+    {
+      "action": "screenshot",
+      "file": "shots/06-dual-gate.png"
+    },
+    {
+      "action": "click",
+      "needle": "生成分权式 AI 质询",
+      "result": "CLICKED:生成分权式 AI 质询"
+    },
+    {
+      "action": "screenshot",
+      "file": "shots/07-governance.png"
+    },
+    {
+      "action": "click",
+      "needle": "导出高管决策简报（网页版）",
+      "result": "CLICKED:导出高管决策简报（网页版）"
+    },
+    {
+      "action": "click",
+      "needle": "导出核对包（表格）",
+      "result": "CLICKED:导出核对包（表格）"
+    },
+    {
+      "action": "screenshot",
+      "file": "shots/08-exports.png"
+    },
+    {
+      "action": "check_presets",
+      "labels": [
+        "利润优先",
+        "现金流优先",
+        "交付韧性优先"
+      ],
+      "result": "利润优先:ALREADY | 现金流优先:CHECKED | 交付韧性优先:CHECKED"
+    },
+    {
+      "action": "set_input",
+      "label": "库存资金成本年化率（须大于 0）",
+      "value": "0.08",
+      "result": "TYPED:库存资金成本年化率（须大于 0）=0.08;read_back=0.08"
+    },
+    {
+      "action": "set_input",
+      "label": "服务水平下限（0–1 之间）",
+      "value": "0.95",
+      "result": "TYPED:服务水平下限（0–1 之间）=0.95;read_back=0.95"
+    },
+    {
+      "action": "click",
+      "needle": "按所选预设发起批跑",
+      "result": "CLICKED:按所选预设发起批跑"
+    },
+    {
+      "action": "screenshot",
+      "file": "shots/09-plan-errors.png"
+    },
+    {
+      "action": "click",
+      "needle": "对比 AOP 缺口",
+      "result": "CLICKED:对比 AOP 缺口"
+    },
+    {
+      "action": "focus_text",
+      "needle": "未产出已解方案",
+      "result": "FOCUSED:DIV.mt-3 rounded-[var(--radius-sm)] bg-[var(--danger-soft)] p-3 text-xs text-[var(--danger)]@top=255"
+    },
+    {
+      "action": "screenshot",
+      "file": "shots/10-gap-blocked-banner.png"
+    },
+    {
+      "action": "screenshot",
+      "file": "shots/11-gap-section-after-block.png"
+    }
+  ],
+  "assertions": {
+    "stress_completed": true,
+    "p0_2_no_yen_zero": true,
+    "p0_2_no_yen_zero_literal": true,
+    "p1_1_incomplete_status": true,
+    "p1_1_progress": true,
+    "p1_1_no_maintain_plan": true,
+    "p1_1_action_first": true,
+    "p2_1_clean_no_tech_terms": true,
+    "clean_console_errors_zero": true
+  },
+  "clean_path": {
+    "tech_token_hits": {},
+    "console_errors": [],
+    "exceptions": []
+  },
+  "failure_path": {
+    "skipped": false,
+    "presets": "利润优先:ALREADY | 现金流优先:CHECKED | 交付韧性优先:CHECKED",
+    "param_wacc": "0.08",
+    "param_service": "0.95",
+    "progress_line": "批跑进度：已完成 1 / 共 3 个方案",
+    "plan_error_text": [
+      "提示：预设由后端一次性物化，三向预设的必填数值都需要给出（未勾选的预设不会参与批跑）；「交付韧性优先」允许缺货，若工程数据没有给出缺货惩罚成本，任务会失败并写明原因。",
+      "方案 1：失败（数据校验未通过：营运资金成本需要货值，以下 SKU 缺少 物料单价：FG_A, RM_01（不静默按 0 计）（原始报错全文见「查看技术细节」））",
+      "方案 2：失败（数据校验未通过：允许缺货时必须提供缺货惩罚（库存策略表中的单位缺货惩罚金额 或 默认未满足需求惩罚金额）：CUST_01/FG_A, CUST_01/FG_A, CUST_01/FG_A（原始报错全文见「查看技术细节」））",
+      "\t失败",
+      "数据校验未通过：营运资金成本需要货值，以下 SKU 缺少 物料单价：FG_A, RM_01（不静默按 0 计）（原始报错全文见「查看技术细节」）",
+      "\t失败",
+      "数据校验未通过：允许缺货时必须提供缺货惩罚（库存策略表中的单位缺货惩罚金额 或 默认未满足需求惩罚金额）：CUST_01/FG_A, CUST_01/FG_A, CUST_01/FG_A（原始报错全文见「查看技术细节」）"
+    ],
+    "tech_hits_after_failure": {},
+    "banner_detected": true,
+    "banner_locator": "FOCUSED:DIV.mt-3 rounded-[var(--radius-sm)] bg-[var(--danger-soft)] p-3 text-xs text-[var(--danger)]@top=255",
+    "banner_text": [
+      "NO 任务未产出已解方案（状态=失败, 求解状态=未知）：缺口评估只接受 最优 / 可行 的已解结果（原始报错全文见「查看技术细节」）"
+    ],
+    "tech_hits_banner": {}
+  },
+  "console_all": [
+    {
+      "type": "log:error",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+      "url": "http://127.0.0.1:8137/api/v1/headless/assumptions/AS-EXEC-1/evaluate-gap-from-jobs"
+    }
+  ],
+  "exceptions_all": [],
+  "edge": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  "devtools_port": 9339,
+  "generated_at": "2026-12-27T12:46:13+0800"
+}

@@ -8,6 +8,7 @@ import {
   INCLUSION_TYPE_LABEL,
   OBJECTIVE_MODE_LABEL,
   assumptionGateGuidance,
+  businessText,
   formatDateTime,
   issueLocationText,
 } from './executiveLabels'
@@ -577,7 +578,7 @@ export function AssumptionLedgerPanel({
       {/* 后端判定与校验问题 */}
       {gate ? (
         <div className="mt-3 text-xs text-[var(--text-secondary)]">
-          <div>后端判定：{gate.message}</div>
+          <div>后端判定：{businessText(gate.message)}</div>
           <TechDetails>
             <div>当前版本哈希：{gate.version_hash}</div>
             <div>已确认版本哈希：{gate.confirmed_version_hash ?? '无'}</div>
@@ -606,8 +607,10 @@ export function AssumptionLedgerPanel({
                 <span className="font-medium text-[var(--text-primary)]">
                   {issueLocationText(issue)}
                 </span>
-                ：{issue.message}
-                {issue.hint ? <span className="text-[var(--text-muted)]">（{issue.hint}）</span> : null}
+                ：{businessText(issue.message)}
+                {issue.hint ? (
+                  <span className="text-[var(--text-muted)]">（{businessText(issue.hint)}）</span>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -619,7 +622,7 @@ export function AssumptionLedgerPanel({
           <ul className="mt-1 space-y-1 text-[var(--text-secondary)]">
             {warnings.map((issue, index) => (
               <li key={`${issue.table}-${issue.row_id}-${issue.field}-w-${index}`}>
-                {issueLocationText(issue)}：{issue.message}
+                {issueLocationText(issue)}：{businessText(issue.message)}
               </li>
             ))}
           </ul>

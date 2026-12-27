@@ -15,8 +15,10 @@
 
 装载口径（全部取自 ALX 输入表，除「弧集合」外不做任何再计算）：
 
-* **期间**：``Periods`` 12 期（Month 01..12，2023 全年），引擎结果表期间标签为 ``P1..P12``，
-  与 ALX ``Month 01..12`` 按序号一一映射。
+* **期间**：``Periods`` 12 期（Month 01..12，2023 全年）。期间映射统一基于**唯一期间 ID**，
+  同时兼容引擎 ``P1..P12`` 与 ALX ``Month 01..Month 12`` 两种标签写法；映射构造期校验
+  重复 / 冲突，解析期对未知标签 fail-closed 报错，各表另校验**缺期与重复键**，
+  并对配对迭代做 **12 期逐期对账**（超差即抛错、脚本非 0 退出）。
 * **节点**：工厂 ``Laval``（transit）、6 座 ``Site 1..6`` 仓库（transit）、
   3 座 ``Consider`` DC（transit）、100 个客户（sink）。
 * **弧**：**只使用 ALX 输出 ``Custom Table 1`` 观测到的 131 条弧**（3 条 Laval→DC + 18 条 DC→WH
@@ -105,6 +107,92 @@ def _text(value: object) -> str:
     return "" if text.lower() == "nan" else text
 
 
+class PeriodMapper:
+    """统一基于**唯一期间 ID** 的期间映射。
+
+    引擎结果表的期间标签可能是 ``P1..P12``，也可能是 ALX 标签 ``Month 01..Month 12``
+    （引擎按 ``Periods.Name`` 装载时即后者）；本映射器对两种写法都兼容，并：
+
+    * 构造期校验**重复 / 冲突**（同一期间 ID 重复、同一别名指向不同期间一律报错）；
+    * 解析期对无法识别的标签 fail-closed 报错（绝不静默丢行或按 0 顶替）。
+    """
+
+    def __init__(self, periods: tuple[NoPeriod, ...]) -> None:
+        self._by_id: dict[int, NoPeriod] = {}
+        self._alias_to_id: dict[str, int] = {}
+        conflicts: list[str] = []
+        for period in periods:
+            pid = int(period.index)
+            if pid in self._by_id:
+                conflicts.append(
+                    f"期间 ID {pid} 重复（{self._by_id[pid].label} / {period.label}）"
+                )
+                continue
+            self._by_id[pid] = period
+            for alias in self._aliases(period):
+                previous = self._alias_to_id.get(alias)
+                if previous is not None and previous != pid:
+                    conflicts.append(f"标签 {alias} 同时指向期间 {previous} 与 {pid}")
+                    continue
+                self._alias_to_id[alias] = pid
+        if conflicts:
+            raise ValueError("期间映射存在重复 / 冲突：" + "；".join(conflicts))
+
+    @staticmethod
+    def _aliases(period: NoPeriod) -> tuple[str, ...]:
+        label = _text(period.label)
+        ordinal = int(period.index) + 1
+        raw = (
+            label,
+            f"P{ordinal}",
+            f"P{ordinal:02d}",
+            f"Month {ordinal:02d}",
+            f"Month {ordinal}",
+        )
+        aliases: list[str] = []
+        for item in raw:
+            if not item:
+                continue
+            for variant in (item, item.lower(), item.upper()):
+                if variant not in aliases:
+                    aliases.append(variant)
+        return tuple(aliases)
+
+    @property
+    def ids(self) -> tuple[int, ...]:
+        return tuple(sorted(self._by_id))
+
+    def label(self, period_id: int) -> str:
+        return _text(self._by_id[period_id].label)
+
+    def resolve(self, raw: object, *, where: str) -> int:
+        key = _text(raw)
+        for candidate in (key, key.lower(), key.upper()):
+            period_id = self._alias_to_id.get(candidate)
+            if period_id is not None:
+                return period_id
+        raise ValueError(
+            f"{where}：无法识别的期间标签 {key!r}"
+            f"（支持 P1..P{len(self._by_id)} 与 Month 01..Month {len(self._by_id):02d}）"
+        )
+
+    def require_all_periods(self, period_ids: set[int], *, where: str) -> None:
+        missing = [self.label(pid) for pid in self.ids if pid not in period_ids]
+        if missing:
+            raise ValueError(f"{where}：期间缺失 {missing}（逐期对账不完整）")
+
+    @staticmethod
+    def reject_duplicates(keys: list[tuple], *, where: str) -> None:
+        seen: set[tuple] = set()
+        duplicated: list[tuple] = []
+        for key in keys:
+            if key in seen:
+                duplicated.append(key)
+            seen.add(key)
+        if duplicated:
+            raise ValueError(f"{where}：期间键重复 {sorted(set(duplicated))[:10]}（共 {len(duplicated)} 处）")
+
+
 def _diff_stats(
     engine: dict[tuple, float], alx: dict[tuple, float], *, skip_zero_engine: bool = False
 ) -> dict[str, object]:
@@ -164,13 +252,12 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
         )
         for index, row in enumerate(periods_frame.to_dict("records"))
     )
-    label_to_index = {period.label: period.index for period in periods}
+    periods_map = PeriodMapper(periods)
     index_to_label = {period.index: period.label for period in periods}
     period_days = {
         period.index: (pd.Timestamp(period.end_date) - pd.Timestamp(period.start_date)).days + 1
         for period in periods
     }
-    engine_label_to_alx = {f"P{period.index + 1}": period.label for period in periods}
 
     # ---- 站点与分组 ----
     group_sites = sheet(IN_XLSX, "Groups Sites")
@@ -223,7 +310,7 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
     for row in historic.to_dict("records"):
         customer = demand_customer[_text(row["ID"])]
         stamp = pd.Timestamp(row["Date"])
-        key = (customer, label_to_index[f"Month {stamp.month:02d}"])
+        key = (customer, periods_map.resolve(f"Month {stamp.month:02d}", where="Historic Demand 自然月"))
         demand_input[key] = demand_input.get(key, 0.0) + float(row["Quantity"])
     customers = tuple(sorted({customer for customer, _ in demand_input}))
 
@@ -444,12 +531,21 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
             alx_closed.setdefault(int(row["Iteration"]), set()).add(_text(row["Site"]))
     alx_production: dict[int, dict[int, float]] = {}
     for row in ct6.to_dict("records"):
-        alx_production.setdefault(int(row["Iteration"]), {})[
-            label_to_index[_text(row["Period"])]
-        ] = float(row["Amount"])
+        iteration = int(row["Iteration"])
+        period_id = periods_map.resolve(_text(row["Period"]), where="ALX Custom Table 6")
+        bucket = alx_production.setdefault(iteration, {})
+        if period_id in bucket:
+            raise ValueError(
+                f"ALX Custom Table 6：迭代 {iteration} 期间 {periods_map.label(period_id)} 重复"
+            )
+        bucket[period_id] = float(row["Amount"])
     alx_flow: dict[int, dict[tuple[int, str, str], tuple[float, float]]] = {}
     for row in ct1.to_dict("records"):
-        key = (label_to_index[_text(row["Period"])], _text(row["From"]), _text(row["To"]))
+        key = (
+            periods_map.resolve(_text(row["Period"]), where="ALX Custom Table 1"),
+            _text(row["From"]),
+            _text(row["To"]),
+        )
         bucket = alx_flow.setdefault(int(row["Iteration"]), {})
         previous = bucket.get(key, (0.0, 0.0))
         bucket[key] = (
@@ -458,8 +554,15 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
         )
     alx_storage: dict[int, dict[tuple[str, int], dict[str, float]]] = {}
     for row in ct5.to_dict("records"):
-        key = (_text(row["Facility"]), label_to_index[_text(row["Period"])])
-        alx_storage.setdefault(int(row["Iteration"]), {})[key] = {
+        iteration = int(row["Iteration"])
+        key = (
+            _text(row["Facility"]),
+            periods_map.resolve(_text(row["Period"]), where="ALX Custom Table 5"),
+        )
+        bucket = alx_storage.setdefault(iteration, {})
+        if key in bucket:
+            raise ValueError(f"ALX Custom Table 5：迭代 {iteration} 键 {key} 重复")
+        bucket[key] = {
             "in_flow": float(row["In Flow"]),
             "initial": float(row["Initial Storage"]),
             "storage": float(row["Storage"]),
@@ -472,7 +575,12 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
     alx_demand_min: dict[tuple[str, int], float] = {}
     alx_demand_max: dict[tuple[str, int], float] = {}
     for row in ct10_iter1.to_dict("records"):
-        key = (_text(row["Customer"]), label_to_index[_text(row["Period"])])
+        key = (
+            _text(row["Customer"]),
+            periods_map.resolve(_text(row["Period"]), where="ALX Custom Table 10"),
+        )
+        if key in alx_demand:
+            raise ValueError(f"ALX Custom Table 10（迭代 1）：键 {key} 重复")
         alx_demand[key] = float(row["Satisfied"])
         alx_demand_min[key] = float(row["Demand Min"])
         alx_demand_max[key] = float(row["Demand Max"])
@@ -503,11 +611,19 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
 
         engine_ending: dict[tuple[str, int], float] = {}
         engine_beginning: dict[tuple[str, int], float] = {}
-        for row in tables["inventory"].to_dict("records"):
-            key = (
+        inventory_rows = list(tables["inventory"].to_dict("records"))
+        inventory_keys = [
+            (
                 _text(row["site_id"]),
-                label_to_index[engine_label_to_alx[_text(row["period"])]],
+                periods_map.resolve(_text(row["period"]), where="引擎 inventory 表"),
             )
+            for row in inventory_rows
+        ]
+        periods_map.reject_duplicates(inventory_keys, where="引擎 inventory 表")
+        periods_map.require_all_periods(
+            {period_id for _, period_id in inventory_keys}, where="引擎 inventory 表"
+        )
+        for key, row in zip(inventory_keys, inventory_rows, strict=True):
             engine_ending[key] = float(row["ending_qty"])
             engine_beginning[key] = float(row["beginning_qty"])
 
@@ -517,13 +633,24 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
         engine_out: dict[tuple[str, int], float] = {
             (site, period): 0.0 for site in holding_sites for period in index_to_label
         }
-        for row in tables["flows"].to_dict("records"):
+        flow_rows = list(tables["flows"].to_dict("records"))
+        flow_keys = [
+            (
+                periods_map.resolve(_text(row["period"]), where="引擎 flows 表"),
+                _text(row["origin_site_id"]),
+                _text(row["dest_site_id"]),
+            )
+            for row in flow_rows
+        ]
+        periods_map.reject_duplicates(flow_keys, where="引擎 flows 表")
+        periods_map.require_all_periods(
+            {key[0] for key in flow_keys}, where="引擎 flows 表"
+        )
+        for key, row in zip(flow_keys, flow_rows, strict=True):
             qty = float(row["qty"])
             if abs(qty) <= ZERO_QTY:
                 continue
-            period = label_to_index[engine_label_to_alx[_text(row["period"])]]
-            origin = _text(row["origin_site_id"])
-            dest = _text(row["dest_site_id"])
+            period, origin, dest = key
             if (dest, period) in engine_in:
                 engine_in[(dest, period)] += qty
             if (origin, period) in engine_out:
@@ -534,32 +661,39 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
         alx_in = {key: value["in_flow"] for key, value in alx_iter_storage.items()}
         alx_out = {key: value["out_flow"] for key, value in alx_iter_storage.items()}
 
+        production_rows = list(tables["production"].to_dict("records"))
+        production_keys = [
+            periods_map.resolve(_text(row["period"]), where="引擎 production 表")
+            for row in production_rows
+        ]
+        periods_map.reject_duplicates(production_keys, where="引擎 production 表")
+        periods_map.require_all_periods(set(production_keys), where="引擎 production 表")
         engine_production_qty = {
-            label_to_index[engine_label_to_alx[_text(row["period"])]]: float(row["qty"])
-            for row in tables["production"].to_dict("records")
+            key: float(row["qty"])
+            for key, row in zip(production_keys, production_rows, strict=True)
         }
-        engine_delivered = {
+
+        demand_rows = list(tables["demand"].to_dict("records"))
+        demand_keys = [
             (
                 _text(row["customer_id"]),
-                label_to_index[engine_label_to_alx[_text(row["period"])]],
-            ): float(row["delivered_qty"])
-            for row in tables["demand"].to_dict("records")
+                periods_map.resolve(_text(row["period"]), where="引擎 demand 表"),
+            )
+            for row in demand_rows
+        ]
+        periods_map.reject_duplicates(demand_keys, where="引擎 demand 表")
+        periods_map.require_all_periods(
+            {period_id for _, period_id in demand_keys}, where="引擎 demand 表"
+        )
+        engine_delivered = {
+            key: float(row["delivered_qty"])
+            for key, row in zip(demand_keys, demand_rows, strict=True)
         }
         engine_flow_qty = {
-            (
-                label_to_index[engine_label_to_alx[_text(row["period"])]],
-                _text(row["origin_site_id"]),
-                _text(row["dest_site_id"]),
-            ): float(row["qty"])
-            for row in tables["flows"].to_dict("records")
+            key: float(row["qty"]) for key, row in zip(flow_keys, flow_rows, strict=True)
         }
         engine_flow_cost = {
-            (
-                label_to_index[engine_label_to_alx[_text(row["period"])]],
-                _text(row["origin_site_id"]),
-                _text(row["dest_site_id"]),
-            ): float(row["cost_cny"])
-            for row in tables["flows"].to_dict("records")
+            key: float(row["cost_cny"]) for key, row in zip(flow_keys, flow_rows, strict=True)
         }
         alx_iter_flow = alx_flow.get(iteration, {}) if iteration else {}
         alx_flow_qty = {key: value[0] for key, value in alx_iter_flow.items()}
@@ -588,6 +722,82 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
             else profit_gap + sum(component_gaps.values())
         )
 
+        storage_ending_stats = _diff_stats(engine_ending, alx_ending)
+        production_stats = _diff_stats(
+            engine_production_qty, alx_production.get(iteration, {}) if iteration else {}
+        )
+        demand_stats = _diff_stats(engine_delivered, alx_demand)
+        flow_qty_stats = _diff_stats(engine_flow_qty, alx_flow_qty, skip_zero_engine=True)
+        flow_cost_stats = _diff_stats(engine_flow_cost, alx_flow_cost, skip_zero_engine=True)
+
+        # ---- 12 期逐期对账（fail-closed：缺期 / 超差一律抛错，脚本以非 0 退出）----
+        period_reconciliation: dict[str, object] = {"checked": False}
+        if iteration is not None:
+            alx_iter_production = alx_production.get(iteration, {})
+            per_period: list[dict[str, object]] = []
+            for period_id in periods_map.ids:
+                engine_prod = engine_production_qty.get(period_id)
+                alx_prod = alx_iter_production.get(period_id)
+                if engine_prod is None or alx_prod is None:
+                    raise ValueError(
+                        f"迭代 {iteration} 期间 {periods_map.label(period_id)} 缺产量对账数据"
+                        f"（引擎={engine_prod}，ALX={alx_prod}）"
+                    )
+                storage_diff = max(
+                    (
+                        abs(engine_ending[key] - alx_ending[key])
+                        for key in alx_ending
+                        if key[1] == period_id and key in engine_ending
+                    ),
+                    default=0.0,
+                )
+                demand_diff = max(
+                    (
+                        abs(engine_delivered[key] - alx_demand[key])
+                        for key in alx_demand
+                        if key[1] == period_id and key in engine_delivered
+                    ),
+                    default=0.0,
+                )
+                per_period.append(
+                    {
+                        "period": periods_map.label(period_id),
+                        "engine_production_qty": engine_prod,
+                        "alx_production_qty": alx_prod,
+                        "production_abs_diff": abs(engine_prod - alx_prod),
+                        "storage_ending_max_abs_diff": storage_diff,
+                        "demand_max_abs_diff": demand_diff,
+                    }
+                )
+            for row in per_period:
+                for field in (
+                    "production_abs_diff",
+                    "storage_ending_max_abs_diff",
+                    "demand_max_abs_diff",
+                ):
+                    if float(row[field]) > TOLERANCE:
+                        raise ValueError(
+                            f"迭代 {iteration} 期间 {row['period']} 逐期对账未通过："
+                            f"{field}={row[field]} > {TOLERANCE}"
+                        )
+            for name, stats in (
+                ("库存期末量（CT5）", storage_ending_stats),
+                ("产量（CT6）", production_stats),
+                ("送达量（CT10）", demand_stats),
+                ("车道流量（CT1）", flow_qty_stats),
+            ):
+                if float(stats["max_abs_diff"]) > TOLERANCE:
+                    raise ValueError(
+                        f"迭代 {iteration} {name} 对账未通过：max_abs_diff={stats['max_abs_diff']}"
+                    )
+            period_reconciliation = {
+                "checked": True,
+                "periods": len(per_period),
+                "tolerance": TOLERANCE,
+                "all_periods_passed": True,
+                "per_period": per_period,
+            }
+
         return {
             "engine_profit": engine_profit,
             "alx_objective": alx_objective_value,
@@ -610,21 +820,16 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
                 "alx_reported": alx_carrying_cost,
             },
             "storage_vs_ct5": {
-                "ending_qty": _diff_stats(engine_ending, alx_ending),
+                "ending_qty": storage_ending_stats,
                 "beginning_qty": _diff_stats(engine_beginning, alx_initial),
                 "in_flow": _diff_stats(engine_in, alx_in),
                 "out_flow": _diff_stats(engine_out, alx_out),
             },
-            "production_vs_ct6": _diff_stats(
-                engine_production_qty, alx_production.get(iteration, {}) if iteration else {}
-            ),
-            "demand_vs_ct10": _diff_stats(engine_delivered, alx_demand),
-            "flow_qty_vs_ct1": _diff_stats(
-                engine_flow_qty, alx_flow_qty, skip_zero_engine=True
-            ),
-            "flow_cost_vs_ct1": _diff_stats(
-                engine_flow_cost, alx_flow_cost, skip_zero_engine=True
-            ),
+            "production_vs_ct6": production_stats,
+            "demand_vs_ct10": demand_stats,
+            "flow_qty_vs_ct1": flow_qty_stats,
+            "flow_cost_vs_ct1": flow_cost_stats,
+            "period_reconciliation": period_reconciliation,
             "assets_constraints": tables["assets_constraints"].to_dict("records"),
         }
 
@@ -724,6 +929,34 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
         "total_ct10_satisfied": float(sum(alx_demand.values())),
     }
 
+    reconciled_runs = [
+        {"scope": "阶段B", "iteration": item["alx_iteration"], **item["period_reconciliation"]}
+        for item in fixed_runs
+    ] + [
+        {
+            "scope": "阶段A",
+            "iteration": item["matched_alx_iteration"],
+            **item["period_reconciliation"],
+        }
+        for item in pool_candidates
+        if item["matched_alx_iteration"] is not None
+    ]
+    reconciliation_summary = {
+        "periods": len(periods),
+        "tolerance": TOLERANCE,
+        "checked_runs": len(reconciled_runs),
+        "all_periods_passed": all(bool(item["all_periods_passed"]) for item in reconciled_runs),
+        "runs": [
+            {
+                "scope": item["scope"],
+                "iteration": item["iteration"],
+                "periods": item["periods"],
+                "all_periods_passed": item["all_periods_passed"],
+            }
+            for item in reconciled_runs
+        ],
+    }
+
     report = {
         "engine_entry": (
             "engine/no/kernel.py::run_no_plan(model_input, config)；"
@@ -796,6 +1029,7 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
         },
         "phase_a_pool": pool_candidates,
         "phase_b_fixed": fixed_runs,
+        "period_reconciliation_summary": reconciliation_summary,
         "period_days": {index_to_label[index]: days for index, days in period_days.items()},
     }
 
@@ -897,6 +1131,43 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
             "",
         ]
     lines += [
+        "",
+        "### 12 期逐期对账（fail-closed）",
+        "",
+        f"- 统一期间映射：按唯一期间 ID（{len(periods)} 期），同时兼容 `P1..P{len(periods)}` 与 "
+        f"`Month 01..Month {len(periods):02d}` 标签；构造期校验重复 / 冲突，解析期对未知标签报错，"
+        "各表校验缺期与重复键。",
+        f"- 逐期对账阈值：`{TOLERANCE}`；已校验运行数：`{reconciliation_summary['checked_runs']}`；"
+        f"全部通过：`{reconciliation_summary['all_periods_passed']}`",
+        "",
+        "| 范围 | ALX 迭代 | 期数 | 全部通过 |",
+        "| --- | --- | --- | --- |",
+        *[
+            f"| {item['scope']} | {item['iteration']} | {item['periods']} | "
+            f"{'是' if item['all_periods_passed'] else '否'} |"
+            for item in reconciliation_summary["runs"]
+        ],
+        "",
+    ]
+    for item in fixed_runs:
+        reconciliation = item["period_reconciliation"]
+        if not reconciliation.get("checked"):
+            continue
+        lines += [
+            f"#### 阶段 B · ALX 迭代 {item['alx_iteration']} 逐期明细",
+            "",
+            "| 期间 | 引擎产量 | ALX 产量 | 产量差 | 期末库存最大差 | 送达量最大差 |",
+            "| --- | --- | --- | --- | --- | --- |",
+            *[
+                f"| {row['period']} | {fmt(row['engine_production_qty'])} | "
+                f"{fmt(row['alx_production_qty'])} | {fmt(row['production_abs_diff'], '.3e')} | "
+                f"{fmt(row['storage_ending_max_abs_diff'], '.3e')} | "
+                f"{fmt(row['demand_max_abs_diff'], '.3e')} |"
+                for row in reconciliation["per_period"]
+            ],
+            "",
+        ]
+    lines += [
         "## 5. 引擎披露",
         "",
         *[f"- 阶段 A warning：{item}" for item in pool_result.warnings],
@@ -919,6 +1190,12 @@ def main() -> None:  # noqa: C901 - 对账脚本以线性流程为主，拆分�
         "",
     ]
     (EVIDENCE_DIR / "alx-master-planning-engine.md").write_text("\n".join(lines), encoding="utf-8")
+    print(
+        "12 期逐期对账："
+        f"{reconciliation_summary['periods']} 期 / 阈值 {TOLERANCE} / "
+        f"已校验 {reconciliation_summary['checked_runs']} 次运行 / "
+        f"全部通过={reconciliation_summary['all_periods_passed']}"
+    )
     print(json.dumps(report, ensure_ascii=False, indent=2, default=float))
 
 

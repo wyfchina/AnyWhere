@@ -5,7 +5,7 @@
     "solver": "GUROBI",
     "is_mip": true,
     "mip_gap": 3.676767557696886e-15,
-    "elapsed_seconds": 0.48499999999989996,
+    "elapsed_seconds": 0.625,
     "modules": [
       "flow_balance",
       "demand_fulfillment",
@@ -21,11 +21,12 @@
       "tariffs_and_finance",
       "piecewise_pricing",
       "safety_stock",
-      "outage_windows"
+      "outage_windows",
+      "share_bounds"
     ],
     "input_fingerprint": "7550e8c22b45b22512b535beb4e3787f1282658ea99ccbc3298bdea573eac463",
     "config_fingerprint": "838f624090ed2d100324dbc8fe15190b6febe1dd9efce5f3e1a2644a585851c6",
-    "output_fingerprint": "c22830854e53d630392a642b1e044e9bfcc607111b7f0cc77617ad76e8a93b68",
+    "output_fingerprint": "b25bb7ad2a05a5d111ae70a917eba1c6f0b058792bccf8e110a16541d9d9d3e9",
     "objective_total": -443273.73977320374,
     "objective_check_delta": 5.820766091346741e-11,
     "kpi_publishable": true,
@@ -175,40 +176,40 @@
         "DC Orleans"
       ],
       "open_dcs_by_period": {
-        "P1": [
+        "Month 01": [
           "DC Orleans"
         ],
-        "P10": [
+        "Month 02": [
           "DC Orleans"
         ],
-        "P11": [
+        "Month 03": [
           "DC Orleans"
         ],
-        "P12": [
+        "Month 04": [
           "DC Orleans"
         ],
-        "P2": [
+        "Month 05": [
           "DC Orleans"
         ],
-        "P3": [
+        "Month 06": [
           "DC Orleans"
         ],
-        "P4": [
+        "Month 07": [
           "DC Orleans"
         ],
-        "P5": [
+        "Month 08": [
           "DC Orleans"
         ],
-        "P6": [
+        "Month 09": [
           "DC Orleans"
         ],
-        "P7": [
+        "Month 10": [
           "DC Orleans"
         ],
-        "P8": [
+        "Month 11": [
           "DC Orleans"
         ],
-        "P9": [
+        "Month 12": [
           "DC Orleans"
         ]
       },
@@ -380,11 +381,115 @@
         "only_in_alx_max_abs": 0.0,
         "max_abs_diff": 2.842170943040401e-14
       },
+      "period_reconciliation": {
+        "checked": true,
+        "periods": 12,
+        "tolerance": 1e-06,
+        "all_periods_passed": true,
+        "per_period": [
+          {
+            "period": "Month 01",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 02",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 03",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 04",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 05",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 06",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 07",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 08",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 09",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 10",
+            "engine_production_qty": 3096.0,
+            "alx_production_qty": 3096.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 11",
+            "engine_production_qty": 2406.0,
+            "alx_production_qty": 2406.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 12",
+            "engine_production_qty": 2518.0,
+            "alx_production_qty": 2518.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          }
+        ]
+      },
       "assets_constraints": [
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P1",
+          "period": "Month 01",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -394,7 +499,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P2",
+          "period": "Month 02",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -404,7 +509,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P3",
+          "period": "Month 03",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -414,7 +519,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P4",
+          "period": "Month 04",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -424,7 +529,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P5",
+          "period": "Month 05",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -434,7 +539,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P6",
+          "period": "Month 06",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -444,7 +549,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P7",
+          "period": "Month 07",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -454,7 +559,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P8",
+          "period": "Month 08",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -464,7 +569,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P9",
+          "period": "Month 09",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -474,7 +579,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P10",
+          "period": "Month 10",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -484,7 +589,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P11",
+          "period": "Month 11",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -494,7 +599,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P12",
+          "period": "Month 12",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -513,40 +618,40 @@
         "DC Orleans"
       ],
       "open_dcs_by_period": {
-        "P1": [
+        "Month 01": [
           "DC Orleans"
         ],
-        "P10": [
+        "Month 02": [
           "DC Orleans"
         ],
-        "P11": [
+        "Month 03": [
+          "DC Orleans"
+        ],
+        "Month 04": [
+          "DC Orleans"
+        ],
+        "Month 05": [
+          "DC Orleans"
+        ],
+        "Month 06": [
+          "DC Orleans"
+        ],
+        "Month 07": [
+          "DC Orleans"
+        ],
+        "Month 08": [
+          "DC Orleans"
+        ],
+        "Month 09": [
+          "DC Orleans"
+        ],
+        "Month 10": [
+          "DC Orleans"
+        ],
+        "Month 11": [
           "DC Auxerre"
         ],
-        "P12": [
-          "DC Orleans"
-        ],
-        "P2": [
-          "DC Orleans"
-        ],
-        "P3": [
-          "DC Orleans"
-        ],
-        "P4": [
-          "DC Orleans"
-        ],
-        "P5": [
-          "DC Orleans"
-        ],
-        "P6": [
-          "DC Orleans"
-        ],
-        "P7": [
-          "DC Orleans"
-        ],
-        "P8": [
-          "DC Orleans"
-        ],
-        "P9": [
+        "Month 12": [
           "DC Orleans"
         ]
       },
@@ -751,11 +856,14 @@
         "only_in_alx_max_abs": 0.0,
         "max_abs_diff": 0.0
       },
+      "period_reconciliation": {
+        "checked": false
+      },
       "assets_constraints": [
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P1",
+          "period": "Month 01",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -765,7 +873,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P2",
+          "period": "Month 02",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -775,7 +883,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P3",
+          "period": "Month 03",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -785,7 +893,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P4",
+          "period": "Month 04",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -795,7 +903,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P5",
+          "period": "Month 05",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -805,7 +913,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P6",
+          "period": "Month 06",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -815,7 +923,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P7",
+          "period": "Month 07",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -825,7 +933,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P8",
+          "period": "Month 08",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -835,7 +943,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P9",
+          "period": "Month 09",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -845,7 +953,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P10",
+          "period": "Month 10",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -855,7 +963,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P11",
+          "period": "Month 11",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -865,7 +973,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P12",
+          "period": "Month 12",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -884,41 +992,41 @@
         "DC Orleans"
       ],
       "open_dcs_by_period": {
-        "P1": [
+        "Month 01": [
           "DC Orleans"
         ],
-        "P10": [
+        "Month 02": [
           "DC Orleans"
         ],
-        "P11": [
+        "Month 03": [
           "DC Orleans"
         ],
-        "P12": [
+        "Month 04": [
+          "DC Orleans"
+        ],
+        "Month 05": [
+          "DC Orleans"
+        ],
+        "Month 06": [
+          "DC Orleans"
+        ],
+        "Month 07": [
+          "DC Orleans"
+        ],
+        "Month 08": [
+          "DC Orleans"
+        ],
+        "Month 09": [
+          "DC Orleans"
+        ],
+        "Month 10": [
+          "DC Orleans"
+        ],
+        "Month 11": [
+          "DC Orleans"
+        ],
+        "Month 12": [
           "DC Auxerre"
-        ],
-        "P2": [
-          "DC Orleans"
-        ],
-        "P3": [
-          "DC Orleans"
-        ],
-        "P4": [
-          "DC Orleans"
-        ],
-        "P5": [
-          "DC Orleans"
-        ],
-        "P6": [
-          "DC Orleans"
-        ],
-        "P7": [
-          "DC Orleans"
-        ],
-        "P8": [
-          "DC Orleans"
-        ],
-        "P9": [
-          "DC Orleans"
         ]
       },
       "matched_alx_iteration": null,
@@ -1122,11 +1230,14 @@
         "only_in_alx_max_abs": 0.0,
         "max_abs_diff": 0.0
       },
+      "period_reconciliation": {
+        "checked": false
+      },
       "assets_constraints": [
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P1",
+          "period": "Month 01",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1136,7 +1247,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P2",
+          "period": "Month 02",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1146,7 +1257,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P3",
+          "period": "Month 03",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1156,7 +1267,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P4",
+          "period": "Month 04",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1166,7 +1277,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P5",
+          "period": "Month 05",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1176,7 +1287,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P6",
+          "period": "Month 06",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1186,7 +1297,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P7",
+          "period": "Month 07",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1196,7 +1307,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P8",
+          "period": "Month 08",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1206,7 +1317,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P9",
+          "period": "Month 09",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1216,7 +1327,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P10",
+          "period": "Month 10",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1226,7 +1337,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P11",
+          "period": "Month 11",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1236,7 +1347,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P12",
+          "period": "Month 12",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1259,48 +1370,49 @@
       "status": "OPTIMAL",
       "solver": "GUROBI",
       "mip_gap": 3.808080684757489e-15,
-      "elapsed_seconds": 0.25,
+      "elapsed_seconds": 0.5470000000059372,
       "engine_objective_total": -443273.73977320374,
       "open_dcs_by_period": {
-        "P1": [
+        "Month 01": [
           "DC Orleans"
         ],
-        "P10": [
+        "Month 02": [
           "DC Orleans"
         ],
-        "P11": [
+        "Month 03": [
           "DC Orleans"
         ],
-        "P12": [
+        "Month 04": [
           "DC Orleans"
         ],
-        "P2": [
+        "Month 05": [
           "DC Orleans"
         ],
-        "P3": [
+        "Month 06": [
           "DC Orleans"
         ],
-        "P4": [
+        "Month 07": [
           "DC Orleans"
         ],
-        "P5": [
+        "Month 08": [
           "DC Orleans"
         ],
-        "P6": [
+        "Month 09": [
           "DC Orleans"
         ],
-        "P7": [
+        "Month 10": [
           "DC Orleans"
         ],
-        "P8": [
+        "Month 11": [
           "DC Orleans"
         ],
-        "P9": [
+        "Month 12": [
           "DC Orleans"
         ]
       },
       "cost_breakdown": {
         "运输成本": 7991.399226796331,
+        "优先序微调成本": 0.0,
         "缺货惩罚": 0.0,
         "持货成本": 434.86100000000005,
         "生产成本": 405020.0,
@@ -1493,11 +1605,115 @@
         "only_in_alx_max_abs": 0.0,
         "max_abs_diff": 2.842170943040401e-14
       },
+      "period_reconciliation": {
+        "checked": true,
+        "periods": 12,
+        "tolerance": 1e-06,
+        "all_periods_passed": true,
+        "per_period": [
+          {
+            "period": "Month 01",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 02",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 03",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 04",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 05",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 06",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 07",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 08",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 09",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 10",
+            "engine_production_qty": 3096.0,
+            "alx_production_qty": 3096.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 11",
+            "engine_production_qty": 2406.0,
+            "alx_production_qty": 2406.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 12",
+            "engine_production_qty": 2518.0,
+            "alx_production_qty": 2518.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          }
+        ]
+      },
       "assets_constraints": [
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P1",
+          "period": "Month 01",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1507,7 +1723,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P2",
+          "period": "Month 02",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1517,7 +1733,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P3",
+          "period": "Month 03",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1527,7 +1743,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P4",
+          "period": "Month 04",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1537,7 +1753,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P5",
+          "period": "Month 05",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1547,7 +1763,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P6",
+          "period": "Month 06",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1557,7 +1773,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P7",
+          "period": "Month 07",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1567,7 +1783,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P8",
+          "period": "Month 08",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1577,7 +1793,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P9",
+          "period": "Month 09",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1587,7 +1803,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P10",
+          "period": "Month 10",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1597,7 +1813,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P11",
+          "period": "Month 11",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1607,7 +1823,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P12",
+          "period": "Month 12",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1628,48 +1844,49 @@
       "status": "OPTIMAL",
       "solver": "GUROBI",
       "mip_gap": 3.5518155431386277e-15,
-      "elapsed_seconds": 0.23400000000015098,
+      "elapsed_seconds": 0.4369999999908032,
       "engine_objective_total": -442479.86010975123,
       "open_dcs_by_period": {
-        "P1": [
+        "Month 01": [
           "DC Auxerre"
         ],
-        "P10": [
+        "Month 02": [
           "DC Auxerre"
         ],
-        "P11": [
+        "Month 03": [
           "DC Auxerre"
         ],
-        "P12": [
+        "Month 04": [
           "DC Auxerre"
         ],
-        "P2": [
+        "Month 05": [
           "DC Auxerre"
         ],
-        "P3": [
+        "Month 06": [
           "DC Auxerre"
         ],
-        "P4": [
+        "Month 07": [
           "DC Auxerre"
         ],
-        "P5": [
+        "Month 08": [
           "DC Auxerre"
         ],
-        "P6": [
+        "Month 09": [
           "DC Auxerre"
         ],
-        "P7": [
+        "Month 10": [
           "DC Auxerre"
         ],
-        "P8": [
+        "Month 11": [
           "DC Auxerre"
         ],
-        "P9": [
+        "Month 12": [
           "DC Auxerre"
         ]
       },
       "cost_breakdown": {
         "运输成本": 8785.27889024885,
+        "优先序微调成本": 0.0,
         "缺货惩罚": 0.0,
         "持货成本": 434.86100000000005,
         "生产成本": 405020.0,
@@ -1862,11 +2079,115 @@
         "only_in_alx_max_abs": 0.0,
         "max_abs_diff": 5.684341886080802e-14
       },
+      "period_reconciliation": {
+        "checked": true,
+        "periods": 12,
+        "tolerance": 1e-06,
+        "all_periods_passed": true,
+        "per_period": [
+          {
+            "period": "Month 01",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 02",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 03",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 04",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 05",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 06",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 07",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 08",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 09",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 10",
+            "engine_production_qty": 3096.0,
+            "alx_production_qty": 3096.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 11",
+            "engine_production_qty": 2406.0,
+            "alx_production_qty": 2406.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 12",
+            "engine_production_qty": 2518.0,
+            "alx_production_qty": 2518.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          }
+        ]
+      },
       "assets_constraints": [
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P1",
+          "period": "Month 01",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1876,7 +2197,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P2",
+          "period": "Month 02",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1886,7 +2207,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P3",
+          "period": "Month 03",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1896,7 +2217,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P4",
+          "period": "Month 04",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1906,7 +2227,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P5",
+          "period": "Month 05",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1916,7 +2237,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P6",
+          "period": "Month 06",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1926,7 +2247,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P7",
+          "period": "Month 07",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1936,7 +2257,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P8",
+          "period": "Month 08",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1946,7 +2267,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P9",
+          "period": "Month 09",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1956,7 +2277,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P10",
+          "period": "Month 10",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1966,7 +2287,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P11",
+          "period": "Month 11",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1976,7 +2297,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P12",
+          "period": "Month 12",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -1997,48 +2318,49 @@
       "status": "OPTIMAL",
       "solver": "GUROBI",
       "mip_gap": 3.959080684941839e-15,
-      "elapsed_seconds": 0.25,
+      "elapsed_seconds": 0.28100000000267755,
       "engine_objective_total": -441069.52253984567,
       "open_dcs_by_period": {
-        "P1": [
+        "Month 01": [
           "DC Limoges"
         ],
-        "P10": [
+        "Month 02": [
           "DC Limoges"
         ],
-        "P11": [
+        "Month 03": [
           "DC Limoges"
         ],
-        "P12": [
+        "Month 04": [
           "DC Limoges"
         ],
-        "P2": [
+        "Month 05": [
           "DC Limoges"
         ],
-        "P3": [
+        "Month 06": [
           "DC Limoges"
         ],
-        "P4": [
+        "Month 07": [
           "DC Limoges"
         ],
-        "P5": [
+        "Month 08": [
           "DC Limoges"
         ],
-        "P6": [
+        "Month 09": [
           "DC Limoges"
         ],
-        "P7": [
+        "Month 10": [
           "DC Limoges"
         ],
-        "P8": [
+        "Month 11": [
           "DC Limoges"
         ],
-        "P9": [
+        "Month 12": [
           "DC Limoges"
         ]
       },
       "cost_breakdown": {
         "运输成本": 10195.616460154324,
+        "优先序微调成本": 0.0,
         "缺货惩罚": 0.0,
         "持货成本": 434.86100000000005,
         "生产成本": 405020.0,
@@ -2231,11 +2553,115 @@
         "only_in_alx_max_abs": 0.0,
         "max_abs_diff": 2.842170943040401e-14
       },
+      "period_reconciliation": {
+        "checked": true,
+        "periods": 12,
+        "tolerance": 1e-06,
+        "all_periods_passed": true,
+        "per_period": [
+          {
+            "period": "Month 01",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 02",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 03",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 04",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 05",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 06",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 07",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 08",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 09",
+            "engine_production_qty": 3200.0,
+            "alx_production_qty": 3200.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 10",
+            "engine_production_qty": 3096.0,
+            "alx_production_qty": 3096.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 11",
+            "engine_production_qty": 2406.0,
+            "alx_production_qty": 2406.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          },
+          {
+            "period": "Month 12",
+            "engine_production_qty": 2518.0,
+            "alx_production_qty": 2518.0,
+            "production_abs_diff": 0.0,
+            "storage_ending_max_abs_diff": 0.0,
+            "demand_max_abs_diff": 0.0
+          }
+        ]
+      },
       "assets_constraints": [
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P1",
+          "period": "Month 01",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -2245,7 +2671,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P2",
+          "period": "Month 02",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -2255,7 +2681,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P3",
+          "period": "Month 03",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -2265,7 +2691,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P4",
+          "period": "Month 04",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -2275,7 +2701,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P5",
+          "period": "Month 05",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -2285,7 +2711,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P6",
+          "period": "Month 06",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -2295,7 +2721,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P7",
+          "period": "Month 07",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -2305,7 +2731,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P8",
+          "period": "Month 08",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -2315,7 +2741,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P9",
+          "period": "Month 09",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -2325,7 +2751,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P10",
+          "period": "Month 10",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -2335,7 +2761,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P11",
+          "period": "Month 11",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -2345,7 +2771,7 @@
         {
           "constraint_id": "Asset Constraint 1",
           "group_name": "DCs",
-          "period": "P12",
+          "period": "Month 12",
           "site_count": 3,
           "min_open": 1,
           "max_open": 2,
@@ -2355,6 +2781,38 @@
       ]
     }
   ],
+  "period_reconciliation_summary": {
+    "periods": 12,
+    "tolerance": 1e-06,
+    "checked_runs": 4,
+    "all_periods_passed": true,
+    "runs": [
+      {
+        "scope": "阶段B",
+        "iteration": 1,
+        "periods": 12,
+        "all_periods_passed": true
+      },
+      {
+        "scope": "阶段B",
+        "iteration": 2,
+        "periods": 12,
+        "all_periods_passed": true
+      },
+      {
+        "scope": "阶段B",
+        "iteration": 3,
+        "periods": 12,
+        "all_periods_passed": true
+      },
+      {
+        "scope": "阶段A",
+        "iteration": 1,
+        "periods": 12,
+        "all_periods_passed": true
+      }
+    ]
+  },
   "period_days": {
     "Month 01": 31,
     "Month 02": 28,

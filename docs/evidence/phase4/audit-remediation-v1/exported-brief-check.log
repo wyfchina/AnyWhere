@@ -1,0 +1,26 @@
+HTML=executive_brief_a6fb6799.html XLSX=executive_brief_dd21efdf.xlsx
+=== HTML 简报 ===
+  p0_2_missing_caliber_text=True
+  p1_1_incomplete_status=True
+  p1_1_progress=True
+  p0_2_no_yen_zero_total=True
+  p1_1_no_maintain_plan=True
+  p1_1_no_all_达标=True
+  tech_hits= {'unit_value': 5, 'working_capital': 8, 'wacc_annual_rate': 5, 'solve_status': 1, 'JOB_': 4, 'OPTIMAL': 1}
+=== XLSX 核对包 ===
+  sheets=7
+  p0_2_missing_caliber_text=True
+  p1_1_incomplete_status=True
+  p1_1_progress=True
+  p0_2_no_yen_zero_total=True
+  p1_1_no_maintain_plan=True
+  p1_1_no_all_达标=True
+  tech_hits= {'unit_value': 5, 'working_capital': 8, 'wacc_annual_rate': 5, 'solve_status': 1, 'JOB_': 4, 'OPTIMAL': 1}
+
+=== 技术词上下文（HTML，仅首个命中）===
+[unit_value] ...缺口；收入缺少实际值，无法判定 AOP 缺口；毛利口径残缺：缺少收入口径（revenue 明细），无法核算全网经营利润；毛利缺少实际值，无法判定 AOP 缺口；营运资金口径残缺：结果包缺少 working_capital 明细（wacc_annual_rate = 0 时该表不产出），且未提供 inventory + unit_values 口径，库存资金占用额不可判定；库存资金占用缺少实际值，无法判定 AOP 缺口</td></tr></table><h2>六、分权式 AI 质询与前提挑战</h2><p>分权式 AI 质询：1 项必答质询（门控状态：存在必答质询，需决策人...
+[working_capital] ...残缺：结果包缺少非空 revenue 明细（IR 未登记收入单价或未覆盖任何需求行时该表不产出 / 为空），收入不可用作 AOP 缺口；收入缺少实际值，无法判定 AOP 缺口；毛利口径残缺：缺少收入口径（revenue 明细），无法核算全网经营利润；毛利缺少实际值，无法判定 AOP 缺口；营运资金口径残缺：结果包缺少 working_capital 明细（wacc_annual_rate = 0 时该表不产出），且未提供 inventory + unit_values 口径，库存资金占用额不可判定；库存资金占用缺少实际值，无法判定 AOP 缺口</td></tr></table><h...
+[wacc_annual_rate] ...明细（IR 未登记收入单价或未覆盖任何需求行时该表不产出 / 为空），收入不可用作 AOP 缺口；收入缺少实际值，无法判定 AOP 缺口；毛利口径残缺：缺少收入口径（revenue 明细），无法核算全网经营利润；毛利缺少实际值，无法判定 AOP 缺口；营运资金口径残缺：结果包缺少 working_capital 明细（wacc_annual_rate = 0 时该表不产出），且未提供 inventory + unit_values 口径，库存资金占用额不可判定；库存资金占用缺少实际值，无法判定 AOP 缺口</td></tr></table><h2>六、分权式 AI 质询与前提挑战</...
+[solve_status] ...quot;, &quot;label&quot;: &quot;方案 1&quot;, &quot;no_job_id&quot;: &quot;JOB_fde2ed3731af43da&quot;, &quot;iteration&quot;: null, &quot;solve_status&quot;: &quot;OPTIMAL&quot;, &quot;des_job_id&quot;: &quot;JOB_b4590e82ee424f4c&quot;, &quot;variant&quot;: ...
+[JOB_] ...h2><details><summary>展开工程细节（job 编号、哈希、原始口径说明）</summary><table><tr><th>方案</th><th>NO 任务</th><th>DES 任务</th><th>解池序号</th><th>关闭站点</th></tr><tr><td>plan-1</td><td>JOB_fde2ed3731af43da</td><td>JOB_b4590e82ee424f4c</td><td></td><td>无</td></tr></table><pre class="kv">{ &quot;plan_sources...
+[OPTIMAL] ...uot;: &quot;方案 1&quot;, &quot;no_job_id&quot;: &quot;JOB_fde2ed3731af43da&quot;, &quot;iteration&quot;: null, &quot;solve_status&quot;: &quot;OPTIMAL&quot;, &quot;des_job_id&quot;: &quot;JOB_b4590e82ee424f4c&quot;, &quot;variant&quot;: { &quot;varia...

@@ -1,6 +1,8 @@
 import type { GapReportResponse, GapTradeoffCard } from '../../api/types'
 import {
   GAP_STATUS_TEXT,
+  JUDGE_STATE_TEXT,
+  businessText,
   formatDays,
   formatMoney,
   formatNumber,
@@ -16,6 +18,23 @@ function segmentAmount(unit: string, amount: number): string {
   return formatNumber(amount)
 }
 
+/** 可加段合计：无任何可加段（无毛利口径）时显示「缺少毛利口径，无法计算」，绝不显示 ¥0。 */
+function waterfallTotalText(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return '缺少毛利口径，无法计算'
+  }
+  return formatMoney(value)
+}
+
+/** 口径判定进度：1/4 项已判定，3 项待补口径。 */
+function judgeProgressText(card: GapTradeoffCard): string | null {
+  const total = card.total_target_count
+  const judged = card.judged_target_count
+  if (typeof total !== 'number' || typeof judged !== 'number' || total <= 0) return null
+  const pending = Math.max(total - judged, 0)
+  return `${judged}/${total} 项已判定，${pending} 项待补口径`
+}
+
 export interface GapTradeoffPanelProps {
   mode: ExecutiveMode
   gap: GapReportResponse | null
@@ -29,13 +48,21 @@ export interface GapTradeoffPanelProps {
 function CardView({ card, plan }: { card: GapTradeoffCard; plan: PlanDraft | undefined }) {
   const additive = card.waterfall.filter((segment) => segment.additive)
   const nonAdditive = card.waterfall.filter((segment) => !segment.additive)
+  const judgeProgress = judgeProgressText(card)
   return (
     <div className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm font-medium text-[var(--text-primary)]">{card.label || card.plan_id}</div>
-        <span className="rounded-full bg-[var(--bg-surface-muted)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
-          经营状态：{GAP_STATUS_TEXT[card.business_status] ?? card.business_status}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {judgeProgress ? (
+            <span className="rounded-full bg-[var(--bg-surface-muted)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+              口径判定进度：{judgeProgress}
+            </span>
+          ) : null}
+          <span className="rounded-full bg-[var(--bg-surface-muted)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+            经营状态：{GAP_STATUS_TEXT[card.business_status] ?? card.business_status}
+          </span>
+        </div>
       </div>
 
       {/* 关键口径：毛利 / 库存资金占用额与营运资金成本分列 / OTIF P10 / TTR P90 */}
@@ -77,7 +104,8 @@ function CardView({ card, plan }: { card: GapTradeoffCard; plan: PlanDraft | und
             <th className="py-1 pr-2">目标</th>
             <th className="py-1 pr-2">实际</th>
             <th className="py-1 pr-2">未达标幅度</th>
-            <th className="py-1">判定</th>
+            <th className="py-1 pr-2">判定</th>
+            <th className="py-1">口径判定</th>
           </tr>
         </thead>
         <tbody>
@@ -101,13 +129,18 @@ function CardView({ card, plan }: { card: GapTradeoffCard; plan: PlanDraft | und
                     ? formatRatio(metric.shortfall)
                     : formatMoney(metric.shortfall)}
               </td>
-              <td className="py-1">
+              <td className="py-1 pr-2">
                 {GAP_STATUS_TEXT[metric.status] ?? metric.status}
                 {metric.note ? (
                   <span className="ml-1 text-[11px] text-[var(--text-muted)]">
-                    （{planIdText(metric.note)}）
+                    （{planIdText(businessText(metric.note))}）
                   </span>
                 ) : null}
+              </td>
+              <td className="py-1">
+                {metric.judge_state
+                  ? (JUDGE_STATE_TEXT[metric.judge_state] ?? metric.judge_state)
+                  : '—'}
               </td>
             </tr>
           ))}
@@ -135,7 +168,16 @@ function CardView({ card, plan }: { card: GapTradeoffCard; plan: PlanDraft | und
             )}
           </ul>
           <div className="mt-1.5 border-t border-[var(--border-subtle)] pt-1.5 text-xs">
-            可加项合计：<span className="font-medium">{formatMoney(card.waterfall_total_cny)}</span>
+            可加项合计：
+            <span
+              className={
+                card.waterfall_total_cny === null || card.waterfall_total_cny === undefined
+                  ? 'font-medium text-[var(--text-muted)]'
+                  : 'font-medium'
+              }
+            >
+              {waterfallTotalText(card.waterfall_total_cny)}
+            </span>
           </div>
         </div>
         <div>
@@ -166,7 +208,7 @@ function CardView({ card, plan }: { card: GapTradeoffCard; plan: PlanDraft | und
         <div className="text-xs font-medium text-[var(--text-primary)]">行动建议（按确定性规则生成）</div>
         <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-[var(--text-secondary)]">
           {card.actions.map((action) => (
-            <li key={action}>{planIdText(action)}</li>
+            <li key={action}>{planIdText(businessText(action))}</li>
           ))}
         </ul>
       </div>
@@ -175,6 +217,14 @@ function CardView({ card, plan }: { card: GapTradeoffCard; plan: PlanDraft | und
       <TechDetails>
         <div>方案标识：{card.plan_id}</div>
         <div>成本结构：{JSON.stringify(card.cost_structure)}</div>
+        <div>行动建议原文：{card.actions.join('；')}</div>
+        {card.metrics
+          .filter((metric) => Boolean(metric.note))
+          .map((metric) => (
+            <div key={`${metric.metric}-note-raw`}>
+              {metric.label} 判定说明原文：{metric.note}
+            </div>
+          ))}
         {card.notes.map((note) => (
           <div key={note}>口径说明：{note}</div>
         ))}
@@ -248,7 +298,7 @@ export function GapTradeoffPanel({
           <div className="font-medium text-[var(--warning)]">口径提醒（来自后端）</div>
           <ul className="mt-1 list-disc space-y-1 pl-4 text-[var(--text-secondary)]">
             {gap.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
+              <li key={warning}>{businessText(warning)}</li>
             ))}
           </ul>
         </div>
@@ -272,6 +322,9 @@ export function GapTradeoffPanel({
             <div>目标口径：{JSON.stringify(gap.target)}</div>
             <div>容差：达标 {gap.on_track_tolerance} / 有风险 {gap.at_risk_tolerance}</div>
             {gap.version_hash ? <div>台账版本哈希：{gap.version_hash}</div> : null}
+            {(gap.warnings ?? []).map((warning) => (
+              <div key={`warn-raw-${warning}`}>口径提醒原文：{warning}</div>
+            ))}
             {gap.notes.map((note) => (
               <div key={note}>口径说明：{note}</div>
             ))}

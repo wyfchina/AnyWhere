@@ -61,6 +61,15 @@ export const GAP_STATUS_TEXT: Record<string, string> = {
   AT_RISK: '有风险',
   GAP_EXCEEDED: '未达标',
   UNKNOWN: '无法判定',
+  INCOMPLETE: '口径不全，待补证',
+}
+
+/** 指标判定态（严格区分「未设目标」与「已设目标但缺实际值 / 口径残缺」）。 */
+export const JUDGE_STATE_TEXT: Record<string, string> = {
+  NOT_TARGETED: '未设目标',
+  JUDGED: '已判定',
+  DATA_MISSING: '已设目标但缺实际值，待补口径',
+  CALIBER_GAP: '已设目标但口径残缺，待补证',
 }
 
 /** 任务状态。 */
@@ -273,6 +282,92 @@ const PRESET_PARAM_LABEL: Record<string, string> = {
 }
 
 /**
+ * 技术标识 → 现场中文业务词。
+ *
+ * 边界：只做**呈现映射**，不改动任何判定；业务编码（成品 / 原料 / 站点等现场编码）一律原样保留，
+ * 便于现场定位到具体物料 / 站点。原始后端报错全文由调用方收进「查看技术细节」折叠块。
+ */
+const TECH_TERM_LABEL: Array<[RegExp, string]> = [
+  [/inventory\s*\+\s*unit_values/gi, '库存明细 + 物料单价口径'],
+  [/inventory_policies\.stockout_penalty_cny_per_unit/g, '库存策略表中的单位缺货惩罚金额'],
+  [/default_unmet_penalty_cny_per_unit/g, '默认未满足需求惩罚金额'],
+  [/stockout_penalty_cny_per_unit/g, '单位缺货惩罚金额'],
+  [/default_unmet_penalty/g, '默认未满足需求惩罚'],
+  [/unmet_penalty/g, '未满足需求惩罚'],
+  [/inventory_policies/g, '库存策略表'],
+  [/solve_status/g, '求解状态'],
+  [/status=SUCCEEDED/g, '状态=已完成'],
+  [/status=FAILED/g, '状态=失败'],
+  [/status=TIMED_OUT/g, '状态=超时'],
+  [/status=RUNNING/g, '状态=运行中'],
+  [/status=QUEUED/g, '状态=排队中'],
+  [/status=CANCELLED/g, '状态=已取消'],
+  [/\bINFEASIBLE\b/g, '不可行'],
+  [/\bOPTIMAL\b/g, '最优'],
+  [/\bFEASIBLE\b/g, '可行'],
+  [/wacc_annual_rate/g, '库存资金成本年化率'],
+  [/working_capital_cost_cny/g, '营运资金成本金额'],
+  [/working_capital_cny/g, '库存资金占用金额'],
+  [/working_capital/g, '库存资金占用'],
+  [/unit_values/g, '物料单价表'],
+  [/unit_value_cny/g, '物料单价金额'],
+  [/unit_value/g, '物料单价'],
+  [/ending_qty/g, '期末数量'],
+  [/beginning_qty/g, '期初数量'],
+  [/period_days/g, '每期天数'],
+  [/gross_profit_cny/g, '毛利金额'],
+  [/profit_cny/g, '毛利金额'],
+  [/revenue_cny/g, '收入金额'],
+  [/otif_ratio/g, '准时交付率'],
+  [/sku_id/g, '物料编码'],
+  [/site_id/g, '站点编码'],
+  [/cost_breakdown/g, '成本分项'],
+  [/path_detail/g, '全路径明细'],
+  [/caliber_gaps/g, '口径缺口'],
+]
+
+/** Python / 后端异常类名 → 中文业务说法（只替换呈现，不隐藏错误）。 */
+const EXCEPTION_LABEL: Array<[RegExp, string]> = [
+  [/\bValueError\b\s*[：:]?\s*/g, '数据校验未通过：'],
+  [/\bTypeError\b\s*[：:]?\s*/g, '数据类型不符：'],
+  [/\bKeyError\b\s*[：:]?\s*/g, '缺少必要字段：'],
+  [/\bRuntimeError\b\s*[：:]?\s*/g, '运行被系统拦下：'],
+  [/\bZeroDivisionError\b\s*[：:]?\s*/g, '除数为零：'],
+]
+
+/** 复制一份带全局标志的正则（避免 `test()` 与 `replace()` 共用 `lastIndex` 状态）。 */
+function globalOf(pattern: RegExp): RegExp {
+  return new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)
+}
+
+/** 复制一份不带全局标志的正则（仅用于探测，不替换）。 */
+function plainOf(pattern: RegExp): RegExp {
+  return new RegExp(pattern.source, pattern.flags.replace('g', ''))
+}
+
+/** 是否命中了技术字样（用于决定是否需要把原始全文收进技术细节）。 */
+export function hasTechnicalTerms(text: string | null | undefined): boolean {
+  if (!text) return false
+  return [...EXCEPTION_LABEL, ...TECH_TERM_LABEL].some(([pattern]) => plainOf(pattern).test(text))
+}
+
+/**
+ * 业务句子里的技术标识 → 中文业务词（**不追加任何后缀**）。
+ *
+ * 用于门禁原因、口径说明、行动建议、口径提醒等「后端已给出中文、但夹带技术标识」的文案：
+ * 只替换呈现，判定、状态码与业务编码（成品 / 原料 / 站点等现场编码）一律不动。
+ */
+export function businessText(text: string | null | undefined): string {
+  if (!text) return text ?? ''
+  let mapped = text
+  for (const [pattern, label] of [...EXCEPTION_LABEL, ...TECH_TERM_LABEL]) {
+    const global = globalOf(pattern)
+    if (global.test(mapped)) mapped = mapped.replace(global, label)
+  }
+  return mapped
+}
+
+/**
  * 后端报错文案 → 前台中文业务提示。
  * 只做文案映射：命中不了就原样透出，判定与状态码一律不动。
  */
@@ -283,5 +378,8 @@ export function friendlyErrorText(text: string): string {
     const name = PRESET_PARAM_LABEL[preset[1]] ?? '预设必填数值'
     return `经营权衡预设还缺必填数值「${name}」，请在第 ② 区补齐后再发起批跑；系统不会替你臆造数值。`
   }
-  return text
+  const mapped = businessText(text)
+  if (mapped === text) return text
+  const collapsed = mapped.replace(/\s{2,}/g, ' ').trim()
+  return `${collapsed}（原始报错全文见「查看技术细节」）`
 }

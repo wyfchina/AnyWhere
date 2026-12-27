@@ -1370,6 +1370,15 @@ def _cmd_gfa(args: argparse.Namespace, backend: Any) -> int:
     body = backend.gfa_apply(payload, project_id=args.project_id, scenario_id=args.scenario_id)
     plan = body.get("plan") or {}
     lane_gap = body.get("lane_gap") or {}
+    degradation_warning = body.get("degradation_warning") or (body.get("gfa") or {}).get(
+        "degradation_warning"
+    )
+    if degradation_warning:
+        # 自动回退到球面近似：显式告警到 stderr（绝不静默降级）
+        print(
+            f"[anylo] 路网降级告警：{degradation_warning}（当前结果为球面近似降级结果）",
+            file=sys.stderr,
+        )
     lines = [
         f"[anylo] gfa apply：applied={body.get('applied')} dry_run={body.get('dry_run')}"
         f" 新增候选站点={plan.get('new_site_count')} 选址属性={plan.get('new_facility_option_count')}"

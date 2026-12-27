@@ -1908,6 +1908,7 @@ def gfa_apply_body(
         "summary": result.summary,
         "facilities": result.facilities,
         "notes": list(result.notes),
+        "degradation_warning": result.degradation_warning,
     }
 
     if plan.timezone_missing_site_ids:
@@ -1931,6 +1932,7 @@ def gfa_apply_body(
         "dry_run": dry_run,
         "applied": False,
         "gfa": gfa_block,
+        "degradation_warning": result.degradation_warning,
         "plan": plan.as_dict(),
         "lane_gap": _lane_gap_payload(plan),
         "writes": {},

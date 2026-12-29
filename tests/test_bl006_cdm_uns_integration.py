@@ -36,7 +36,7 @@ def _meta(kind: str, obj_id: str, *, data_origin: str = "production") -> dict[st
         "id": obj_id,
         "revision": "rev-001",
         "dataOrigin": data_origin,
-        "authorityStatus": "approved",
+        "authorityStatus": "approved" if data_origin == "production" else "candidate_not_approved",
         "temporalGroup": "historical_current_state",
         "sourceSystem": "VSMTool",
         "sourceRecordId": f"SRC-{obj_id}",
@@ -116,7 +116,7 @@ def _sample_bundle(*, data_origin: str = "production") -> dict[str, Any]:
         },
     }
     assumptions = {"assumptions": [{"assumptionId": "a1", "authorityStatus": "candidate_not_approved"}]}
-    return {
+    bundle = {
         "bundleVersion": ANCHOR_BUNDLE_VERSION,
         "siteId": "site-plant",
         "temporalGroup": "historical_current_state",
@@ -135,8 +135,14 @@ def _sample_bundle(*, data_origin: str = "production") -> dict[str, Any]:
         ],
         "domainViews": domain_views,
         "assumptions": assumptions,
-        "hashReceipt": build_hash_receipt(anchors, assumptions=assumptions, domain_views=domain_views),
     }
+    bundle["hashReceipt"] = build_hash_receipt(
+        anchors,
+        assumptions=assumptions,
+        domain_views=domain_views,
+        envelope=bundle,
+    )
+    return bundle
 
 
 def test_g1_ast_isolation() -> None:
@@ -189,17 +195,23 @@ def test_g2_to_g6_and_mode_a_b_d_roundtrip(tmp_path: Path, monkeypatch: pytest.M
             {
                 "roleId": "role-p1",
                 "operationDefId": "op-p1",
-                "cycleTimeAvgSec": 48.0,
-                "changeoverAvgSec": 620.0,
-                "yieldRate": 0.96,
-                "mtbfSec": 9000.0,
-                "mttrSec": 1000.0,
+                "unitMode": "Production",
+                "cycleTimeSec": {"sampleCount": 2, "mean": 20.0},
+                "changeoverTimeSec": {"sampleCount": 1, "mean": 620.0},
+                "yieldMetrics": {"passCount": 1, "failCount": 1, "evaluatedCount": 2, "firstPassYield": 0.5},
             },
             {
                 "roleId": "role-p1",
                 "operationDefId": None,
-                "changeoverAvgSec": 900.0,
-                "changeoverCount": 2,
+                "unitMode": "Changeover",
+                "changeoverTimeSec": {"sampleCount": 2, "mean": 900.0},
+            },
+            {
+                "roleId": "role-p1",
+                "operationDefId": None,
+                "unitMode": "UNKNOWN",
+                "changeoverTimeSec": {"sampleCount": 0, "mean": None},
+                "yieldMetrics": {"passCount": 1, "failCount": 1, "evaluatedCount": 2, "firstPassYield": 0.5},
             },
         ],
     }
@@ -246,8 +258,14 @@ def test_g2_to_g6_and_mode_a_b_d_roundtrip(tmp_path: Path, monkeypatch: pytest.M
     assert cal["readOnly"] is True
     assert cal["rawFeedSummary"]["calibrationFeedVersion"] == "fdl-calibration/v1"
     assert len(cal["capacityFeedbackRows"]) == 1
-    assert cal["capacityFeedbackRows"][0]["effectiveCapRatio"] == round(0.9 * 0.96, 4)
+    row0 = cal["capacityFeedbackRows"][0]
+    assert row0["cycleTimeAvgSec"] == 20.0
+    assert row0["yieldRate"] == 0.5
+    assert row0["yieldBasis"] == "firstPassYield"
+    assert row0["yieldCalibrated"] is True
+    assert row0["effectiveCapRatio"] == 0.5
     assert len(cal["deviceLevelChangeovers"]) == 1
+    assert len(cal["roleLevelUnassignedBuckets"]) == 1
 
     # 模式 D 回流包保持 anchorSha256 不变且标 simulation + candidate_not_approved
     sim_out = export_anylo_simulation_bundle(

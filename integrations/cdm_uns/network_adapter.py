@@ -21,6 +21,7 @@ from sc_cdm_core import (
     CdmUnsReadonlyClient,
     ExternalIdLookup,
     build_hash_receipt,
+    extract_fdl_bucket_metrics,
     verify_anchor_bundle_local,
 )
 
@@ -335,6 +336,7 @@ def pull_fdl_to_anylo_capacity_calibration(
     buckets = feed.get("buckets") or []
     capacity_feedback_rows: list[dict[str, Any]] = []
     device_level_changeovers: list[dict[str, Any]] = []
+    role_level_unassigned_buckets: list[dict[str, Any]] = []
 
     def _find_ext(kind: str, obj_id: str | None) -> str | None:
         if not obj_id:
@@ -350,22 +352,36 @@ def pull_fdl_to_anylo_capacity_calibration(
             continue
         b_op_id = bucket.get("operationDefId")
         b_role_id = bucket.get("roleId")
+        metrics = extract_fdl_bucket_metrics(bucket, feed)
         if b_op_id is None:
-            device_level_changeovers.append(
-                {
-                    "roleId": b_role_id,
-                    "externalId": _find_ext("ManufacturingRole", b_role_id),
-                    "changeoverAvgSec": bucket.get("changeoverAvgSec")
-                    or bucket.get("avgChangeoverSec"),
-                    "changeoverCount": bucket.get("changeoverCount"),
-                    "rawBucket": bucket,
-                }
-            )
+            if metrics["isDeviceLevelChangeover"]:
+                device_level_changeovers.append(
+                    {
+                        "roleId": b_role_id,
+                        "externalId": _find_ext("ManufacturingRole", b_role_id),
+                        "changeoverAvgSec": metrics["changeoverAvgSec"],
+                        "changeoverCount": metrics["changeoverCount"],
+                        "unitMode": metrics["unitMode"],
+                        "rawBucket": bucket,
+                    }
+                )
+            else:
+                role_level_unassigned_buckets.append(
+                    {
+                        "roleId": b_role_id,
+                        "externalId": _find_ext("ManufacturingRole", b_role_id),
+                        "unitMode": metrics["unitMode"],
+                        "yieldRate": metrics["yieldRate"],
+                        "yieldBasis": metrics["yieldBasis"],
+                        "yieldSampleCount": metrics["yieldSampleCount"],
+                        "rawBucket": bucket,
+                    }
+                )
             continue
 
-        yield_rate = bucket.get("yieldRate")
-        mtbf = bucket.get("mtbfSec")
-        mttr = bucket.get("mttrSec")
+        yield_rate = metrics["yieldRate"]
+        mtbf = metrics["mtbfSec"]
+        mttr = metrics["mttrSec"]
         avail_ratio = (
             float(mtbf) / (float(mtbf) + float(mttr))
             if (mtbf is not None and mttr is not None and (float(mtbf) + float(mttr)) > 0)
@@ -379,9 +395,14 @@ def pull_fdl_to_anylo_capacity_calibration(
                 "roleId": b_role_id,
                 "operationDefId": b_op_id,
                 "externalId": _find_ext("OperationDefinition", b_op_id),
-                "cycleTimeAvgSec": bucket.get("cycleTimeAvgSec") or bucket.get("avgCycleTimeSec"),
-                "changeoverAvgSec": bucket.get("changeoverAvgSec") or bucket.get("avgChangeoverSec"),
+                "cycleTimeAvgSec": metrics["cycleTimeAvgSec"],
+                "cycleTimeSampleCount": metrics["cycleTimeSampleCount"],
+                "changeoverAvgSec": metrics["changeoverAvgSec"],
+                "changeoverCount": metrics["changeoverCount"],
                 "yieldRate": yield_rate,
+                "yieldBasis": metrics["yieldBasis"],
+                "yieldSampleCount": metrics["yieldSampleCount"],
+                "yieldCalibrated": metrics["yieldCalibrated"],
                 "mtbfSec": mtbf,
                 "mttrSec": mttr,
                 "effectiveCapRatio": eff_ratio,
@@ -396,6 +417,7 @@ def pull_fdl_to_anylo_capacity_calibration(
         "windowEnd": window_end,
         "capacityFeedbackRows": capacity_feedback_rows,
         "deviceLevelChangeovers": device_level_changeovers,
+        "roleLevelUnassignedBuckets": role_level_unassigned_buckets,
         "rawFeedSummary": {
             "calibrationFeedVersion": (
                 feed.get("calibrationFeedVersion")
@@ -459,6 +481,7 @@ def export_anylo_simulation_bundle(
         out_bundle["anchors"],
         assumptions=assumptions_doc,
         domain_views=domain_views,
+        envelope=out_bundle,
     )
 
     check = verify_anchor_bundle_local(out_bundle)
